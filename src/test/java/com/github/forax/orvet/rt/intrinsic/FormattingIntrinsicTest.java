@@ -415,6 +415,15 @@ public class FormattingIntrinsicTest {
               () -> stringMod("%*s",
                   args(BigInteger.valueOf(Long.MIN_VALUE), "x"))).getMessage());
     }
+
+    @Test
+    public void nestedSpecArgumentLookupWinsOverTheRecursionLimit() {
+      var thrown = assertThrows(PyIndexError.class,
+          () -> fmt("{0:{1:{2}}}", "abc"));
+      assertEquals("Replacement index 1 out of range for positional args tuple", thrown.getMessage());
+      assertEquals("Max string recursion exceeded",
+          assertThrows(PyValueError.class, () -> fmt("{0:{1:{2}}}", "abc", "s", "")).getMessage());
+    }
   }
 
   @Nested
@@ -724,6 +733,14 @@ public class FormattingIntrinsicTest {
       dict.put("b", 1L);
       assertEquals("1", fmt("{0[b]}", dict));
     }
+
+    @Test
+    public void anUnterminatedFieldNeverParsesItsSpec() {
+      assertEquals("unmatched '{' in format spec",
+          assertThrows(PyValueError.class, () -> fmt("{:.9,_f", 1.5)).getMessage());
+      assertEquals("unmatched '{' in format spec",
+          assertThrows(PyValueError.class, () -> fmt("{:.99999999999999999999", 1L)).getMessage());
+    }
   }
 
 
@@ -859,10 +876,6 @@ public class FormattingIntrinsicTest {
 
   @Nested
   public final class FloatPrecisionTooBig {
-    // CPython format_float_internal rejects precision > INT_MAX and
-    // PyOS_double_to_string rejects precision > INT_MAX - 1024, both with
-    // ValueError "precision too big". 2**63-1 fits a Py_ssize_t, so the parse
-    // succeeds and the float conversion must reject it.
 
     @Test
     public void precisionBeyondTheCIntRangeIsAValueError() {

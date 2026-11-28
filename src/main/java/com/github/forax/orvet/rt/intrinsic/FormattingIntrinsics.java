@@ -738,9 +738,6 @@ public final class FormattingIntrinsics {
       while (end < length) {
         var c = template.charAt(end);
         if (c == '{') {
-          if (depth != 0) {
-            throw new PyValueError("Max string recursion exceeded");
-          }
           braces++;
         } else if (c == '}') {
           if (braces == 0) {
@@ -752,10 +749,6 @@ public final class FormattingIntrinsics {
         end++;
       }
       if (!found) {
-        if (braces == 0) {
-          // a malformed spec is reported before the unmatched error, like CPython
-          FormattingIntrinsics.parseSpec(template.substring(specStart, end));
-        }
         throw new PyValueError("unmatched '{' in format spec");
       }
       spec = template.substring(specStart, end);
