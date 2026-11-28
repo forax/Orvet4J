@@ -260,9 +260,6 @@ public final class FormattingIntrinsics {
   }
 
   private static String zeros(long count) {
-    if (count <= 0) {
-      return "";
-    }
     checkSize(count);
     return "0".repeat((int) count);
   }
