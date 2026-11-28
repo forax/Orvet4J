@@ -27,6 +27,15 @@ public final class ItemIntrinsicsTest {
         }
 
         @Test
+        public void listWithStringIndexUsesTheCPythonMessage() {
+            // CPython mp_subscript: "%.200s indices must be integers or slices, not %.200s"
+            var list = new PyList<>(10L, 20L);
+
+            assertEquals("list indices must be integers or slices, not str",
+                assertThrows(PyTypeError.class, () -> $getItem$(list, "a")).getMessage());
+        }
+
+        @Test
         public void listWithBooleanIndex() {
             var list = new PyList<>(10L, 20L);
 
