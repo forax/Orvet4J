@@ -144,10 +144,12 @@ public final class FormattingIntrinsics {
       }
 
       // CPython skips at most one C length modifier ("%hd", "%ld", "%Ld")
+      var lengthModifierSkipped = false;
       if (index < length) {
         var c = format.charAt(index);
         if (c == 'h' || c == 'l' || c == 'L') {
           index++;
+          lengthModifierSkipped = true;
         }
       }
       if (index == length) {
@@ -160,10 +162,8 @@ public final class FormattingIntrinsics {
       var spec = new FormatSpec(width, precision, leftAlign, plusSign, spaceSign, zeroPad, altForm);
       switch (conversion) {
         case '%' -> {
-          // A literal percent sign: only accepted without flags, width, precision or key.
-          // An argument is still consumed before the conversion is rejected.
           if (leftAlign || plusSign || spaceSign || zeroPad || altForm
-              || width != -1 || precision != -1 || keyed) {
+              || width != -1 || precision != -1 || keyed || lengthModifierSkipped) {
             cursor.next();
             throw unsupportedFormat(format, conversionIndex, conversion);
           }
@@ -183,7 +183,10 @@ public final class FormattingIntrinsics {
         case 'x', 'X', 'o' -> appendInteger(out, spec, cursor.next(), (char) conversion,
             conversion == 'o' ? 8 : 16, conversion == 'X');
         case 'e', 'E', 'f', 'F', 'g', 'G' -> appendFloat(out, spec, cursor.next(), (char) conversion);
-        default -> throw unsupportedFormat(format, conversionIndex, conversion);
+        default -> {
+          cursor.next();
+          throw unsupportedFormat(format, conversionIndex, conversion);
+        }
       }
     }
     cursor.checkAllConsumed();
@@ -228,10 +231,11 @@ public final class FormattingIntrinsics {
     return big.intValueExact();
   }
 
-  /// Message and index follow CPython: the character is shown raw when it is printable
-  /// ASCII, as '?' otherwise; the index is in code points.
+  /// Message and index follow CPython: the character is shown raw when it is in the
+  /// range 31..126 (unicodeobject.c tests "31<=ch && ch<=126", so 0x1f is shown raw
+  /// and 0x7f is not), as '?' otherwise; the index is in code points.
   private static PyValueError unsupportedFormat(String format, int conversionIndex, int codePoint) {
-    var displayed = codePoint > 0x1f && codePoint < 0x7f
+    var displayed = codePoint >= 0x1f && codePoint <= 0x7e
         ? "'" + (char) codePoint + "'"
         : "'?'";
     return new PyValueError("unsupported format character "
@@ -661,6 +665,16 @@ public final class FormattingIntrinsics {
     }
   }
 
+  /// One element of the part of a field name that follows the first '.' or '['.
+  /// Like CPython, the tail is validated lazily, after the argument has been
+  /// resolved (unicode_format.h: get_field_object iterates a FieldNameIterator),
+  /// so "Empty attribute" and "Only '.' or '[' may follow ']'" only surface
+  /// after the KeyError/IndexError of the argument lookup.
+  private sealed interface FieldStep permits AttrStep, ItemStep, JunkStep {}
+  private record AttrStep(String name) implements FieldStep {}
+  private record ItemStep(String text) implements FieldStep {}
+  private enum JunkStep implements FieldStep { INSTANCE }
+
   /// Renders one replacement field starting just after its `{`; returns the offset after its `}`.
   private static int formatField(String template, int index, StringBuilder out, FieldCursor cursor, int depth) {
     var length = template.length();
@@ -671,20 +685,15 @@ public final class FormattingIntrinsics {
           : "expected '}' before end of string");
     }
     var argName = template.substring(index, end);
-    var hasAttribute = false;
-    var items = new ArrayList<String>();
+    var steps = new ArrayList<FieldStep>();
     loop: while (end < length) {
       switch (template.charAt(end)) {
+        case '{' -> throw new PyValueError("unexpected '{' in field name");
+        case '}', ':', '!' -> { break loop; }
         case '.' -> {
-          hasAttribute = true;
           end++;
           var attrEnd = scanFieldName(template, end);
-          if (attrEnd == length) {
-            throw new PyValueError("expected '}' before end of string");
-          }
-          if (attrEnd == end) {
-            throw new PyValueError("Empty attribute in format string");
-          }
+          steps.add(new AttrStep(template.substring(end, attrEnd)));
           end = attrEnd;
         }
         case '[' -> {
@@ -696,19 +705,14 @@ public final class FormattingIntrinsics {
           if (itemEnd == length) {
             throw new PyValueError("expected '}' before end of string");
           }
-          if (itemEnd == end) {
-            throw new PyValueError("Empty attribute in format string");
-          }
-          items.add(template.substring(end, itemEnd));
+          steps.add(new ItemStep(template.substring(end, itemEnd)));
           end = itemEnd + 1;
         }
-        default -> { break loop; }
-      }
-    }
-    if (end < length) {
-      var c = template.charAt(end);
-      if (c != ':' && c != '!' && c != '}') {
-        throw new PyValueError("Only '.' or '[' may follow ']' in format field specifier");
+        default -> {
+          // parse_field tolerates it, the FieldNameIterator rejects it lazily
+          steps.add(JunkStep.INSTANCE);
+          end++;
+        }
       }
     }
     // -- conversion
@@ -758,13 +762,26 @@ public final class FormattingIntrinsics {
     }
     end++;  // the closing '}'
 
-    // -- resolve the argument, then its items, then render
+    // -- resolve the argument, then walk the tail lazily, then render.
     var value = cursor.resolve(argName);
-    if (hasAttribute) {
-      throw new UnimplementedFeatureError("attribute access in format fields is not supported yet");
-    }
-    for (var item : items) {
-      value = ItemIntrinsics.$getItem$(value, itemValue(item));
+    for (var step : steps) {
+      value = switch (step) {
+        case ItemStep(var text) -> {
+          if (text.isEmpty()) {
+            throw new PyValueError("Empty attribute in format string");
+          }
+          var itemIndex = fieldIndex(text);
+          yield ItemIntrinsics.$getItem$(value, itemIndex == -1 ? text : (Object) itemIndex);
+        }
+        case AttrStep(var name) -> {
+          if (name.isEmpty()) {
+            throw new PyValueError("Empty attribute in format string");
+          }
+          throw new UnimplementedFeatureError("attribute access in format fields is not supported yet");
+        }
+        case JunkStep _ -> throw new PyValueError(
+            "Only '.' or '[' may follow ']' in format field specifier");
+      };
     }
     value = switch (conversion) {
       case 0 -> value;
@@ -810,27 +827,24 @@ public final class FormattingIntrinsics {
     return length;
   }
 
-  private static Object itemValue(String item) {
-    return isDecimalDigits(item) ? (Object) parseIndex(item) : item;
-  }
-
-  private static boolean isDecimalDigits(String s) {
-    return !s.isEmpty() && s.codePoints().allMatch(Character::isDigit);
-  }
-
   /// CPython's get_integer: any Unicode decimal digit, leading zeros allowed, overflow is a ValueError.
-  private static long parseIndex(String digits) {
+  private static long fieldIndex(String digits) {
     var value = 0L;
+    var anyDigit = false;
     for (var i = 0; i < digits.length(); ) {
       var codepoint = digits.codePointAt(i);
-      i += Character.charCount(codepoint);
       var digit = Character.digit(codepoint, 10);
+      if (digit < 0) {
+        return -1;
+      }
       if (value > (Long.MAX_VALUE - digit) / 10) {
         throw new PyValueError("Too many decimal digits in format string");
       }
       value = value * 10 + digit;
+      i += Character.charCount(codepoint);
+      anyDigit = true;
     }
-    return value;
+    return anyDigit ? value : -1;
   }
 
   /// Resolves field names against the positional arguments; automatic (`{}`) and manual (`{0}`)
@@ -856,18 +870,18 @@ public final class FormattingIntrinsics {
         }
         return args[autoIndex++];
       }
-      if (isDecimalDigits(name)) {
-        var index = parseIndex(name);            // CPython parses the integer first
-        if (automatic) {
-          throw new PyValueError("cannot switch from automatic field numbering to manual field specification");
-        }
-        manual = true;
-        if (index >= args.length) {
-          throw new PyIndexError("Replacement index " + index + " out of range for positional args tuple");
-        }
-        return args[(int) index];
+      var index = fieldIndex(name);            // CPython parses the integer first
+      if (index == -1) {
+        throw new PyKeyError(StringIntrinsics.$repr$(name));
       }
-      throw new PyKeyError(StringIntrinsics.$repr$(name));
+      if (automatic) {
+        throw new PyValueError("cannot switch from automatic field numbering to manual field specification");
+      }
+      manual = true;
+      if (index >= args.length) {
+        throw new PyIndexError("Replacement index " + index + " out of range for positional args tuple");
+      }
+      return args[(int) index];
     }
   }
 
@@ -892,9 +906,11 @@ public final class FormattingIntrinsics {
   }
 
   /// `[[fill]align][sign][z][#][0][width][,|_][.precision][type]`
-  /// align/type are '\0' when absent; trailingJunk is set when more than one char follows.
+  /// align is '\0' and type is 0 when absent; the type is a Unicode code point
+  /// (a Py_UCS4 in CPython), so a supplementary character is a valid type.
+  /// trailingJunk is set when more than one code point follows the parsed parts.
   record Pyspec(int fill, char align, char sign, boolean z, boolean alt, boolean zero,
-                char grouping, char fracGrouping, long width, long precision, char type, boolean trailingJunk) {
+                char grouping, char fracGrouping, long width, long precision, int type, boolean trailingJunk) {
   }
 
   static Pyspec parseSpec(String spec) {
@@ -994,13 +1010,16 @@ public final class FormattingIntrinsics {
         throw new PyValueError("Cannot specify both ',' and '_'.");
       }
     }
-    var type = '\0';
+    var type = 0;
     var trailingJunk = false;
-    var remaining = length - index;
-    if (remaining == 1) {
-      type = spec.charAt(index);
-    } else if (remaining > 1) {
-      trailingJunk = true;
+    if (index < length) {
+      var typeCodePoint = spec.codePointAt(index);
+      var typeWidth = Character.charCount(typeCodePoint);
+      if (index + typeWidth < length) {
+        trailingJunk = true;
+      } else {
+        type = typeCodePoint;
+      }
     }
     return new Pyspec(fill, align, sign, z, alt, zero, grouping, fracGrouping, width, precision, type, trailingJunk);
   }
@@ -1037,9 +1056,9 @@ public final class FormattingIntrinsics {
     return new PyValueError("Invalid format specifier '" + spec + "' for object of type '" + typeName + "'");
   }
 
-  private static PyValueError unknownCode(char type, String typeName) {
+  private static PyValueError unknownCode(int type, String typeName) {
     return new PyValueError(type > 32 && type < 128
-        ? "Unknown format code '" + type + "' for object of type '" + typeName + "'"
+        ? "Unknown format code '" + (char) type + "' for object of type '" + typeName + "'"
         : "Unknown format code '\\x" + Integer.toHexString(type) + "' for object of type '" + typeName + "'");
   }
 
@@ -1067,9 +1086,9 @@ public final class FormattingIntrinsics {
     }
   }
 
-  private static PyValueError cannotSpecifyGrouping(char grouping, char type) {
+  private static PyValueError cannotSpecifyGrouping(char grouping, int type) {
     return new PyValueError(type > 32 && type < 128
-        ? "Cannot specify '" + grouping + "' with '" + type + "'."
+        ? "Cannot specify '" + grouping + "' with '" + (char) type + "'."
         : "Cannot specify '" + grouping + "' with '\\x" + Integer.toHexString(type) + "'.");
   }
 
@@ -1217,7 +1236,7 @@ public final class FormattingIntrinsics {
     var conversion = switch (type) {
       case '\0', 'n' -> 'g';  // without locale support, 'n' formats like 'g'
       case '%' -> 'f';
-      default -> type;
+      default -> (char) type;
     };
     var scaled = type == '%' ? value * 100.0 : value;
     var upper = type == 'E' || type == 'F' || type == 'G';

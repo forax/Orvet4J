@@ -13,7 +13,6 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -212,6 +211,14 @@ public class FormattingIntrinsicTest {
     }
 
     @Test
+    public void mappingCheckMatchesPyMappingCheckForTheExistingTypes() {
+      assertEquals("[1, 2]", stringMod("%s", new PyList<>(1L, 2L)));
+      assertEquals("{'a': 1}", stringMod("%s", withA(1L)));
+      // the leftover-arguments check is suppressed for mappings
+      assertEquals("abc", stringMod("abc", withA(1L)));
+    }
+
+    @Test
     public void percentTreatsListAndRangeAsMappings() {
       assertEquals("abc", stringMod("abc", new PyList<>(1L)));
       assertEquals("abc", stringMod("abc", PyRange.of(0L, 3L, 1L)));
@@ -302,6 +309,50 @@ public class FormattingIntrinsicTest {
       assertEquals("Hello Ada, 42% done", context.getGlobal("greeting"));
       assertEquals("cost: 012.3", context.getGlobal("row"));
       assertEquals(2L, context.getGlobal("rest"));
+    }
+
+    @Test
+    public void percentAfterALengthModifierIsNotALiteral() {
+      assertEquals("unsupported format character '%' (0x25) at index 2",
+          assertThrows(PyValueError.class, () -> stringMod("%l%", args(1L))).getMessage());
+      assertEquals("unsupported format character '%' (0x25) at index 2",
+          assertThrows(PyValueError.class, () -> stringMod("%h%", args(1L))).getMessage());
+      assertEquals("unsupported format character '%' (0x25) at index 2",
+          assertThrows(PyValueError.class, () -> stringMod("%L%", args(1L))).getMessage());
+      assertEquals("unsupported format character '%' (0x25) at index 2",
+          assertThrows(PyValueError.class, () -> stringMod("%l%", 1L)).getMessage());
+      // like CPython, the argument is consumed before the conversion is rejected
+      assertEquals("not enough arguments for format string",
+          assertThrows(PyTypeError.class, () -> stringMod("%l%", TupleIntrinsics.empty())).getMessage());
+      // a plain '%%' is still a literal, and a width still rejects the '%'
+      assertEquals("%", stringMod("%%", TupleIntrinsics.empty()));
+      assertEquals("not enough arguments for format string",
+          assertThrows(PyTypeError.class, () -> stringMod("%5%", TupleIntrinsics.empty())).getMessage());
+    }
+
+    @Test
+    public void unsupportedConversionConsumesTheArgumentFirst() {
+      assertEquals("not enough arguments for format string",
+          assertThrows(PyTypeError.class, () -> stringMod("%y", TupleIntrinsics.empty())).getMessage());
+      assertEquals("unsupported format character 'y' (0x79) at index 1",
+          assertThrows(PyValueError.class, () -> stringMod("%y", args(1L))).getMessage());
+      // the '*' width consumes its own argument before the conversion is rejected
+      assertEquals("not enough arguments for format string",
+          assertThrows(PyTypeError.class, () -> stringMod("%*y", args(1L))).getMessage());
+      var withK = new PyDict<String, Object>();
+      withK.put("k", 1L);
+      assertEquals("unsupported format character 'y' (0x79) at index 4",
+          assertThrows(PyValueError.class, () -> stringMod("%(k)y", withK)).getMessage());
+    }
+
+    @Test
+    public void unsupportedFormatCharacterDisplay() {
+      assertEquals("unsupported format character '\u001f' (0x1f) at index 1",
+          assertThrows(PyValueError.class, () -> stringMod("%\u001f", args(1L))).getMessage());
+      assertEquals("unsupported format character '?' (0x7f) at index 1",
+          assertThrows(PyValueError.class, () -> stringMod("%\u007f", args(1L))).getMessage());
+      assertEquals("unsupported format character '?' (0xe9) at index 2",
+          assertThrows(PyValueError.class, () -> stringMod("%lé", args(1L))).getMessage());
     }
   }
 
@@ -415,15 +466,6 @@ public class FormattingIntrinsicTest {
               () -> stringMod("%*s",
                   args(BigInteger.valueOf(Long.MIN_VALUE), "x"))).getMessage());
     }
-
-    @Test
-    public void nestedSpecArgumentLookupWinsOverTheRecursionLimit() {
-      var thrown = assertThrows(PyIndexError.class,
-          () -> fmt("{0:{1:{2}}}", "abc"));
-      assertEquals("Replacement index 1 out of range for positional args tuple", thrown.getMessage());
-      assertEquals("Max string recursion exceeded",
-          assertThrows(PyValueError.class, () -> fmt("{0:{1:{2}}}", "abc", "s", "")).getMessage());
-    }
   }
 
   @Nested
@@ -455,6 +497,75 @@ public class FormattingIntrinsicTest {
           assertThrows(PyValueError.class, () -> fmt("{0!x}", 1L)).getMessage());
       assertEquals("Unknown conversion specifier \\xe9",
           assertThrows(PyValueError.class, () -> fmt("{0!\u00e9}", 1L)).getMessage());
+    }
+
+    @Test
+    public void nestedSpecArgumentLookupWinsOverTheRecursionLimit() {
+      var thrown = assertThrows(PyIndexError.class,
+          () -> fmt("{0:{1:{2}}}", "abc"));
+      assertEquals("Replacement index 1 out of range for positional args tuple", thrown.getMessage());
+      assertEquals("Max string recursion exceeded",
+          assertThrows(PyValueError.class, () -> fmt("{0:{1:{2}}}", "abc", "s", "")).getMessage());
+    }
+
+    @Test
+    public void braceAfterBracketIsAnUnexpectedBrace() {
+      assertEquals("unexpected '{' in field name",
+          assertThrows(PyValueError.class, () -> fmt("{0[1]{}")).getMessage());
+      assertEquals("unexpected '{' in field name",
+          assertThrows(PyValueError.class, () -> fmt("{0[1]{}}")).getMessage());
+      // a ']' before any '[' is still part of the base name
+      assertEquals("'a]b'",
+          assertThrows(PyKeyError.class, () -> fmt("{a]b}")).getMessage());
+    }
+
+    @Test
+    public void fieldTailIsValidatedAfterTheArgumentIsResolved() {
+      assertEquals("Replacement index 0 out of range for positional args tuple",
+          assertThrows(PyIndexError.class, () -> fmt("{0.}")).getMessage());
+      assertEquals("Empty attribute in format string",
+          assertThrows(PyValueError.class, () -> fmt("{0.}", 1L)).getMessage());
+      assertEquals("'x'",
+          assertThrows(PyKeyError.class, () -> fmt("{x[]}")).getMessage());
+      assertEquals("cannot switch from automatic field numbering to manual field specification",
+          assertThrows(PyValueError.class, () -> fmt("{}{0.}", 1L)).getMessage());
+      assertEquals("Empty attribute in format string",
+          assertThrows(PyValueError.class, () -> fmt("{0.}{}", 1L)).getMessage());
+      assertEquals("Replacement index 0 out of range for positional args tuple",
+          assertThrows(PyIndexError.class, () -> fmt("{0[1]x}")).getMessage());
+      assertEquals("list index out of range",
+          assertThrows(PyIndexError.class, () -> fmt("{0[1]x}", new PyList<>(1L))).getMessage());
+      // the tail lookups happen in order: the IndexError of [9] wins over the
+      // "Empty attribute" of the following segment
+      assertEquals("list index out of range",
+          assertThrows(PyIndexError.class, () -> fmt("{0[9][.]}", new PyList<>(1L))).getMessage());
+      // when a lookup succeeds, the junk character after ']' is rejected
+      assertEquals("Only '.' or '[' may follow ']' in format field specifier",
+          assertThrows(PyValueError.class, () -> fmt("{0[0]x}", new PyList<>(7L))).getMessage());
+      // when the lookup fails, its error wins over the junk character
+      assertEquals("'int' object is not subscriptable",
+          assertThrows(PyTypeError.class, () -> fmt("{0[0]x}", 1L)).getMessage());
+    }
+
+    @Test
+    public void indexOverflowIsDetectedBeforeANonDigit() {
+      assertEquals("Too many decimal digits in format string",
+          assertThrows(PyValueError.class, () -> fmt("{99999999999999999999a}")).getMessage());
+      assertEquals("Too many decimal digits in format string",
+          assertThrows(PyValueError.class,
+              () -> fmt("{0[99999999999999999999a]}", new PyList<>(1L))).getMessage());
+      // without an overflow, a trailing non-digit makes it a keyword name
+      assertEquals("'12a'",
+          assertThrows(PyKeyError.class, () -> fmt("{12a}")).getMessage());
+      // and the argument is still resolved before the item index is parsed
+      assertEquals("Replacement index 0 out of range for positional args tuple",
+          assertThrows(PyIndexError.class, () -> fmt("{0[99999999999999999999a]}")).getMessage());
+    }
+
+    @Test
+    public void keywordFieldsNeedKwargsSupport() {
+      assertEquals("'x'",
+          assertThrows(PyKeyError.class, () -> fmt("{x}", 1L)).getMessage());
     }
   }
 
@@ -642,6 +753,23 @@ public class FormattingIntrinsicTest {
     public void overflowStillReportsTheFormatSpecMessage() {
       assertEquals("Too many decimal digits in format string",
           assertThrows(PyValueError.class, () -> formatValue(1L, "٩".repeat(20))).getMessage());
+    }
+
+    @Test
+    public void nonBmpPresentationTypeIsOneCodePoint() {
+      assertEquals("Unknown format code '\\x1f600' for object of type 'str'",
+          assertThrows(PyValueError.class, () -> formatValue("x", "😀")).getMessage());
+      assertEquals("Unknown format code '\\x1f600' for object of type 'int'",
+          assertThrows(PyValueError.class, () -> formatValue(1L, "😀")).getMessage());
+      // a valid type followed by junk is still an invalid specifier
+      assertEquals("Invalid format specifier '😀x' for object of type 'str'",
+          assertThrows(PyValueError.class, () -> formatValue("x", "😀x")).getMessage());
+      // a width followed by a supplementary type is not junk
+      assertEquals("Unknown format code '\\x1f600' for object of type 'str'",
+          assertThrows(PyValueError.class, () -> formatValue("x", "1😀")).getMessage());
+      // '\x7f' is below 128, so it is shown raw
+      assertEquals("Unknown format code '\u007f' for object of type 'str'",
+          assertThrows(PyValueError.class, () -> formatValue("x", "\u007f")).getMessage());
     }
   }
 
