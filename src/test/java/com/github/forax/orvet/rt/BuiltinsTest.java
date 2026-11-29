@@ -829,6 +829,29 @@ public final class BuiltinsTest {
     public void printNoArguments() throws IOException {
       assertEquals("\n", runCaptureOutput("print()"));
     }
+
+    @Test
+    public void printSeparatorAndEnd() throws IOException {
+      assertEquals("one-two!", runCaptureOutput("""
+          print("one", "two", sep="-", end="!")
+          """));
+    }
+
+    @Test
+    public void printNoneSeparatorAndEnd() throws IOException {
+      assertEquals("one two\n", runCaptureOutput("""
+          print("one", "two", sep=None, end=None)
+          """));
+    }
+
+    @Test
+    public void printThroughFunctionValueWithKeywords() throws IOException {
+      assertEquals("one:two!", runCaptureOutput("""
+          def apply(fn):
+              return fn("one", "two", sep=":", end="!")
+          apply(print)
+          """));
+    }
   }
 
 
