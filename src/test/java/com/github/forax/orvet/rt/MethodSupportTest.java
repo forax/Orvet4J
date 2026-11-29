@@ -173,7 +173,6 @@ public final class MethodSupportTest {
 
 
   @Nested
-  @Disabled  //FIXME Need to work on error messages
   public class MethodCallError {
 
     @Test
