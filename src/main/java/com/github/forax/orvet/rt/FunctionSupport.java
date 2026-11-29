@@ -89,10 +89,11 @@ final class FunctionSupport {
 
       var functionName = def.name();
       var parameters = def.parameters().stream().map(Stmt.FunctionDef.Param::name).toList();
-      var varargs = def.rest().isPresent();
+      var varargs = def.rest().isPresent() ? PyFunction.Code.VARARGS : 0;
+      var kwargs = def.keywordRest().isPresent() ? PyFunction.Code.KWARGS : 0;
       var defaultCount = countDefaults(def);
       var captureCount = type.parameterCount() - defaultCount;
-      var code = new PyFunction.Code(functionName, parameters, varargs,
+      var code = new PyFunction.Code(functionName, parameters, varargs | kwargs,
           defaultCount, captureCount, context, def);
 
       // CPython, creates a fresh function object each time it is executed

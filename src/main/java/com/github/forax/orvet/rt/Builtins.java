@@ -145,21 +145,21 @@ final class Builtins {
     }
 
     private static Code fixed(String name, String... parameters) {
-      return new Code(name, List.of(parameters), false, 0, 0, null, null);
+      return new Code(name, List.of(parameters), 0, 0, 0, null, null);
     }
 
     private static Code variadic(String name) {
-      return new Code(name, List.of(), true, 0, 0, null, null);
+      return new Code(name, List.of(), Code.VARARGS, 0, 0, null, null);
     }
 
     private static Code specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass,  returnType);
-      return new Code(name, List.of(parameters), false, 0, 0, context, null);
+      return new Code(name, List.of(parameters), 0, 0, 0, context, null);
     }
 
     private static Code specializedVariadic(String name, Class<?> intrinsicClass) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
-      return new Code(name, List.of(), true, 0, 0, context, null);
+      return new Code(name, List.of(), Code.VARARGS, 0, 0, context, null);
     }
   }
 

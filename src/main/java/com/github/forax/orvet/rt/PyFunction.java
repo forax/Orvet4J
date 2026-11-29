@@ -20,9 +20,12 @@ public final class PyFunction {
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
 
   static final class Code {
+    public static final int VARARGS = 0x1;
+    public static final int KWARGS = 0x2;
+
     private final String name;  //FIXME use real Python qualified name
     private final List<String> parameters;
-    private final boolean varargs;
+    private final int flags;  // 0 | VARARGS | KWARGS
     private final int defaultCount;
     private final int captureCount;
 
@@ -42,11 +45,11 @@ public final class PyFunction {
     // call sites (idempotent). Method handles are immutable data so benign race is fine
     MethodHandle thunkEntry;
 
-    Code(String name, List<String> parameters, boolean varargs, int defaultCount, int captureCount,
+    Code(String name, List<String> parameters, int flags, int defaultCount, int captureCount,
          CodeContext context, Stmt.FunctionDef functionDef) {
       this.name = name;
       this.parameters = parameters;
-      this.varargs = varargs;
+      this.flags = flags;
       this.defaultCount = defaultCount;
       this.captureCount = captureCount;
       this.context = context;
@@ -80,10 +83,10 @@ public final class PyFunction {
     boolean isBuiltin() { return functionDef == null; }
 
     /// True if the function has a rest parameter, builtin or not.
-    boolean isVariadic() { return varargs; }
+    boolean isVariadic() { return (flags & VARARGS) == VARARGS; }
 
     /// True if the function declares a `**kwargs` parameter.
-    boolean hasKeywordRest() { return functionDef != null && functionDef.keywordRest().isPresent(); }
+    boolean hasKeywordRest() { return (flags & KWARGS) == KWARGS; }
   }
 
   final Code code;
