@@ -5,6 +5,7 @@ import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
+import java.util.List;
 
 /// Contains all bootstrap methods entry points
 public final class RT {
@@ -28,6 +29,16 @@ public final class RT {
     var loader = new FunctionClassLoader(context, dictionary);
     return loader.define(className, bytes);
   }
+
+  public static PyFunction defineMethodFunction(Class<?> intrinsicsClass, Class<?> receiverClass, String name,
+                                                 int flags, Object[] defaults, String... parameterNames) {
+    var code = new PyFunction.Code(name, List.of(parameterNames), flags,
+        defaults.length, 0,
+        new PyFunction.MethodContext(intrinsicsClass, receiverClass),
+        null);
+    return new PyFunction(code, new Object[0], defaults);
+  }
+
 
 
   public static CallSite bsmSpecialize(MethodHandles.Lookup unused, String name, MethodType type, Class<?> intrinsicClass) {

@@ -1,13 +1,15 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySlice;
+import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
-import java.util.Arrays;
+import java.util.Map;
 import java.util.Objects;
 
 /// Python-list operations.
@@ -182,6 +184,37 @@ public final class ListIntrinsics {
 
   // -- method table
 
+  private static final Object[] EMPTY = new Object[0];
+
+  static PyFunction method(String name, String... parameterNames) {
+    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class,
+        name, 0,
+        EMPTY, parameterNames);
+  }
+
+  static PyFunction method(String name, int flags, Object[] defaults, String... parameterNames) {
+    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class,
+        name, flags,
+        defaults, parameterNames);
+  }
+
+  public static Map<String, PyFunction> methodMap() {
+    return Map.ofEntries(
+        Map.entry("append", method("append", "self", "item")),
+        Map.entry("clear", method("clear", "self")),
+        Map.entry("copy", method("copy", "self")),
+        Map.entry("count", method("count", "self", "value")),
+        Map.entry("extend", method("extend", "self", "iterable")),
+        Map.entry("index", method("index", 0, new Object[] { 0L, PyNone.INSTANCE }, "self", "value", "start", "stop")),
+        Map.entry("insert", method("insert", "self", "index", "value")),
+        Map.entry("pop", method("pop", 0, new Object[] { -1L }, "self", "index")),
+        Map.entry("remove", method("remove", "self", "value")),
+        Map.entry("reverse", method("reverse", "self")),
+        Map.entry("sort", method("sort", "self"))
+    );
+  }
+
+
   public static <E> Object _append_(PyList<E> list, E item) {
     Objects.requireNonNull(item);
     list.append(item);
@@ -236,7 +269,7 @@ public final class ListIntrinsics {
   public static Object _index_(PyList<?> list, Object value, Object start, Object stop) {
     return index(list, value,
         ItemIntrinsics.$toIndex$(start, "list"),
-        ItemIntrinsics.$toIndex$(stop, "list"));
+        stop == PyNone.INSTANCE ? list.size() : ItemIntrinsics.$toIndex$(stop, "list"));
   }
 
   public static <E> Object _insert_(PyList<? super E> list, Object indexObject, E value) {

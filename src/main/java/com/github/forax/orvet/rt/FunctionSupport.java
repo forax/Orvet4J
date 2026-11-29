@@ -89,8 +89,8 @@ final class FunctionSupport {
 
       var functionName = def.name();
       var parameters = def.parameters().stream().map(Stmt.FunctionDef.Param::name).toList();
-      var varargs = def.rest().isPresent() ? PyFunction.Code.VARARGS : 0;
-      var kwargs = def.keywordRest().isPresent() ? PyFunction.Code.KWARGS : 0;
+      var varargs = def.rest().isPresent() ? PyFunction.VARARGS : 0;
+      var kwargs = def.keywordRest().isPresent() ? PyFunction.KWARGS : 0;
       var defaultCount = countDefaults(def);
       var captureCount = type.parameterCount() - defaultCount;
       var code = new PyFunction.Code(functionName, parameters, varargs | kwargs,
@@ -502,7 +502,8 @@ final class FunctionSupport {
       MethodHandle target, test;
       if (byIdentity) {
         test = SAME_CALLEE.bindTo(callee);
-        target = getFunctionMH(function);
+        var bound = getFunctionMH(function);
+        target = dropArguments(bound, 0, Object.class);  // drop the callee
       } else {
         test = SAME_CODE.bindTo(code);
         target = getEntry(code);
@@ -512,7 +513,7 @@ final class FunctionSupport {
       var defaultValues = byIdentity ? function.defaults : null;
       var adapted = reorderPlan == null
           ? adaptArguments(code, target, 1, defaultValues, argCount).asType(type())
-          : adaptKeywords(code, target, type(), reorderPlan, defaultValues);
+          : adaptKeywords(code, target, type(), reorderPlan, defaultValues, positionalCount, keywordNames);
 
       // 7. Change the target of the existing call site
       if (promoted != null) {
@@ -558,8 +559,7 @@ final class FunctionSupport {
           insertArguments(compiledEntry, 0, capturedArgs) :
           compiledEntry;
 
-      var bound = mh.bindTo(function);
-      return dropArguments(bound, 0, Object.class);  // drop the callee
+      return mh.bindTo(function);
     }
 
     static MethodHandle getEntry(PyFunction.Code code) {
@@ -591,9 +591,6 @@ final class FunctionSupport {
       }
       if (code.isBuiltin()) {
         var mh = Builtins.resolve(code);
-        if (code.specializationContext() != null) {
-          return mh;  // specializable function are not shared
-        }
         return code.compiledEntry = mh;  // idempotent, volatile write
       }
       synchronized (code) {
@@ -601,7 +598,7 @@ final class FunctionSupport {
         if (compiledEntry != null) {
           return compiledEntry;
         }
-        compiledEntry = compileBody(code.context(), code.functionDef());
+        compiledEntry = compileBody((ModuleContext) code.context(), code.functionDef());
         code.compiledEntry = compiledEntry;  // volatile write
         return compiledEntry;
       }
@@ -693,8 +690,8 @@ final class FunctionSupport {
 
     /// Adapts the entry to the call site, permuting the arguments according to the plan.
     /// The parameters the call does not supply get their default value (see adaptArguments for `defaults`).
-    private MethodHandle adaptKeywords(PyFunction.Code code, MethodHandle entry, MethodType type,
-                                        int[] plan, Object[] defaults) {
+    static MethodHandle adaptKeywords(PyFunction.Code code, MethodHandle entry, MethodType type,
+                               int[] plan, Object[] defaults, int positionalCount, String[] keywordNames) {
       var arity = code.arity();
       var restCount = Math.max(0, positionalCount - arity);
 
@@ -802,9 +799,6 @@ final class FunctionSupport {
   /// @return array where index `i` maps call-site argument `i` to its canonical slot
   /// @throws PyTypeError if keywords are unknown, duplicate, or missing required parameters
   static int[] reorderKeywordArguments(PyFunction.Code code, int positionalCount, String[] keywordNames) {
-    if (code.isBuiltin() & !code.hasKeywordRest()) {
-      throw builtinKeywords(code);
-    }
     var parameters = code.parameters();
     var arity = parameters.size();
 
@@ -863,12 +857,6 @@ final class FunctionSupport {
       }
     }
     return count;
-  }
-
-  /// Fixed-arity builtins are positional-only (as in CPython). Variadic builtins accept keywords in CPython
-  /// (print(sep=...), int(x, base=...)) but we do not have keyword ABI for builtins yet.
-  private static RuntimeException builtinKeywords(PyFunction.Code code) {
-    return new PyTypeError(code.name() + "() takes no keyword arguments");
   }
 
   private static PyTypeError unexpectedKeyword(PyFunction.Code code, String name) {

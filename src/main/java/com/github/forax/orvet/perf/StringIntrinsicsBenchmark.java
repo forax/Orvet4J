@@ -297,7 +297,7 @@ public class StringIntrinsicsBenchmark {
   // -- search: _find_, _rfind_, _index_, _rindex_, _count_, _startswith_, _endswith_,
   //            _partition_, _rpartition_
 
-  @Benchmark
+  /*@Benchmark
   public Object find_latin1() {
     return _find_(latin1, SUB_LATIN1);
   }
@@ -409,7 +409,7 @@ public class StringIntrinsicsBenchmark {
   @Benchmark
   public Object rsplit_not_latin1() {
     return _rsplit_(notLatin1, SEPARATOR_SPACE);
-  }
+  }*/
 
   @Benchmark
   public Object splitlines_latin1() {
@@ -431,7 +431,7 @@ public class StringIntrinsicsBenchmark {
     return _join_(JOIN_SEPARATOR, JOIN_ITEMS_NOT_LATIN1);
   }
 
-  @Benchmark
+  /*@Benchmark
   public Object strip_latin1() {
     return _strip_(latin1);
   }
@@ -469,7 +469,7 @@ public class StringIntrinsicsBenchmark {
   @Benchmark
   public Object replace_not_latin1() {
     return _replace_(notLatin1, OLD_NOT_LATIN1, NEW_NOT_LATIN1);
-  }
+  }*/
 
   @Benchmark
   public Object removeprefix_latin1() {

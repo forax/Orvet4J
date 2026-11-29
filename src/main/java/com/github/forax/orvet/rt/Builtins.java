@@ -149,7 +149,7 @@ final class Builtins {
     }
 
     private static Code variadic(String name) {
-      return new Code(name, List.of(), Code.VARARGS, 0, 0, null, null);
+      return new Code(name, List.of(), PyFunction.VARARGS, 0, 0, null, null);
     }
 
     private static Code specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
@@ -159,11 +159,11 @@ final class Builtins {
 
     private static Code specializedVariadic(String name, Class<?> intrinsicClass) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
-      return new Code(name, List.of(), Code.VARARGS, 0, 0, context, null);
+      return new Code(name, List.of(), PyFunction.VARARGS, 0, 0, context, null);
     }
 
     private static Code variadicAndKeywordRest(String name) {
-      return new Code(name, List.of(), Code.VARARGS | Code.KWARGS, 0, 0, null, null);
+      return new Code(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, null, null);
     }
   }
 
@@ -188,9 +188,12 @@ final class Builtins {
   /// is an Object[] that call sites fill explicitly (never through the varargs-collector bit).
   static MethodHandle resolve(Code code) {
     var name = code.name();
-    var mh = switch (code.specializationContext()) {
+    var mh = switch (code.context()) {
       case PyFunction.SpecializationContext(var intrinsicClass, var returnType) ->
           SpecializationSupport.specialize("$" + name + "$", builtinMethodType(code, returnType), intrinsicClass);
+      case PyFunction.MethodContext context ->
+          MethodSupport.MethodCallSite.resolve(name, builtinMethodType(code, Object.class), context);
+      case ModuleContext _ -> throw new AssertionError("module context");
       case null -> {
         var methodType = builtinMethodType(code, Object.class);
         try {

@@ -3,19 +3,18 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyException;
 import com.github.forax.orvet.rt.error.PyTypeError;
-import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.ListIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 
 import java.lang.invoke.CallSite;
-import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.MutableCallSite;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static java.lang.invoke.MethodHandles.dropArguments;
@@ -56,31 +55,54 @@ final class MethodSupport {
     };
 
     private final String name;
+    private final int positionalCount;
+    private final String[] keywordNames;
 
-    private MethodCallSite(MethodType type, String name) {
+    private MethodCallSite(MethodType type, String name, int positionalCount, String[] keywordNames) {
       this.name = name;
+      this.positionalCount = positionalCount;
+      this.keywordNames = keywordNames;
       super(type);
       setTarget(foldArguments(exactInvoker(type), FALLBACK.bindTo(this)));
     }
 
     private MethodHandle fallback(Object receiver) {
-      var receiverClass = receiver.getClass();
-      var intrinsicAndTest = intrinsicForClass(receiver);
-      var methodType = MethodType.genericMethodType(type().parameterCount())
-          .changeParameterType(0, receiverClass);
 
-      var intrinsicClass = intrinsicAndTest.intrinsicClass;
-      var mh = resolveAndCache(intrinsicClass, name, methodType);
-      if (mh == null) {
-        throw methodNotFound(receiver, intrinsicClass, name);
+      // 1. Check the receiver
+      var functionAndTest = intrinsicForClass(receiver);
+      var argCount = type().parameterCount();
+      var function = functionAndTest.function;
+
+      // 2. Check the function exists
+      if (function == null) {
+        throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver) + "' object has no attribute '" + name + "'");
+      }
+      var code = function.code;
+
+      // 3. Validate the arguments before resolving the function
+      int[] reorderPlan;
+      if (keywordNames.length == 0) {
+        FunctionSupport.checkArity(code, argCount);
+        reorderPlan = null;
+      } else {
+        reorderPlan = FunctionSupport.reorderKeywordArguments(code, positionalCount, keywordNames);
       }
 
-      var test = intrinsicAndTest.test;
-      var target = mh.asType(type());
-      var guard = guardWithTest(test, target, new MethodCallSite(type(), name).dynamicInvoker());
+      // 4. Resolve the function
+      var target = FunctionSupport.FunctionCallSite.getFunctionMH(function);
+
+      // 5. Adapt to the call site.
+      var defaultValues = function.defaults;
+      var adapted = reorderPlan == null
+          ? FunctionSupport.FunctionCallSite.adaptArguments(code, target, 0, defaultValues, argCount).asType(type())
+          : FunctionSupport.FunctionCallSite.adaptKeywords(code, target, type(), reorderPlan, defaultValues, positionalCount, keywordNames);
+
+      // 6. Install the inlining cache
+      var test = functionAndTest.test;
+      var guard = guardWithTest(test, adapted, new MethodCallSite(type(), name, positionalCount, keywordNames).dynamicInvoker());
       setTarget(guard);
 
-      return target;
+      return adapted;
     }
 
     private static boolean typeCheck(Class<?> expectedClass, Object receiver) {
@@ -88,6 +110,18 @@ final class MethodSupport {
     }
     private static boolean instanceCheck(Object expected, Object receiver) {
       return expected == receiver;
+    }
+
+    static MethodHandle resolve(String name, MethodType codeType, PyFunction.MethodContext context) {
+      var methodType = codeType.changeParameterType(0, context.receiverClass());
+      var intrinsicClass = context.intrinsicClass();
+      try {
+        return LOOKUP.findStatic(intrinsicClass, "_" + name + "_", methodType);
+      } catch (NoSuchMethodException e) {
+        throw new PyAttributeError("object has no attribute '" + name + "'", e);
+      } catch (IllegalAccessException e) {
+        throw new AssertionError(e);
+      }
     }
 
     private static MethodHandle resolveAndCache(Class<?> intrinsic, String name, MethodType methodType) {
@@ -138,31 +172,51 @@ final class MethodSupport {
     }
 
     static CallSite methodCall(String name, MethodType type, int positionalCount, String... keywordNames) {
-      if (keywordNames.length != 0) {
-        return new ConstantCallSite(throwMH(type,
-            new UnimplementedFeatureError("method calls with keyword arguments are not supported yet")));
+      return new MethodCallSite(type, name, positionalCount, keywordNames);
+    }
+
+
+    private static final ClassValue<Map<String, PyFunction>> METHOD_MAP_VALUE = new ClassValue<>() {
+      @Override
+      protected Map<String, PyFunction> computeValue(Class<?> type) {
+        if (type == String.class) {
+          return StringIntrinsics.methodMap();
+        }
+        if (type == PyList.class) {
+          return ListIntrinsics.methodMap();
+        }
+        if (type == PyDict.class) {
+          return DictIntrinsics.methodMap();
+        }
+        throw new AssertionError("invalid class " + type);
       }
-      return new MethodCallSite(type, name);
+    };
+
+    private record FunctionAndTest(PyFunction function, MethodHandle test) {}
+
+    private FunctionAndTest intrinsicClass(Class<?> receiverClass) {
+      var methodMap = METHOD_MAP_VALUE.get(receiverClass);
+      var function = methodMap.get(name);
+      var test = TYPE_CHECK.bindTo(receiverClass);
+      return new FunctionAndTest(function, test);
+    }
+    private FunctionAndTest intrinsicPyType(PyType pyType) {
+      var receiverClass = switch (pyType) {
+        case PyType.DICT -> PyDict.class;
+        default -> throw new PyAttributeError("'" + pyType.function().name() + "' has no attribute '" + name + "'");
+      };
+      var methodMap = METHOD_MAP_VALUE.get(receiverClass);
+      var function = methodMap.get(name);
+      var test = INSTANCE_CHECK.bindTo(pyType);
+      return new FunctionAndTest(function, test);
     }
 
-    private record IntrinsicAndTest(Class<?> intrinsicClass, MethodHandle test) {}
-
-    private static IntrinsicAndTest intrinsicClass(Class<?> intrinsicClass, Object receiver) {
-      return new IntrinsicAndTest(intrinsicClass, TYPE_CHECK.bindTo(receiver.getClass()));
-    }
-    private static IntrinsicAndTest intrinsicPyType(Class<?> intrinsicClass, PyType pyType) {
-      return new IntrinsicAndTest(intrinsicClass, INSTANCE_CHECK.bindTo(pyType));
-    }
-
-    private IntrinsicAndTest intrinsicForClass(Object receiver) {
+    private FunctionAndTest intrinsicForClass(Object receiver) {
       return switch (receiver) {
-        case String _ -> intrinsicClass(StringIntrinsics.class, receiver);
-        case PyList<?> _ -> intrinsicClass(ListIntrinsics.class, receiver);
-        case PyDict<?, ?> _ -> intrinsicClass(DictIntrinsics.class, receiver);
-        case PyType type -> switch (type) {
-          case PyType.DICT -> intrinsicPyType(DictIntrinsics.class, type);
-          default -> throw new PyAttributeError("'" + type.function().name() + "' has no attribute '" + name + "'");
-        };
+        case String _ -> intrinsicClass(String.class);
+        case PyList<?> _ -> intrinsicClass(PyList.class);
+        case PyDict<?, ?> _ -> intrinsicClass(PyDict.class);
+        case PyType type -> intrinsicPyType(type);
         default -> throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver) + "' object has no attribute '" + name + "'");
       };
     }

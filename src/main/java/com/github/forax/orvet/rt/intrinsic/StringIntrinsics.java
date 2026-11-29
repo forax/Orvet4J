@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
+import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
@@ -25,12 +26,10 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.isInt;
 import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.normalize;
-import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.toBigInteger;
-import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.toDouble;
 import static com.github.forax.orvet.rt.intrinsic.RangeIntrinsics.bigStart;
 import static com.github.forax.orvet.rt.intrinsic.RangeIntrinsics.bigStep;
 import static com.github.forax.orvet.rt.intrinsic.RangeIntrinsics.bigStop;
@@ -583,6 +582,74 @@ public final class StringIntrinsics {
 
 
   // -- method table
+
+  private static final Object[] EMPTY = new Object[0];
+
+  static PyFunction method(String name, String... parameterNames) {
+    return RT.defineMethodFunction(StringIntrinsics.class, String.class,
+        name, 0,
+        EMPTY, parameterNames);
+  }
+
+  static PyFunction method(String name, int flags, Object[] defaults, String... parameterNames) {
+    return RT.defineMethodFunction(StringIntrinsics.class, String.class,
+        name, flags,
+        defaults, parameterNames);
+  }
+
+  public static Map<String, PyFunction> methodMap() {
+    return Map.ofEntries(
+        Map.entry("capitalize", method("capitalize", "self")),
+        Map.entry("casefold", method("casefold", "self")),
+        Map.entry("count", method("count", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
+        Map.entry("endswith", method("endswith", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "suffix", "start", "end")),
+        Map.entry("find", method("find", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
+        Map.entry("format", method("format", PyFunction.VARARGS, EMPTY, "self")),
+        Map.entry("index", method("index", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
+        Map.entry("isalnum", method("isalnum", "self")),
+        Map.entry("isalpha", method("isalpha", "self")),
+        Map.entry("isascii", method("isascii", "self")),
+        Map.entry("isdecimal", method("isdecimal", "self")),
+        Map.entry("isdigit", method("isdigit", "self")),
+        Map.entry("islower", method("islower", "self")),
+        Map.entry("isspace", method("isspace", "self")),
+        Map.entry("isupper", method("isupper", "self")),
+        Map.entry("join", method("join", "self", "iterable")),
+        Map.entry("lower", method("lower", "self")),
+        Map.entry("lstrip", method("lstrip", 0,
+            new Object[] { PyNone.INSTANCE }, "self", "chars")),
+        Map.entry("partition", method("partition", "self", "sep")),
+        Map.entry("removeprefix", method("removeprefix", "self", "prefix")),
+        Map.entry("removesuffix", method("removesuffix", "self", "suffix")),
+        Map.entry("replace", method("replace", 0,
+            new Object[] { -1L }, "self", "old", "new", "count")),
+        Map.entry("rfind", method("rfind", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
+        Map.entry("rindex", method("rindex", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
+        Map.entry("rpartition", method("rpartition", "self", "sep")),
+        Map.entry("rsplit", method("rsplit", 0,
+            new Object[] { PyNone.INSTANCE, -1L }, "self", "separator", "maxsplit")),
+        Map.entry("rstrip", method("rstrip", 0,
+            new Object[] { PyNone.INSTANCE }, "self", "chars")),
+        Map.entry("split", method("split", 0,
+            new Object[] { PyNone.INSTANCE, -1L }, "self", "separator", "maxsplit")),
+        Map.entry("splitlines", method("splitlines", 0,
+            new Object[] { false }, "self", "keepends")),
+        Map.entry("startswith", method("startswith", 0,
+            new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "prefix", "start", "end")),
+        Map.entry("strip", method("strip", 0,
+            new Object[] { PyNone.INSTANCE }, "self", "chars")),
+        Map.entry("swapcase", method("swapcase", "self")),
+        Map.entry("title", method("title", "self")),
+        Map.entry("upper", method("upper", "self")),
+        Map.entry("zfill", method("zfill", "self", "width"))
+    );
+  }
 
   public static Object _lower_(String s) {
     // Final_Sigma is the only context-sensitive lowercase mapping: CPython maps

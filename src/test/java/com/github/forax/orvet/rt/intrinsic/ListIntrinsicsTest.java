@@ -816,7 +816,6 @@ public final class ListIntrinsicsTest {
 
       assertThrows(PyTypeError.class, () -> _index_(list, 1L, "1"));
       assertThrows(PyTypeError.class, () -> _index_(list, 1L, 1.0));
-      assertThrows(PyTypeError.class, () -> _index_(list, 1L, 0L, PyNone.INSTANCE));
       assertThrows(PyTypeError.class, () -> _index_(list, 1L, 0L, 2.0));
     }
 

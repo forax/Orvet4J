@@ -1,12 +1,16 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyType;
+import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 
+import java.util.Map;
 import java.util.Objects;
 
 /// Python dictionary operations. Storage mechanics live in [PyDict].
@@ -60,6 +64,45 @@ public final class DictIntrinsics {
 
 
   // -- method table
+
+  private static final Object[] EMPTY = new Object[0];
+  private static final Object MISSING = new Object();
+
+  static PyFunction method(String name, String... parameterNames) {
+    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class,
+        name, 0,
+        EMPTY, parameterNames);
+  }
+
+  static PyFunction method(String name, int flags, Object[] defaults, String... parameterNames) {
+    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class,
+        name, flags,
+        defaults, parameterNames);
+  }
+
+  static PyFunction methodFactory(String name, int flags, Class<?> receiverClass, Object[] defaults, String... parameterNames) {
+    return RT.defineMethodFunction(DictIntrinsics.class, receiverClass,
+        name, flags,
+        defaults, parameterNames);
+  }
+
+  public static Map<String, PyFunction> methodMap() {
+    return Map.ofEntries(
+        Map.entry("clear", method("clear", "self")),
+        Map.entry("copy", method("copy", "self")),
+        Map.entry("fromkeys", methodFactory("fromkeys", 0, PyType.class,
+            new Object[] { PyNone.INSTANCE }, "cls", "iterable", "value")),
+        Map.entry("get", method("get", 0,
+            new Object[] { PyNone.INSTANCE }, "self", "key", "default")),
+        Map.entry("pop", method("pop", 0,
+            new Object[] { MISSING }, "self", "key", "default")),
+        Map.entry("popitem", method("popitem", "self")),
+        Map.entry("setdefault", method("setdefault", 0,
+            new Object[] { PyNone.INSTANCE }, "self", "key", "default")),
+        Map.entry("update", method("update", 0,
+            new Object[] { new PyDict<>() }, "self", "other"))
+    );
+  }
 
   public static Object _clear_(PyDict<?,?> dict) {
     Objects.requireNonNull(dict);
@@ -121,6 +164,12 @@ public final class DictIntrinsics {
     Objects.requireNonNull(key);
     Objects.requireNonNull(defaultValue);
     var value = dict.remove(key);
+    if (defaultValue == MISSING) {
+      if (value == null) {
+        throw missingKey(key);
+      }
+      return value;
+    }
     return value == null ? defaultValue : value;
   }
 
@@ -161,6 +210,7 @@ public final class DictIntrinsics {
     updateFrom(dict, other);
     return PyNone.INSTANCE;
   }
+
 
   // -- helpers
 

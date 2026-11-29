@@ -16,13 +16,14 @@ import java.util.Objects;
 /// A Python function (or a native/builtin one, see [Code#isBuiltin()]).
 public final class PyFunction {
   /// Common context interface between specializable builtin and Python function
-  sealed interface CodeContext permits ModuleContext, SpecializationContext { }
+  sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext { }
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
+  record MethodContext(Class<?> intrinsicClass, Class<?> receiverClass) implements CodeContext { }
+
+  public static final int VARARGS = 0x1;
+  public static final int KWARGS = 0x2;
 
   static final class Code {
-    public static final int VARARGS = 0x1;
-    public static final int KWARGS = 0x2;
-
     private final String name;  //FIXME use real Python qualified name
     private final List<String> parameters;
     private final int flags;  // 0 | VARARGS | KWARGS
@@ -63,7 +64,7 @@ public final class PyFunction {
     int firstDefault() { return parameters.size() - defaultCount; }
     int captureCount() { return captureCount; }
 
-    ModuleContext context() { return (ModuleContext) context; }
+    CodeContext context() { return context; }
     SpecializationContext specializationContext() { return (SpecializationContext) context; }
     Stmt.FunctionDef functionDef() { return functionDef; }
 
