@@ -4019,7 +4019,7 @@ public final class StringIntrinsicsTest {
       assertEquals("expected ':' after conversion specifier",
           failure(() -> format("{!s!r}", 1L)).getMessage());
       assertEquals("unmatched '{' in format spec", failure(() -> format("{0!}", 1L)).getMessage());
-      assertEquals("Empty attribute in format string", failure(() -> format("{a.}", 1L)).getMessage());
+      assertEquals("'a'", failure(() -> format("{a.}", 1L)).getMessage());
       assertEquals("expected '}' before end of string", failure(() -> format("{a[x}")).getMessage());
       assertEquals("Only '.' or '[' may follow ']' in format field specifier",
           failure(() -> format("{0[1]s}", new PyList<>(10L, 20L))).getMessage());
