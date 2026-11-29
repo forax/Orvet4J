@@ -239,20 +239,11 @@ final class Builtins {
       }
       var value = kwargs.valueAt(i);
       switch (key) {
-        case "sep" -> {
-          sep = extractStringOption("sep", value, " ");
-        }
-        case "end" -> {
-          end = extractStringOption("end", value, "\n");
-        }
-        case "flush" -> {
-          flush = TruthinessIntrinsics.$truthy$(value);
-        }
-        case "file" -> {
-          throw new UnimplementedFeatureError("print(file=...)");
-        }
-        default -> throw new PyTypeError(
-            "'" + key + "' is an invalid keyword argument for print()");
+        case "sep" -> sep = extractStringOption("sep", value, " ");
+        case "end" -> end = extractStringOption("end", value, "\n");
+        case "flush" -> flush = TruthinessIntrinsics.$truthy$(value);
+        case "file" -> throw new UnimplementedFeatureError("print(file=...)");
+        default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for print()");
       }
     }
 
