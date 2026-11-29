@@ -2572,13 +2572,6 @@ public final class FunctionSupportTest {
 
     @ParameterizedTest(name = "{0} callees seen before")
     @ValueSource(ints = {0, 1, 4, 5, 8})
-    public void keywordsOnAVariadicBuiltin(int n) {
-      assertThrows(UnimplementedFeatureError.class,
-          () -> run(builtinKeywordSource(n, "apply(print)\n")));
-    }
-
-    @ParameterizedTest(name = "{0} callees seen before")
-    @ValueSource(ints = {0, 1, 4, 5, 8})
     public void tooManyPositionalWithKeywordsIsTheSameEverywhere(int n) {
       var source = builtinKeywordSource(n, """
       def one(a):

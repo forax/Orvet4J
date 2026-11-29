@@ -85,7 +85,7 @@ final class Builtins {
           fixed("oct", "x"),
           fixed("ord", "c"),
           variadic("pow"),
-          variadic("print"),
+          variadicAndKeywordRest("print"),
           specialized("repr", StringIntrinsics.class, String.class, "object"),
           variadic("range"),
           variadic("round"),
@@ -161,6 +161,10 @@ final class Builtins {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
       return new Code(name, List.of(), Code.VARARGS, 0, 0, context, null);
     }
+
+    private static Code variadicAndKeywordRest(String name) {
+      return new Code(name, List.of(), Code.VARARGS | Code.KWARGS, 0, 0, null, null);
+    }
   }
 
   private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
@@ -210,6 +214,9 @@ final class Builtins {
     if (code.isVariadic()) {
       types.add(Object[].class);
     }
+    if (code.hasKeywordRest()) {
+      types.add(PyDict.class);
+    }
     return MethodType.methodType(returnType, types);
   }
 
@@ -217,16 +224,60 @@ final class Builtins {
   // -- Builtins
 
   @SuppressWarnings("unused")
-  public static Object _print_(Object... args) {
+  public static Object _print_(Object[] args, PyDict<Object, Object> kwargs) {
+    var sep = " ";
+    var end = "\n";
+    var flush = false;
+    for (var i = 0; i < kwargs.entryCount(); i++) {
+      if (!kwargs.isLive(i)) {
+        continue;
+      }
+      var keyAt = kwargs.keyAt(i);
+      if (!(keyAt instanceof String key)) {
+        throw new PyTypeError("'" + StringIntrinsics.$str$(keyAt) +
+            "' is an invalid keyword argument for print()");
+      }
+      var value = kwargs.valueAt(i);
+      switch (key) {
+        case "sep" -> {
+          sep = extractStringOption("sep", value, " ");
+        }
+        case "end" -> {
+          end = extractStringOption("end", value, "\n");
+        }
+        case "flush" -> {
+          flush = TruthinessIntrinsics.$truthy$(value);
+        }
+        case "file" -> {
+          throw new UnimplementedFeatureError("print(file=...)");
+        }
+        default -> throw new PyTypeError(
+            "'" + key + "' is an invalid keyword argument for print()");
+      }
+    }
+
     var builder = new StringBuilder();
     var separator = "";
     for (var arg : args) {
       builder.append(separator).append(StringIntrinsics.$str$(arg));
-      separator = " ";
+      separator = sep;
     }
-    builder.append('\n');
+    builder.append(end);
     System.out.print(builder);
+    if (flush) {
+      System.out.flush();
+    }
     return PyNone.INSTANCE;
+  }
+
+  private static String extractStringOption(String name, Object value, String defaultValue) {
+    if (value == PyNone.INSTANCE) {
+      return defaultValue;
+    }
+    if (!(value instanceof String string)) {
+      throw new PyTypeError(name + " must be None or a string, not " + typeName(value));
+    }
+    return string;
   }
 
   @SuppressWarnings("unused")

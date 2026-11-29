@@ -802,7 +802,7 @@ final class FunctionSupport {
   /// @return array where index `i` maps call-site argument `i` to its canonical slot
   /// @throws PyTypeError if keywords are unknown, duplicate, or missing required parameters
   static int[] reorderKeywordArguments(PyFunction.Code code, int positionalCount, String[] keywordNames) {
-    if (code.isBuiltin()) {
+    if (code.isBuiltin() & !code.hasKeywordRest()) {
       throw builtinKeywords(code);
     }
     var parameters = code.parameters();
@@ -868,9 +868,6 @@ final class FunctionSupport {
   /// Fixed-arity builtins are positional-only (as in CPython). Variadic builtins accept keywords in CPython
   /// (print(sep=...), int(x, base=...)) but we do not have keyword ABI for builtins yet.
   private static RuntimeException builtinKeywords(PyFunction.Code code) {
-    if (code.isVariadic()) {
-      return new UnimplementedFeatureError("keyword arguments of the built-in function " + code.name() + "()");
-    }
     return new PyTypeError(code.name() + "() takes no keyword arguments");
   }
 
