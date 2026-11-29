@@ -225,9 +225,10 @@ final class Builtins {
 
   @SuppressWarnings("unused")
   public static Object _print_(Object[] args, PyDict<Object, Object> kwargs) {
-    var sep = " ";
-    var end = "\n";
-    var flush = false;
+    var sep = (Object) null;
+    var end = (Object) null;
+    var flush = (Object) null;
+    var hasFileObject = false;
     for (var i = 0; i < kwargs.entryCount(); i++) {
       if (!kwargs.isLive(i)) {
         continue;
@@ -237,32 +238,37 @@ final class Builtins {
         throw new PyTypeError("'" + StringIntrinsics.$str$(keyAt) +
             "' is an invalid keyword argument for print()");
       }
-      var value = kwargs.valueAt(i);
       switch (key) {
-        case "sep" -> sep = extractStringOption("sep", value, " ");
-        case "end" -> end = extractStringOption("end", value, "\n");
-        case "flush" -> flush = TruthinessIntrinsics.$truthy$(value);
-        case "file" -> throw new UnimplementedFeatureError("print(file=...)");
+        case "sep" -> sep = kwargs.valueAt(i);
+        case "end" -> end = kwargs.valueAt(i);
+        case "flush" -> flush = kwargs.valueAt(i);
+        case "file" -> hasFileObject = kwargs.valueAt(i) != PyNone.INSTANCE;
         default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for print()");
       }
+    }
+    var flushRequested = flush == null ? false : TruthinessIntrinsics.$truthy$(flush);
+    var sepString = extractStringOption("sep", sep, " ");
+    var endString = extractStringOption("end", end, "\n");
+    if (hasFileObject) {
+      throw new UnimplementedFeatureError("print(file=...)");
     }
 
     var builder = new StringBuilder();
     var separator = "";
     for (var arg : args) {
       builder.append(separator).append(StringIntrinsics.$str$(arg));
-      separator = sep;
+      separator = sepString;
     }
-    builder.append(end);
+    builder.append(endString);
     System.out.print(builder);
-    if (flush) {
+    if (flushRequested) {
       System.out.flush();
     }
     return PyNone.INSTANCE;
   }
 
   private static String extractStringOption(String name, Object value, String defaultValue) {
-    if (value == PyNone.INSTANCE) {
+    if (value == null || value == PyNone.INSTANCE) {
       return defaultValue;
     }
     if (!(value instanceof String string)) {
