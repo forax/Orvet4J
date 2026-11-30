@@ -30,24 +30,24 @@ import java.util.HashMap;
 import java.util.List;
 
 final class Builtins {
-  // There is a circular dependency between Builtins and PyTuple.
+  // There is a circular dependency between Builtins and PyType.
   // PyTuple function (constructor) are initialized from builtin codes.
   // Builtin PyTypes need to be stored in the BUILTINS MAP.
   // This class solved that issue by being the source of truth for both
-  // Builtins and PyTuple.
+  // Builtins and PyType.
   // While this class is syntactically declared inside Builtins,
   // it should *never* access fields/methods from Builtins
   static final class CodeInitialization {
     static final Object[] EMPTY = new Object[0];
 
     static final HashMap<String, PyFunction> CONSTRUCTOR_FUNCTIONS;
-    static final Code[] BUILTINS_CODES;
+    static final PyFunction[] BUILTINS_FUNCTIONS;
     static {
-      var constructorCodes = new Code[]{
+      var constructors = new PyFunction[]{
           specializedVariadic("bool", TypeIntrinsics.class),
           specializedVariadic("int", TypeIntrinsics.class),
           specializedVariadic("float", TypeIntrinsics.class),
-          specializedWithDefaults("str", StringIntrinsics.class, String.class, 1, "object"),
+          specializedWithDefaults("str", StringIntrinsics.class, String.class,  new Object[] { "" }, "object"),
           variadic("tuple"),
           variadic("list"),
           variadic("dict"),
@@ -59,13 +59,12 @@ final class Builtins {
           specialized("type", TypeIntrinsics.class, PyType.class, "object")
       };
       var constructorFunctions = new HashMap<String, PyFunction>();
-      for (var code : constructorCodes) {
-        var defaults = code.name().equals("str") ? new Object[] { "" } : EMPTY;
-        constructorFunctions.put(code.name(), new PyFunction(code, EMPTY, defaults));
+      for (var constructor : constructors) {
+        constructorFunctions.put(constructor.name(), constructor);
       }
       CONSTRUCTOR_FUNCTIONS = constructorFunctions;
 
-      BUILTINS_CODES = new Code[]{
+      BUILTINS_FUNCTIONS = new PyFunction[]{
           fixed("abs", "x"),
           fixed("all", "iterable"),
           fixed("any", "iterable"),
@@ -145,32 +144,38 @@ final class Builtins {
       };
     }
 
-    private static Code fixed(String name, String... parameters) {
-      return new Code(name, List.of(parameters), 0, 0, 0, null, null);
+    private static PyFunction fixed(String name, String... parameters) {
+      var code = new Code(name, List.of(parameters), 0, 0, 0, null, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
     }
 
-    private static Code variadic(String name) {
-      return new Code(name, List.of(), PyFunction.VARARGS, 0, 0, null, null);
+    private static PyFunction variadic(String name) {
+      var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, null, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
     }
 
-    private static Code specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
+    private static PyFunction specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
-      return new Code(name, List.of(parameters), 0, 0, 0, context, null);
+      var code = new Code(name, List.of(parameters), 0, 0, 0, context, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
     }
 
-    private static Code specializedWithDefaults(String name, Class<?> intrinsicClass, Class<?> returnType,
-                                                int defaultCount, String... parameters) {
+    private static PyFunction specializedWithDefaults(String name, Class<?> intrinsicClass, Class<?> returnType,
+                                                Object[] defaults, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
-      return new Code(name, List.of(parameters), 0, defaultCount, 0, context, null);
+      var code = new Code(name, List.of(parameters), 0, defaults.length, 0, context, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, defaults);
     }
 
-    private static Code specializedVariadic(String name, Class<?> intrinsicClass) {
+    private static PyFunction specializedVariadic(String name, Class<?> intrinsicClass) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
-      return new Code(name, List.of(), PyFunction.VARARGS, 0, 0, context, null);
+      var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, context, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
     }
 
-    private static Code variadicAndKeywordRest(String name) {
-      return new Code(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, null, null);
+    private static PyFunction variadicAndKeywordRest(String name) {
+      var code = new Code(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, null, null);
+      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
     }
   }
 
@@ -185,8 +190,8 @@ final class Builtins {
       }
       builtins.put(type.function().name(), type);
     }
-    for(var code : CodeInitialization.BUILTINS_CODES) {
-      builtins.put(code.name(), new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY));
+    for(var function : CodeInitialization.BUILTINS_FUNCTIONS) {
+      builtins.put(function.name(), function);
     }
     BUILTINS = builtins;
   }
