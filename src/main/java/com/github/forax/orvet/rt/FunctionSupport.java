@@ -799,6 +799,10 @@ final class FunctionSupport {
   /// @return array where index `i` maps call-site argument `i` to its canonical slot
   /// @throws PyTypeError if keywords are unknown, duplicate, or missing required parameters
   static int[] reorderKeywordArguments(PyFunction.Code code, int positionalCount, String[] keywordNames) {
+    // A fixed-arity builtin has no keyword support
+    if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
+      throw new PyTypeError(code.name() + "() takes no keyword arguments");
+    }
     var parameters = code.parameters();
     var arity = parameters.size();
 

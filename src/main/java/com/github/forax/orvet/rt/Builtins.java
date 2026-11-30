@@ -47,7 +47,7 @@ final class Builtins {
           specializedVariadic("bool", TypeIntrinsics.class),
           specializedVariadic("int", TypeIntrinsics.class),
           specializedVariadic("float", TypeIntrinsics.class),
-          specialized("str", StringIntrinsics.class, String.class,"object"),
+          specializedWithDefaults("str", StringIntrinsics.class, String.class, 1, "object"),
           variadic("tuple"),
           variadic("list"),
           variadic("dict"),
@@ -60,7 +60,8 @@ final class Builtins {
       };
       var constructorFunctions = new HashMap<String, PyFunction>();
       for (var code : constructorCodes) {
-        constructorFunctions.put(code.name(), new PyFunction(code, EMPTY, EMPTY));
+        var defaults = code.name().equals("str") ? new Object[] { "" } : EMPTY;
+        constructorFunctions.put(code.name(), new PyFunction(code, EMPTY, defaults));
       }
       CONSTRUCTOR_FUNCTIONS = constructorFunctions;
 
@@ -153,8 +154,14 @@ final class Builtins {
     }
 
     private static Code specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
-      var context = new PyFunction.SpecializationContext(intrinsicClass,  returnType);
+      var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
       return new Code(name, List.of(parameters), 0, 0, 0, context, null);
+    }
+
+    private static Code specializedWithDefaults(String name, Class<?> intrinsicClass, Class<?> returnType,
+                                                int defaultCount, String... parameters) {
+      var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
+      return new Code(name, List.of(parameters), 0, defaultCount, 0, context, null);
     }
 
     private static Code specializedVariadic(String name, Class<?> intrinsicClass) {

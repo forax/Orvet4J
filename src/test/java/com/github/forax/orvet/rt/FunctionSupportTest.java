@@ -7,7 +7,6 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -2566,7 +2565,6 @@ public final class FunctionSupportTest {
 
     @ParameterizedTest(name = "{0} callees seen before")
     @ValueSource(ints = {0, 1, 4, 5, 8})
-    @Disabled
     public void keywordsOnAFixedArityBuiltin(int n) {
       assertEquals("abs() takes no keyword arguments",
           assertTypeErrorMessage(builtinKeywordSource(n, "apply(abs)\n")));

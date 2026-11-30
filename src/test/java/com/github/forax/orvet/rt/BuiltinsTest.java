@@ -6,7 +6,6 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -914,16 +913,16 @@ public final class BuiltinsTest {
     }
 
     @Test
-    @Disabled
-    public void tooLargeRange() {
-      assertRaises(UnimplementedFeatureError.class,
-          "range(2_147_483_640)");
-      assertRaises(UnimplementedFeatureError.class,
-          "range(0, 2_147_483_640)");
-      assertRaises(UnimplementedFeatureError.class,
-          "range(2_147_483_640, 0, -1)");
-      assertRaises(UnimplementedFeatureError.class,
-          "range(-9223372036854775808, 9223372036854775807)");
+    public void hugeRangesAreLazy() throws IOException {
+      // A huge range is represented lazily (PyRangeSmall/PyRangeBig): constructing one never
+      // fails, only an operation that needs a Py_ssize_t, a slice or a materialized value can.
+      assertEquals("2147483640", strOf("len(range(2_147_483_640))"));
+      assertEquals("100", strOf("range(2_147_483_640)[100]"));
+      assertEquals("2147483640", strOf("range(2_147_483_640, 0, -1)[0]"));
+      assertEquals("-9223372036854775808", strOf("range(-2**63, 2**63 - 1)[0]"));
+      assertEquals("9223372036854775806", strOf("range(-2**63, 2**63 - 1)[-1]"));
+      assertRaises(PyOverflowError.class, "len(range(-2**63, 2**63 - 1))");
+      assertRaises(UnimplementedFeatureError.class, "range(-2**63, 2**63 - 1)[:9]");
     }
 
     @Test
@@ -1171,7 +1170,7 @@ public final class BuiltinsTest {
   @Nested
   public final class Str {
     @Test
-    @Disabled
+
     public void noArguments() throws IOException {
       assertEquals("", strOf("str()"));
     }
