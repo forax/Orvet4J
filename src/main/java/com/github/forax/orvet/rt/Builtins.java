@@ -146,36 +146,36 @@ final class Builtins {
 
     private static PyFunction fixed(String name, String... parameters) {
       var code = new Code(name, List.of(parameters), 0, 0, 0, null, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
+      return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction variadic(String name) {
       var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, null, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
+      return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
       var code = new Code(name, List.of(parameters), 0, 0, 0, context, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
+      return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction specializedWithDefaults(String name, Class<?> intrinsicClass, Class<?> returnType,
                                                 Object[] defaults, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
       var code = new Code(name, List.of(parameters), 0, defaults.length, 0, context, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, defaults);
+      return new PyFunction(code, EMPTY, defaults);
     }
 
     private static PyFunction specializedVariadic(String name, Class<?> intrinsicClass) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
       var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, context, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
+      return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction variadicAndKeywordRest(String name) {
       var code = new Code(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, null, null);
-      return new PyFunction(code, CodeInitialization.EMPTY, CodeInitialization.EMPTY);
+      return new PyFunction(code, EMPTY, EMPTY);
     }
   }
 
