@@ -630,8 +630,12 @@ public final class FormattingIntrinsics {
   // -- format-spec mini-language (str.format fields and the format() builtin)
 
   public static String format(String self, Object... args) {
+    return format(self, args, new PyDict<>());
+  }
+
+  public static String format(String self, Object[] args, PyDict<Object, Object> kwargs) {
     var out = new StringBuilder(self.length() + 16);
-    formatFields(self, out, new FieldCursor(args), 0);
+    formatFields(self, out, new FieldCursor(args, kwargs), 0);
     return out.toString();
   }
 
@@ -847,16 +851,20 @@ public final class FormattingIntrinsics {
     return anyDigit ? value : -1;
   }
 
-  /// Resolves field names against the positional arguments; automatic (`{}`) and manual (`{0}`)
-  /// numbering cannot be mixed. Keyword names raise KeyError.
+  /// Resolves field names against positional arguments and keyword arguments.
+  /// Automatic (`{}`) and manual (`{0}`) positional numbering cannot be mixed.
   private static final class FieldCursor {
     private final Object[] args;
+    private final PyDict<Object, Object> kwargs;
+
     private int autoIndex;
     private boolean automatic;
     private boolean manual;
 
-    FieldCursor(Object[] args) {
+    FieldCursor(Object[] args, PyDict<Object, Object> kwargs) {
       this.args = args;
+      this.kwargs = kwargs;
+      super();
     }
 
     Object resolve(String name) {
@@ -870,10 +878,16 @@ public final class FormattingIntrinsics {
         }
         return args[autoIndex++];
       }
-      var index = fieldIndex(name);            // CPython parses the integer first
+      var index = fieldIndex(name);
       if (index == -1) {
-        throw new PyKeyError(StringIntrinsics.$repr$(name));
+        // Named field: resolve from **kwargs.
+        var value = kwargs.get(name);
+        if (value == null) {
+          throw new PyKeyError(StringIntrinsics.$repr$(name));
+        }
+        return value;
       }
+      // Numeric field: resolve from positional arguments.
       if (automatic) {
         throw new PyValueError("cannot switch from automatic field numbering to manual field specification");
       }

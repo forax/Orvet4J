@@ -88,7 +88,8 @@ final class MethodSupport {
         checkArity(code, argCount, receiver, functionAndTest.intrinsicClass());
         reorderPlan = null;
       } else {
-        reorderPlan = FunctionSupport.reorderKeywordArguments(code, positionalCount, keywordNames);
+        // The receiver is the first declared parameter ("self")
+        reorderPlan = FunctionSupport.reorderKeywordArguments(code, positionalCount + 1, keywordNames, 1);
       }
 
       // 3. Resolve the function
@@ -98,7 +99,7 @@ final class MethodSupport {
       var defaultValues = function.defaults;
       var adapted = reorderPlan == null
           ? FunctionSupport.FunctionCallSite.adaptArguments(code, target, 0, defaultValues, argCount).asType(type())
-          : FunctionSupport.FunctionCallSite.adaptKeywords(code, target, type(), reorderPlan, defaultValues, positionalCount, keywordNames);
+          : FunctionSupport.FunctionCallSite.adaptKeywords(code, target, type(), reorderPlan, defaultValues, 0, positionalCount + 1, keywordNames);
 
       // 5. Install the inlining cache
       var test = functionAndTest.test;

@@ -607,7 +607,8 @@ public final class StringIntrinsics {
             new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "suffix", "start", "end")),
         Map.entry("find", method("find", 0,
             new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
-        Map.entry("format", method("format", PyFunction.VARARGS, EMPTY, "self")),
+        Map.entry("format", method("format", PyFunction.VARARGS | PyFunction.KWARGS,
+            EMPTY, "self")),
         Map.entry("index", method("index", 0,
             new Object[] { PyNone.INSTANCE, PyNone.INSTANCE }, "self", "sub", "start", "end")),
         Map.entry("isalnum", method("isalnum", "self")),
@@ -854,10 +855,12 @@ public final class StringIntrinsics {
   }
 
 
+  public static Object _format_(String self, Object[] args, PyDict<Object, Object> kwargs) {
+    return FormattingIntrinsics.format(self, args, kwargs);
+  }
   public static Object _format_(String self, Object... args) {
     return FormattingIntrinsics.format(self, args);
   }
-
 
   public static Object _isascii_(String s) {
     if (!isLatin1(s)) {

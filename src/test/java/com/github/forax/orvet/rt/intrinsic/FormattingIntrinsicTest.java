@@ -563,11 +563,29 @@ public class FormattingIntrinsicTest {
     }
 
     @Test
+    public void stringFormatMethodAcceptsKeywordArguments() {
+      var context = run("""
+      greeting = "{name}".format(name="Ada")
+      mixed = "{} {name}".format("Hello", name="Ada")
+      numeric = "{value:05d}".format(value=42)
+      nested = "{value:{width}}".format(value=42, width=5)
+      self_name = "{self}".format(self="Ada")
+      """);
+
+      assertEquals("Ada", context.getGlobal("greeting"));
+      assertEquals("Hello Ada", context.getGlobal("mixed"));
+      assertEquals("00042", context.getGlobal("numeric"));
+      assertEquals("   42", context.getGlobal("nested"));
+      assertEquals("Ada", context.getGlobal("self_name"));
+    }
+
+    @Test
     public void keywordFieldsNeedKwargsSupport() {
       assertEquals("'x'",
           assertThrows(PyKeyError.class, () -> fmt("{x}", 1L)).getMessage());
     }
   }
+
 
   @Nested
   public final class FormatValue {

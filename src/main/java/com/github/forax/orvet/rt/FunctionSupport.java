@@ -212,7 +212,7 @@ final class FunctionSupport {
                                           int positionalCount, String[] keywordNames) throws Throwable {
       var function = asFunction(callee);
       var code = function.code;
-      var plan = reorderKeywordArguments(code, positionalCount, keywordNames);
+      var plan = reorderKeywordArguments(code, positionalCount, keywordNames, 0);
       var ordered = new Object[Math.max(positionalCount, code.arity())];
       var keywordRest = newKeywordRest(code);
       for (var i = 0; i < plan.length; i++) {
@@ -494,7 +494,7 @@ final class FunctionSupport {
         checkArity(code, argCount);
         reorderPlan = null;
       } else {
-        reorderPlan = reorderKeywordArguments(code, positionalCount, keywordNames);
+        reorderPlan = reorderKeywordArguments(code, positionalCount, keywordNames, 0);
       }
 
       // 5. Entry of the callee: (Object callee | PyFunction self, <declared parameters> [, rest])
@@ -513,7 +513,7 @@ final class FunctionSupport {
       var defaultValues = byIdentity ? function.defaults : null;
       var adapted = reorderPlan == null
           ? adaptArguments(code, target, 1, defaultValues, argCount).asType(type())
-          : adaptKeywords(code, target, type(), reorderPlan, defaultValues, positionalCount, keywordNames);
+          : adaptKeywords(code, target, type(), reorderPlan, defaultValues, 1, positionalCount, keywordNames);
 
       // 7. Change the target of the existing call site
       if (promoted != null) {
@@ -688,15 +688,20 @@ final class FunctionSupport {
       return permuteArguments(adapted, adaptedType.dropParameterTypes(keep, adaptedType.parameterCount()), reorder);
     }
 
-    /// Adapts the entry to the call site, permuting the arguments according to the plan.
-    /// The parameters the call does not supply get their default value (see adaptArguments for `defaults`).
+    /// Adapts the entry to the call site, permuting arguments according to the plan.
+    /// `firstParam` is the number of leading parameters in the entry that are
+    /// not part of the declared Python parameters:
+    /// - 1 for ordinary function calls (the callee)
+    /// - 0 for bound method calls (the receiver is declared as `self`)
     static MethodHandle adaptKeywords(PyFunction.Code code, MethodHandle entry, MethodType type,
-                               int[] plan, Object[] defaults, int positionalCount, String[] keywordNames) {
+                                      int[] plan, Object[] defaults, int firstParam,
+                                      int positionalCount, String[] keywordNames) {
       var arity = code.arity();
       var restCount = Math.max(0, positionalCount - arity);
-
       var supplied = new boolean[arity];
-      var extraNames = new ArrayList<String>();   // keywords collected by **kwargs, in call-site order
+      var extraNames = new ArrayList<String>();
+
+      // Find the supplied parameters and the keywords collected by **kwargs.
       for (var i = 0; i < plan.length; i++) {
         var target = plan[i];
         if (isKwArgTarget(target)) {
@@ -709,53 +714,56 @@ final class FunctionSupport {
       if (code.hasKeywordRest()) {
         entry = KeywordRestAdapter.collectKeywordRest(entry, extraNames.toArray(EMPTY_NAMES));
       }
-      // (X, Object x (arity + restCount + extraCount)) -> Object
-      var adapted = adapt(code, entry, 1 + arity, restCount);
 
+      // Pack extra positional arguments into the rest parameter.
+      var adapted = adapt(code, entry, firstParam + arity, restCount);
       var first = code.firstDefault();
-      if (defaults != null) {   // constants: insert defaults for all the unsupplied parameters
-        var slots = new int[arity];   // position in `adapted` of each supplied parameter once the others are bound
+      if (defaults != null) {
+        // Defaults are constants: insert them for all unsupplied parameters.
+        var slots = new int[arity];
         var suppliedCount = 0;
         for (var i = 0; i < arity; i++) {
           if (supplied[i]) {
-            slots[i] = 1 + suppliedCount++;
+            slots[i] = firstParam + suppliedCount++;
           }
         }
         for (var i = arity - 1; i >= first; i--) {
           if (!supplied[i]) {
-            adapted = insertArguments(adapted, 1 + i, defaults[i - first]);
+            adapted = insertArguments(adapted, firstParam + i, defaults[i - first]);
           }
         }
-        var reorder = new int[1 + suppliedCount + restCount + extraCount];
+        var reorder = new int[firstParam + suppliedCount + restCount + extraCount];
         var extraIndex = 0;
         for (var i = 0; i < plan.length; i++) {
           var target = plan[i];
           int slot;
           if (isKwArgTarget(target)) {
-            slot = 1 + suppliedCount + restCount + extraIndex++;
+            slot = firstParam + suppliedCount + restCount + extraIndex++;
           } else if (target < arity) {
             slot = slots[target];
           } else {
-            slot = 1 + suppliedCount + (target - arity);
+            slot = firstParam + suppliedCount + (target - arity);
           }
-          reorder[slot] = 1 + i;
+          reorder[slot] = firstParam + i;
         }
         return permuteArguments(adapted.asType(type), type, reorder);
       }
 
-      // dynamic: for each unsupplied parameter, call DEFAULT_AT on `self`
+      // Dynamic defaults: retrieve each missing parameter from the function.
       for (var i = arity - 1; i >= first; i--) {
         if (!supplied[i]) {
           var filter = insertArguments(DEFAULT_AT, 1, i - first);
-          adapted = collectArguments(adapted, 1 + i, filter);
+          adapted = collectArguments(adapted, firstParam + i, filter);
         }
       }
-      var reorder = new int[1 + arity + restCount + extraCount];   // zero (`self`) unless a call-site argument goes there
+      var reorder = new int[firstParam + arity + restCount + extraCount];
       var extraIndex = 0;
       for (var i = 0; i < plan.length; i++) {
         var target = plan[i];
-        var slot = isKwArgTarget(target) ? 1 + arity + restCount + extraIndex++ : 1 + target;
-        reorder[slot] = 1 + i;
+        var slot = isKwArgTarget(target)
+            ? firstParam + arity + restCount + extraIndex++
+            : firstParam + target;
+        reorder[slot] = firstParam + i;
       }
       var generic = adapted.asType(MethodType.genericMethodType(reorder.length));
       return permuteArguments(generic, type, reorder);
@@ -793,19 +801,14 @@ final class FunctionSupport {
   }
 
   /// Computes the argument reordering plan mapping call-site arguments to canonical slots.
-  /// @param code the target code
-  /// @param positionalCount count of positional arguments
-  /// @param keywordNames names of keyword arguments
-  /// @return array where index `i` maps call-site argument `i` to its canonical slot
-  /// @throws PyTypeError if keywords are unknown, duplicate, or missing required parameters
-  static int[] reorderKeywordArguments(PyFunction.Code code, int positionalCount, String[] keywordNames) {
-    // A fixed-arity builtin has no keyword support
-    if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
-      throw new PyTypeError(code.name() + "() takes no keyword arguments");
-    }
+  /// @param code target code
+  /// @param positionalCount number of positional arguments
+  /// @param keywordNames keyword argument names
+  /// @param positionalOnlyCount number of positional-only parameters
+  static int[] reorderKeywordArguments(PyFunction.Code code,
+                                       int positionalCount, String[] keywordNames, int positionalOnlyCount) {
     var parameters = code.parameters();
     var arity = parameters.size();
-
     var plan = new int[positionalCount + keywordNames.length];
     var assigned = new boolean[arity];
     for (var i = 0; i < positionalCount; i++) {
@@ -817,7 +820,9 @@ final class FunctionSupport {
     for (var i = 0; i < keywordNames.length; i++) {
       var name = keywordNames[i];
       var index = code.parameterIndex(name);
-      if (index < 0) {
+
+      // Unknown and positional-only names can be collected by **kwargs.
+      if (index < 0 || index < positionalOnlyCount) {
         if (!code.hasKeywordRest()) {
           throw unexpectedKeyword(code, name);
         }
@@ -831,7 +836,7 @@ final class FunctionSupport {
       plan[positionalCount + i] = index;
     }
 
-    // as CPython: checked after the keywords, before the missing arguments
+    // Checked after keywords, before missing arguments.
     if (!code.isVariadic() && positionalCount > arity) {
       throw tooManyPositional(code, positionalCount);
     }
