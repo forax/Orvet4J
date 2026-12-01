@@ -180,7 +180,7 @@ public sealed interface PyTuple {
 
   record PyTupleN(Object[] items) implements PyTuple {
     public PyTupleN {
-      for(var  item : items) {
+      for(var item : items) {
         requireNonNull(item);
       }
       items = Arrays.copyOf(items, items.length);
