@@ -807,8 +807,13 @@ final class FunctionSupport {
   /// @param positionalOnlyCount number of positional-only parameters
   static int[] reorderKeywordArguments(PyFunction.Code code,
                                        int positionalCount, String[] keywordNames, int positionalOnlyCount) {
+    // A fixed-arity builtin has no keyword support
+    if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
+      throw new PyTypeError(code.name() + "() takes no keyword arguments");
+    }
     var parameters = code.parameters();
     var arity = parameters.size();
+
     var plan = new int[positionalCount + keywordNames.length];
     var assigned = new boolean[arity];
     for (var i = 0; i < positionalCount; i++) {
