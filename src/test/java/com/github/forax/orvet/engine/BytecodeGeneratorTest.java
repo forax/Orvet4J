@@ -11,7 +11,6 @@ import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -2711,21 +2710,23 @@ public final class BytecodeGeneratorTest {
 
     @Test
     public void longForwardConditionalBranchIsHandled() {
-      var source = new StringBuilder("""
+      // Produce a branch body large enough to exceed a short JVM branch offset.
+      var source = """
           def calculate():
               value = 0
               if False:
-          """);
-
-      // Produce a branch body large enough to exceed a short JVM branch offset.
-      source.repeat("        value += 1\n", 4_000);
-
-      source.append("""
+          """
+          +
+          """
+                  value += 1
+          """.repeat(4_000)
+          +
+          """
               return value
           result = calculate()
-          """);
+          """;
 
-      assertEquals(0L, eval(source.toString(), "result"));
+      assertEquals(0L, eval(source, "result"));
     }
 
     @Test
@@ -2763,18 +2764,19 @@ public final class BytecodeGeneratorTest {
     }
 
     private String oversizedFunction() {
-      var source = new StringBuilder("""
+      return """
           def huge():
               total = 0
-          """);
-
-      source.repeat("    total += 1\n", 10_000);
-
-      source.append("""
+          """
+          +
+          """
+              total += 1
+          """.repeat(10_000)
+          +
+          """
               return total
           result = huge()
-          """);
-      return source.toString();
+          """;
     }
 
     @Test
