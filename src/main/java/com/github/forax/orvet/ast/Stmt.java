@@ -83,7 +83,16 @@ public sealed interface Stmt {
     }
   }
 
-  record FunctionDef(String name, List<Param> parameters, Optional<Param> rest, Optional<Param> keywordRest,
+  /// {@code parameters} contains every declared parameter in order, including the positional-only
+  /// ones (a prefix of the list) and the keyword-only ones (a suffix of the list), so it matches
+  /// the parameter slots of the compiled body.
+  ///
+  /// {@code positionalOnlyCount} is the number of parameters declared before an optional {@code /}
+  /// marker; they can only be passed by position. {@code keywordOnlyCount} is the number of
+  /// parameters declared after an optional bare {@code *} marker or after a {@code *rest}
+  /// parameter; they can only be passed by keyword.
+  record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
+                     Optional<Param> rest, Optional<Param> keywordRest,
                      Block body, int line, int column) implements Stmt {
 
     public record Param(String name, Optional<Expr> defaultExpr, int line, int column) {
@@ -93,10 +102,15 @@ public sealed interface Stmt {
       }
     }
 
-
     public FunctionDef {
       requireNonNull(name);
       parameters = List.copyOf(parameters);
+      if (positionalOnlyCount < 0 || positionalOnlyCount > parameters.size()) {
+        throw new IllegalArgumentException("invalid positional-only parameter count " + positionalOnlyCount);
+      }
+      if (keywordOnlyCount < 0 || positionalOnlyCount + keywordOnlyCount > parameters.size()) {
+        throw new IllegalArgumentException("invalid keyword-only parameter count " + keywordOnlyCount);
+      }
       requireNonNull(rest);
       requireNonNull(keywordRest);
       requireNonNull(body);

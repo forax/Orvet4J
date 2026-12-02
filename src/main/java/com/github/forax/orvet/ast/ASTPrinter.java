@@ -80,15 +80,32 @@ final class ASTPrinter {
       case Stmt.While s -> node("while", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.For s ->
           node("for", l, c, target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
-      case Stmt.FunctionDef s ->
-          node("def", l, c, list(
-              s.name(),
-              list(s.parameters(), p -> p.defaultExpr()
-                  .map(defaultExpr -> node("default", p.line(), p.column(), p.name(), expr(defaultExpr)))
-                  .orElseGet(() -> leaf(p.name(), p.line(), p.column()))),
-              "rest=" + s.rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
-              "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
-              block(s.body())));
+      case Stmt.FunctionDef s -> {
+        var posOnlyCount = s.positionalOnlyCount();
+        var keywordOnlyStart = s.parameters().size() - s.keywordOnlyCount();
+        var params = new ArrayList<String>(s.parameters().size() + 2);
+        for (var i = 0; i < s.parameters().size(); i++) {
+          if (i == posOnlyCount && posOnlyCount != 0) {
+            params.add("/");  // positional-only marker
+          }
+          if (i == keywordOnlyStart && s.keywordOnlyCount() != 0) {
+            params.add("*");  // keyword-only marker
+          }
+          var parameter = s.parameters().get(i);
+          params.add(parameter.defaultExpr()
+              .map(defaultExpr -> node("default", parameter.line(), parameter.column(), parameter.name(), expr(defaultExpr)))
+              .orElseGet(() -> leaf(parameter.name(), parameter.line(), parameter.column())));
+        }
+        if (posOnlyCount != 0 && posOnlyCount == s.parameters().size()) {
+          params.add("/");  // every parameter is positional-only
+        }
+        yield node("def", l, c, list(
+            s.name(),
+            params.stream().collect(Collectors.joining(" ", "[", "]")),
+            "rest=" + s.rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+            "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+            block(s.body())));
+      }
     };
   }
 

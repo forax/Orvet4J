@@ -1330,6 +1330,91 @@ public final class BytecodeGeneratorTest {
   }
 
   @Nested
+  public final class Signature {
+
+    @Test
+    public void positionalOnlyParameters() {
+      var module = run("""
+          def greet(name, /, punctuation="!"):
+              return "hi " + name + punctuation
+          a = greet("ada")
+          b = greet("ada", "?")
+          c = greet("ada", punctuation=".")
+          """);
+
+      assertEquals("hi ada!", module.getGlobal("a"));
+      assertEquals("hi ada?", module.getGlobal("b"));
+      assertEquals("hi ada.", module.getGlobal("c"));
+    }
+
+    @Test
+    public void keywordOnlyParametersWithDefault() {
+      var module = run("""
+          def make_url(host, *, port=80, path="/"):
+              return "http://" + host + ":" + str(port) + path
+          a = make_url("example.com")
+          b = make_url("example.com", port=8080)
+          c = make_url("example.com", port=8080, path="/index")
+          """);
+
+      assertEquals("http://example.com:80/", module.getGlobal("a"));
+      assertEquals("http://example.com:8080/", module.getGlobal("b"));
+      assertEquals("http://example.com:8080/index", module.getGlobal("c"));
+    }
+
+    @Test
+    public void boundariesOfAFunctionPassedAsValue() {
+      var module = run("""
+          def apply(fn, value, /):
+              return fn(value)
+          def scale(x, *, factor=2):
+              return x * factor
+          a = apply(scale, 5)
+          b = apply(scale, 5)
+          """);
+
+      assertEquals(10L, module.getGlobal("a"));
+      assertEquals(10L, module.getGlobal("b"));
+    }
+
+    @Test
+    public void keywordOnlyParameterCanNotBeReachedPositionally() {
+      assertThrows(PyTypeError.class, () -> run("""
+          def f(a, *, b):
+              return a + b
+          f(1, 2)
+          """));
+    }
+
+    @Test
+    public void positionalOnlyParameterCanNotBeReachedByKeyword() {
+      assertThrows(PyTypeError.class, () -> run("""
+          def f(a, /):
+              return a
+          f(a=1)
+          """));
+    }
+
+    @Test
+    public void restAndKeywordOnlyWorkTogether() {
+      var module = run("""
+          def collect(first, *rest, separator=", "):
+              total = first
+              for item in rest:
+                  total = total + separator + item
+              return total
+          a = collect("a")
+          b = collect("a", "b", "c")
+          c = collect("a", "b", separator=" - ")
+          """);
+
+      assertEquals("a", module.getGlobal("a"));
+      assertEquals("a, b, c", module.getGlobal("b"));
+      assertEquals("a - b", module.getGlobal("c"));
+    }
+  }
+
+  @Nested
   public final class Closure {
 
     @Test
@@ -2627,18 +2712,18 @@ public final class BytecodeGeneratorTest {
     @Test
     public void longForwardConditionalBranchIsHandled() {
       var source = new StringBuilder("""
-      def calculate():
-          value = 0
-          if False:
-      """);
+          def calculate():
+              value = 0
+              if False:
+          """);
 
       // Produce a branch body large enough to exceed a short JVM branch offset.
       source.repeat("        value += 1\n", 4_000);
 
       source.append("""
-          return value
-      result = calculate()
-      """);
+              return value
+          result = calculate()
+          """);
 
       assertEquals(0L, eval(source.toString(), "result"));
     }

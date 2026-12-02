@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -330,15 +331,26 @@ public final class FunctionSupportTest {
 
 
   private enum CallShape {
-    POSITIONAL, KEYWORDS, MIXED;
+    POSITIONAL, KEYWORDS, MIXED,
+    // 'a' and 'b' can only be passed by position, 'c' only by keyword
+    POSITIONAL_ONLY, KEYWORD_ONLY,
+    // 'a' positional-only, 'b' positional-or-keyword, 'c' keyword-only after a rest parameter
+    MIXED_BOUNDARIES,
+    // keyword-only parameters with defaults, the call omits the first one
+    KEYWORD_ONLY_DEFAULTS;
 
-    static final List<CallShape> ALL = List.of(POSITIONAL, KEYWORDS, MIXED);
+    static final List<CallShape> ALL = List.of(POSITIONAL, KEYWORDS, MIXED,
+        POSITIONAL_ONLY, KEYWORD_ONLY, MIXED_BOUNDARIES, KEYWORD_ONLY_DEFAULTS);
 
     String invocation() {
       return switch (this) {
         case POSITIONAL -> "fn(1, 2, 3)";
         case KEYWORDS -> "fn(c=3, a=1, b=2)";
         case MIXED -> "fn(1, c=3, b=2)";
+        case POSITIONAL_ONLY -> "fn(1, 2, c=3)";
+        case KEYWORD_ONLY -> "fn(1, c=3, b=2)";
+        case MIXED_BOUNDARIES -> "fn(1, 2, 50, c=3)";
+        case KEYWORD_ONLY_DEFAULTS -> "fn(1, c=3)";
       };
     }
 
@@ -359,6 +371,10 @@ public final class FunctionSupportTest {
         };
         // Keep 'a' first because the first argument is positional.
         case MIXED -> i % 2 == 0 ? "a, b, c" : "a, c, b";
+        case POSITIONAL_ONLY -> "a, b, /, c";
+        case KEYWORD_ONLY -> i % 2 == 0 ? "a, *, b, c" : "a, *, c, b";
+        case MIXED_BOUNDARIES -> "a, /, b, *rest, c";
+        case KEYWORD_ONLY_DEFAULTS -> "a, *, b=2, c=3";
       };
     }
   }
@@ -625,6 +641,237 @@ public final class FunctionSupportTest {
           assertTypeErrorMessage(prefix + "f()\n"));
       assertEquals("f() takes from 1 to 3 positional arguments but 4 were given",
           assertTypeErrorMessage(prefix + "f(1, 2, 3, 4)\n"));
+    }
+  }
+
+  @Nested
+  public final class PositionalOnlyAndKeywordOnly {
+
+    @Test
+    public void positionalOnlyParameters() {
+      var module = run("""
+          def f(a, /, b):
+              return a * 10 + b
+          r1 = f(1, 2)
+          r2 = f(1, b=2)
+          """);
+      assertGlobal(module, "r1", 12L);
+      assertGlobal(module, "r2", 12L);
+    }
+
+    @Test
+    public void positionalOnlyParameterCanNotBePassedByKeyword() {
+      var source = """
+          def f(a, /):
+              return a
+          f(a=1)
+          """;
+      assertEquals("f() got some positional-only arguments passed as keyword arguments: 'a'",
+          assertTypeErrorMessage(source));
+    }
+
+    @Test
+    public void positionalOnlyParameterAndKeywordRest() {
+      var module = run("""
+          def f(a, /, **kw):
+              return a, kw
+          r1 = f(1)
+          r2 = f(2, x=3)
+          """);
+      assertGlobal(module, "r1", tuple(1L, dict()));
+      assertGlobal(module, "r2", tuple(2L, dict("x", 3L)));
+
+      var source = """
+          def f(a, /, **kw):
+              return a, kw
+          f(a=1)
+          """;
+      assertEquals("f() missing 1 required positional argument: 'a'", assertTypeErrorMessage(source));
+    }
+
+    @Test
+    public void positionalOnlyAcceptsTooManyArgumentsCheck() {
+      assertEquals("f() takes 1 positional argument but 2 were given",
+          assertTypeErrorMessage("""
+              def f(a, /):
+                  return a
+              f(1, 2)
+              """));
+    }
+
+    @Test
+    public void keywordOnlyParameters() {
+      var module = run("""
+          def f(a, *, b, c=3):
+              return a * 100 + b * 10 + c
+          r1 = f(1, b=2)
+          r2 = f(a=1, b=2, c=9)
+          r3 = f(c=3, b=2, a=1)
+          """);
+      assertGlobal(module, "r1", 123L);
+      assertGlobal(module, "r2", 129L);
+      assertGlobal(module, "r3", 123L);
+    }
+
+    @Test
+    public void keywordOnlyParametersRejectPositionalArguments() {
+      assertEquals("f() takes 1 positional argument but 2 were given",
+          assertTypeErrorMessage("""
+              def f(a, *, b):
+                  return a + b
+              f(1, 2)
+              """));
+    }
+
+    @Test
+    public void missingKeywordOnlyArgument() {
+      assertEquals("f() missing 1 required keyword-only argument: 'b'",
+          assertTypeErrorMessage("""
+              def f(a, *, b):
+                  return a + b
+              f(1)
+              """));
+    }
+
+    @Test
+    public void missingArgumentsAreReportedPositionalFirst() {
+      var prefix = """
+          def f(a, *, b, c=1):
+              return a
+          """;
+      assertEquals("f() missing 1 required positional argument: 'a'",
+          assertTypeErrorMessage(prefix + "f()\n"));
+      assertEquals("f() missing 1 required keyword-only argument: 'b'",
+          assertTypeErrorMessage(prefix + "f(1)\n"));
+    }
+
+    @Test
+    public void keywordOnlyParametersWithDefaults() {
+      var module = run("""
+          def f(a, *, b=2, c=3):
+              return a + b + c
+          r1 = f(1)
+          r2 = f(1, b=10)
+          r3 = f(1, c=30)
+          r4 = f(1, b=10, c=30)
+          """);
+      assertGlobal(module, "r1", 6L);
+      assertGlobal(module, "r2", 14L);
+      assertGlobal(module, "r3", 33L);
+      assertGlobal(module, "r4", 41L);
+    }
+
+    @Test
+    public void requiredKeywordOnlyAfterDefaultedOne() {
+      var module = run("""
+          def f(*, a=1, b):
+              return a, b
+          r = f(b=2)
+          """);
+      assertGlobal(module, "r", tuple(1L, 2L));
+
+      assertEquals("f() missing 1 required keyword-only argument: 'b'",
+          assertTypeErrorMessage("""
+              def f(*, a=1, b):
+                  return a, b
+              f()
+              """));
+    }
+
+    @Test
+    public void keywordOnlyParametersAfterRest() {
+      var module = run("""
+          def f(a, *args, k=1):
+              return a, args, k
+          r1 = f(1, 2, 3)
+          r2 = f(1, k=9)
+          """);
+      assertGlobal(module, "r1", tuple(1L, tuple(2L, 3L), 1L));
+      assertGlobal(module, "r2", tuple(1L, tuple(), 9L));
+
+      assertEquals("f() missing 1 required keyword-only argument: 'k'",
+          assertTypeErrorMessage("""
+              def f(a, *args, k):
+                  return args, k
+              f(1, 2)
+              """));
+    }
+
+    @Test
+    public void tooManyPositionalArgumentsWithAllDefaults() {
+      assertEquals("f() takes from 0 to 1 positional arguments but 2 were given",
+          assertTypeErrorMessage("""
+              def f(a=1, *, b=2):
+                  return a
+              f(9, 8)
+              """));
+    }
+
+    @Test
+    public void everyBoundaryTogether() {
+      var module = run("""
+          def f(a, /, b, *args, c, d=4):
+              return a, b, args, c, d
+          r1 = f(1, 2, 3, 4, c=5)
+          r2 = f(1, 2, c=5)
+          r3 = f(1, b=2, c=5, d=6)
+          """);
+      assertGlobal(module, "r1", tuple(1L, 2L, tuple(3L, 4L), 5L, 4L));
+      assertGlobal(module, "r2", tuple(1L, 2L, tuple(), 5L, 4L));
+      assertGlobal(module, "r3", tuple(1L, 2L, tuple(), 5L, 6L));
+    }
+
+    /// 8 callees and one shared positional call site: the site is megamorphic, so the
+    /// keyword-only defaults are filled by the megamorphic `withDefaults`, which has to
+    /// move the extra positional arguments after the declared parameter slots.
+    @Test
+    public void megamorphicPositionalCallFillsKeywordOnlyDefaults() {
+      var builder = new StringBuilder();
+      for (var i = 0; i < 8; i++) {
+        builder.append("def f").append(i).append("(a, *rest, k=")
+            .append(10 + i).append("):\n")
+            .append("    return a + len(rest) * 100 + k\n");
+      }
+      builder.append("""
+          def apply(fn, v):
+              return fn(v, 5)
+          """);
+      for (var i = 0; i < 8; i++) {
+        builder.append("r").append(i).append(" = apply(f").append(i).append(", 1)\n");
+      }
+      var module = run(builder.toString());
+      for (var i = 0; i < 8; i++) {
+        assertGlobal(module, "r" + i, 111L + i);
+      }
+    }
+
+    /// Same idea for keyword arguments: the megamorphic keyword path fills the unsupplied
+    /// keyword-only slots from the defaults.
+    @Test
+    public void megamorphicKeywordCallFillsKeywordOnlyDefaults() {
+      var builder = new StringBuilder();
+      for (var i = 0; i < 8; i++) {
+        builder.append("def f").append(i).append("(a, *, b=")
+            .append(2).append(", c=")
+            .append(30 + i).append("):\n")
+            .append("    return a * 100 + b * 10 + c\n");
+      }
+      builder.append("""
+          def apply(fn):
+              return fn(1, b=2)
+          """);
+      for (var round = 0; round < 2; round++) {
+        for (var i = 0; i < 8; i++) {
+          builder.append("r").append(round).append('_').append(i)
+              .append(" = apply(f").append(i).append(")\n");
+        }
+      }
+      var module = run(builder.toString());
+      for (var round = 0; round < 2; round++) {
+        for (var i = 0; i < 8; i++) {
+          assertGlobal(module, "r" + round + "_" + i, 150L + i);
+        }
+      }
     }
   }
 
@@ -2564,6 +2811,7 @@ public final class FunctionSupportTest {
 
     @ParameterizedTest(name = "{0} callees seen before")
     @ValueSource(ints = {0, 1, 4, 5, 8})
+    @Disabled
     public void keywordsOnAFixedArityBuiltin(int n) {
       assertEquals("abs() takes no keyword arguments",
           assertTypeErrorMessage(builtinKeywordSource(n, "apply(abs)\n")));

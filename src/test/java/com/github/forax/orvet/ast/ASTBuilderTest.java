@@ -337,6 +337,34 @@ public final class ASTBuilderTest {
   }
 
   @Test
+  public void positionalOnlyAndKeywordOnlyParameters() {
+    // positional-only marker '/'
+    assertAst("def f(a, /):\n    pass\n", "(block (def f [a /] rest=- kwrest=- (block)))");
+    assertAst("def f(a, /, b):\n    pass\n", "(block (def f [a / b] rest=- kwrest=- (block)))");
+    assertAst("def f(a=1, /, b=2):\n    pass\n",
+        "(block (def f [(default a 1) / (default b 2)] rest=- kwrest=- (block)))");
+    assertAst("def f(a, b=1, /, c=2):\n    pass\n",
+        "(block (def f [a (default b 1) / (default c 2)] rest=- kwrest=- (block)))");
+
+    // keyword-only marker '*'
+    assertAst("def f(*, a):\n    pass\n", "(block (def f [* a] rest=- kwrest=- (block)))");
+    assertAst("def f(a, *, b):\n    pass\n", "(block (def f [a * b] rest=- kwrest=- (block)))");
+    assertAst("def f(a, *, b=2, c=3):\n    pass\n",
+        "(block (def f [a * (default b 2) (default c 3)] rest=- kwrest=- (block)))");
+    assertAst("def f(a, b=1, *, c):\n    pass\n",
+        "(block (def f [a (default b 1) * c] rest=- kwrest=- (block)))");
+
+    // keyword-only parameters after a rest parameter
+    assertAst("def f(*a, b):\n    pass\n", "(block (def f [* b] rest=a kwrest=- (block)))");
+    assertAst("def f(*a, b, c=1):\n    pass\n",
+        "(block (def f [* b (default c 1)] rest=a kwrest=- (block)))");
+    assertAst("def f(a, *r, b=1, **kw):\n    pass\n",
+        "(block (def f [a * (default b 1)] rest=r kwrest=kw (block)))");
+    assertAst("def f(a, /, *args, b, **kw):\n    pass\n",
+        "(block (def f [a / * b] rest=args kwrest=kw (block)))");
+  }
+
+  @Test
   void defaultArgumentPositions() {
     assertAstAt("def f(a=1 + 2):\n    pass\n",
         "(block@1:0 (def@1:0 f [(default@1:6 a (+@1:8 1@1:8 2@1:12))] rest=- kwrest=- (block@2:4)))");
@@ -411,9 +439,6 @@ public final class ASTBuilderTest {
 
   @Test
   public void unsupportedFunctionFeatures() {
-    assertUnsupported("def f(a, /):\n    pass\n", "positional-only parameter marker '/'", 1, 9);
-    assertUnsupported("def f(*, a):\n    pass\n", "keyword-only parameter", 1, 6);
-    assertUnsupported("def f(*a, b):\n    pass\n", "keyword-only parameter", 1, 10);
     assertUnsupported("def f(a: int):\n    pass\n", "annotation", 1, 7);
     assertUnsupported("def f() -> int:\n    pass\n", "return annotation", 1, 8);
     assertUnsupported("@d\ndef f():\n    pass\n", "decorator", 1, 0);

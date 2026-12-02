@@ -313,10 +313,10 @@ This list describes implemented entry points, not full CPython argument/keyword 
   and returns `None`.
 - `id` is only an approximation: the current implementation combines Java identity hash values
   and does not promise CPython's object-address/uniqueness semantics.
-- User-defined functions support keyword arguments, default values and a trailing `**kwargs`
-  parameter. Builtin keyword support is not generally implemented: fixed-arity builtins reject
-  keywords with `PyTypeError`; variadic builtins reject keyword calls with
-  `UnimplementedFeatureError`.
+- User-defined functions support keyword arguments, default values, a trailing `**kwargs`
+  parameter, positional-only parameters and keyword-only parameters. Builtin keyword support is not generally
+  implemented: fixed-arity builtins reject keywords with `PyTypeError`; variadic builtins reject
+  keyword calls with `UnimplementedFeatureError`.
 
 The registry also contains names for builtins that are not implemented. Explicit placeholder
 entries include the iterator/introspection/IO builtins (`aiter`, `anext`, `enumerate`, `filter`,
@@ -384,7 +384,7 @@ through `checkSize` where CPython dies with a catchable MemoryError.
 | Augmented assignment to names/subscripts | accepted | [IMPLEMENTED] |
 | `if` / `elif` / `else` | accepted | [IMPLEMENTED] |
 | `while` and `for`, including loop `else` | accepted | [IMPLEMENTED]; `for` supports string, tuple, list, dict and range iterables |
-| `def`, nested defs, closures, positional args (defaults, one `*rest` and one `**kwargs)` | accepted | [IMPLEMENTED] |
+| `def`, nested defs, closures, positional args (defaults, `/` positional-only marker, bare `*` keyword-only marker, one `*rest` and one `**kwargs`) | accepted | [IMPLEMENTED] |
 | Calls with positional arguments | accepted | [IMPLEMENTED] |
 | Calls with keyword arguments | accepted | [IMPLEMENTED] for user functions, `**` call-site unpacking is rejected; builtin limits are in §5.3 |
 | Arithmetic, bitwise, comparisons, comparison chains | accepted | [IMPLEMENTED] for supported value types |
@@ -409,8 +409,7 @@ include:
 - set displays; list/dict/set comprehensions and generator expressions;
 - `lambda`, assignment expressions (`:=`), star expressions/unpacking, `**` unpacking in calls
   and `{**...}` in dict displays;
-- duplicate keyword names, named keyword-only parameters (including bare `*`),
-  positional-only `/`, annotations, type parameters/type aliases and decorators;
+- duplicate keyword names, annotations, type parameters/type aliases and decorators;
 - classes, `with`, `try`, `raise`, `assert`, imports, `global`, `nonlocal`, `match`;
 - async/await/yield constructs;
 - general attribute access and assignment (method-call syntax is a separate supported AST form
@@ -457,6 +456,12 @@ static Object builtin(PyFunction self, Object fixedArgs..., Object[] rest)
 - A function's own recursive name is resolved through `self`, not captured.
 - `*rest` in user code is packed into `PyTuple`; a trailing `**kwargs` is collected into a fresh
   `PyDict` per call; builtin variadic arguments use `Object[]`.
+- Positional-only parameters (declared before a `/`) form a prefix and keyword-only parameters
+  (declared after a bare `*` or after a `*rest`) form a suffix of the declared parameter list.
+  Positional arguments only bind the slots before `keywordOnlyStart`, keywords never bind the
+  first `positionalOnlyCount` slots (unknown and positional-only names are collected by
+  `**kwargs`), and defaults are bound per slot, so a required keyword-only parameter may follow
+  a defaulted one.
 - Default values are not body parameters: they are evaluated once per `def` execution, stored in
   `PyFunction.defaults`, and bound by the call-site adapters when a call omits them.
 - A body is compiled lazily on first call. The compiled entry and adapters are cached in shared
@@ -470,9 +475,9 @@ static Object builtin(PyFunction self, Object fixedArgs..., Object[] rest)
 - Every callee starts on a function-identity guard. A site is promoted to a shared-`Code` guard
   that reads captures and defaults from the callee when a second function object with the same
   `Code` reaches it, or when the capture count is too large for method-handle adaptation.
-- The call site validates arity, adapts `*rest`, reorders keyword arguments, and fills defaults
-  for user-defined functions; keyword-rest calls receive a fresh `PyDict` built by
-  `KeywordRestAdapter`.
+- The call site validates arity (respecting the positional-only and keyword-only boundaries),
+  adapts `*rest`, reorders keyword arguments, and fills defaults for user-defined functions;
+  keyword-rest calls receive a fresh `PyDict` built by `KeywordRestAdapter`.
 - Identity-guarded sites embed the constant defaults of their callee; `Code`-guarded sites read
   defaults dynamically from `self`, so calls with defaults do not force the megamorphic path.
 - Arguments are evaluated before the arity check. Failed calls and exceptions do not

@@ -4,7 +4,6 @@ import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.engine.BytecodeGenerator;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
 import com.github.forax.orvet.rt.error.PyTypeError;
-import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 
@@ -94,7 +93,8 @@ final class FunctionSupport {
       var defaultCount = countDefaults(def);
       var captureCount = type.parameterCount() - defaultCount;
       var code = new PyFunction.Code(functionName, parameters, varargs | kwargs,
-          defaultCount, captureCount, context, def);
+          defaultCount, captureCount, def.positionalOnlyCount(), def.parameters().size() - def.keywordOnlyCount(), slotDefaults(def), context, def
+      );
 
       // CPython, creates a fresh function object each time it is executed
       var factory = PY_FUNCTION.bindTo(code);
@@ -106,6 +106,30 @@ final class FunctionSupport {
           : collectArguments(mh, captureCount, arrayCollector(defaultCount));
       var target = mh.asType(type);
       return new ConstantCallSite(target);
+    }
+
+    /// Maps each parameter slot to the ordinal of its default value (the default values are
+    /// collected in declaration order), or -1 if the parameter has no default.
+    private static int[] slotDefaults(Stmt.FunctionDef def) {
+      var slotDefault = new int[def.parameters().size()];
+      Arrays.fill(slotDefault, -1);
+      var ordinal = 0;
+      for (var slot = 0; slot < slotDefault.length; slot++) {
+        if (def.parameters().get(slot).defaultExpr().isPresent()) {
+          slotDefault[slot] = ordinal++;
+        }
+      }
+      return slotDefault;
+    }
+
+    private static int countDefaults(Stmt.FunctionDef def) {
+      var count = 0;
+      for (var parameter : def.parameters()) {
+        if (parameter.defaultExpr().isPresent()) {
+          count++;
+        }
+      }
+      return count;
     }
 
     private static MethodHandle arrayCollector(int count) {
@@ -213,7 +237,10 @@ final class FunctionSupport {
       var function = asFunction(callee);
       var code = function.code;
       var plan = reorderKeywordArguments(code, positionalCount, keywordNames, 0);
-      var ordered = new Object[Math.max(positionalCount, code.arity())];
+      // the extra positional arguments are packed into the rest parameter,
+      // after the declared parameter slots
+      var extraCount = Math.max(0, positionalCount - code.keywordOnlyStart());
+      var ordered = new Object[code.arity() + extraCount];
       var keywordRest = newKeywordRest(code);
       for (var i = 0; i < plan.length; i++) {
         var target = plan[i];
@@ -233,16 +260,26 @@ final class FunctionSupport {
     }
 
     /// The thunk spreads exactly `arity` declared parameters: complete a short array with the defaults.
+    /// Positional arguments only fill the slots `[0, keywordOnlyStart)`, the keyword-only slots
+    /// always take their default value, and the extra positional arguments are moved after the
+    /// declared parameters (where the thunk expects to pack them into the rest parameter).
     private static Object[] withDefaults(PyFunction function, Object[] args) {
       var code = function.code;
       var arity = code.arity();
-      if (args.length >= arity) {
+      var kwOnlyStart = code.keywordOnlyStart();
+      if (args.length >= arity && !code.hasKeywordOnlyParams()) {
         return args;
       }
-      var filled = Arrays.copyOf(args, arity);   // checkArity guarantees args.length >= firstDefault()
-      var first = code.firstDefault();
-      for (var i = args.length; i < arity; i++) {
-        filled[i] = function.defaults[i - first];
+      var extraCount = Math.max(0, args.length - kwOnlyStart);
+      var filled = new Object[arity + extraCount];
+      var positional = Math.min(args.length, kwOnlyStart);
+      System.arraycopy(args, 0, filled, 0, positional);
+      for (var slot = positional; slot < arity; slot++) {
+        // checkArity guarantees that every unsupplied slot has a default value
+        filled[slot] = function.defaults[code.defaultOrdinal(slot)];
+      }
+      if (extraCount != 0) {
+        System.arraycopy(args, kwOnlyStart, filled, arity, extraCount);
       }
       return filled;
     }
@@ -250,10 +287,10 @@ final class FunctionSupport {
     /// reorderKeywordArguments guarantees that only parameters with a default can be unassigned (null).
     private static void fillMissing(PyFunction function, Object[] ordered) {
       var code = function.code;
-      var first = code.firstDefault();
-      for (var i = first; i < code.arity(); i++) {
-        if (ordered[i] == null) {
-          ordered[i] = function.defaults[i - first];
+      var defaults = function.defaults;
+      for (var slot = 0; slot < code.arity(); slot++) {
+        if (ordered[slot] == null) {
+          ordered[slot] = defaults[code.defaultOrdinal(slot)];
         }
       }
     }
@@ -650,8 +687,9 @@ final class FunctionSupport {
     }
 
     /// Adapts `entry`, whose declared parameters start at index `firstParam`, to a call with `argCount`
-    /// positional arguments: packs the extra arguments into the rest parameter or, if the call is short,
-    /// supplies the default values of the missing parameters (and an empty rest).
+    /// positional arguments: positional arguments only fill the slots `[0, keywordOnlyStart[`, the
+    /// keyword-only slots and the unsupplied positional slots take their default values (checkArity
+    /// guarantees they have one), and the extra arguments are packed into the rest parameter.
     /// If `defaults` is null, the entry is (PyFunction self, ...) and the defaults are read from self.
     static MethodHandle adaptArguments(PyFunction.Code code, MethodHandle entry, int firstParam,
                                        Object[] defaults, int argCount) {
@@ -659,22 +697,31 @@ final class FunctionSupport {
         entry = KeywordRestAdapter.collectKeywordRest(entry, EMPTY_NAMES);   // positional call: an empty dict per call
       }
       var arity = code.arity();
-      if (argCount >= arity) {
-        return adapt(code, entry, firstParam + arity, argCount - arity);
+      var kwOnlyStart = code.keywordOnlyStart();
+      var slotFilled = Math.min(argCount, kwOnlyStart);
+      var restCount = argCount - slotFilled;
+      if (restCount != 0 || code.isVariadic()) {
+        // pack the extra arguments into the rest parameter (or insert an empty one)
+        entry = adapt(code, entry, firstParam + arity, restCount);
       }
-      // checkArity guarantees argCount >= firstDefault(); the missing parameters are contiguous
-      var first = code.firstDefault();
-      var adapted = code.isVariadic() ? adapt(code, entry, firstParam + arity, 0) : entry;
+      if (slotFilled == arity) {
+        return entry;   // every declared parameter is supplied
+      }
 
+      // supply the unsupplied slots [slotFilled, arity) with their default values
       if (defaults != null) {   // constants
-        var values = Arrays.copyOfRange(defaults, argCount - first, defaults.length);
-        return insertArguments(adapted, firstParam + argCount, values);   // values is the varargs array
+        var values = new Object[arity - slotFilled];
+        for (var slot = slotFilled; slot < arity; slot++) {
+          values[slot - slotFilled] = defaults[code.defaultOrdinal(slot)];
+        }
+        return insertArguments(entry, firstParam + slotFilled, values);   // values is the varargs array
       }
 
-      // dynamic: insert all the default value calling DEFAULT_AT on `self`
+      // dynamic: insert all the default values calling DEFAULT_AT on `self`
       assert firstParam == 1;
-      for (var i = arity - 1; i >= argCount; i--) {   // each step replaces one parameter by one: positions stay valid
-        var filter = insertArguments(DEFAULT_AT, 1, i - first);
+      var adapted = entry;
+      for (var i = arity - 1; i >= slotFilled; i--) {   // each step replaces one parameter by one: positions stay valid
+        var filter = insertArguments(DEFAULT_AT, 1, code.defaultOrdinal(i));
         adapted = collectArguments(adapted, firstParam + i, filter);
       }
       // adapted: (PyFunction self, Object x argCount, PyFunction x (arity - argCount)) -> Object
@@ -697,7 +744,9 @@ final class FunctionSupport {
                                       int[] plan, Object[] defaults, int firstParam,
                                       int positionalCount, String[] keywordNames) {
       var arity = code.arity();
-      var restCount = Math.max(0, positionalCount - arity);
+      var kwOnlyStart = code.keywordOnlyStart();
+      // the extra positional arguments, those beyond the keyword-only boundary, go to the rest parameter
+      var restCount = Math.max(0, positionalCount - kwOnlyStart);
       var supplied = new boolean[arity];
       var extraNames = new ArrayList<String>();
 
@@ -717,7 +766,6 @@ final class FunctionSupport {
 
       // Pack extra positional arguments into the rest parameter.
       var adapted = adapt(code, entry, firstParam + arity, restCount);
-      var first = code.firstDefault();
       if (defaults != null) {
         // Defaults are constants: insert them for all unsupplied parameters.
         var slots = new int[arity];
@@ -727,9 +775,9 @@ final class FunctionSupport {
             slots[i] = firstParam + suppliedCount++;
           }
         }
-        for (var i = arity - 1; i >= first; i--) {
+        for (var i = arity - 1; i >= 0; i--) {
           if (!supplied[i]) {
-            adapted = insertArguments(adapted, firstParam + i, defaults[i - first]);
+            adapted = insertArguments(adapted, firstParam + i, defaults[code.defaultOrdinal(i)]);
           }
         }
         var reorder = new int[firstParam + suppliedCount + restCount + extraCount];
@@ -750,9 +798,9 @@ final class FunctionSupport {
       }
 
       // Dynamic defaults: retrieve each missing parameter from the function.
-      for (var i = arity - 1; i >= first; i--) {
+      for (var i = arity - 1; i >= 0; i--) {
         if (!supplied[i]) {
-          var filter = insertArguments(DEFAULT_AT, 1, i - first);
+          var filter = insertArguments(DEFAULT_AT, 1, code.defaultOrdinal(i));
           adapted = collectArguments(adapted, firstParam + i, filter);
         }
       }
@@ -791,45 +839,90 @@ final class FunctionSupport {
   }
 
   static void checkArity(PyFunction.Code code, int argCount) {
-    var required = code.firstDefault();
-    if (argCount < required) {
-      throw missingArguments(code, code.parameters().subList(argCount, required));
+    var kwOnlyStart = code.keywordOnlyStart();
+    if (argCount < kwOnlyStart) {
+      // some positional slots are not supplied
+      var missing = missingSlots(code, argCount, kwOnlyStart);
+      if (missing != null) {
+        throw missingArguments(code, missing, "positional");
+      }
     }
-    if (!code.isVariadic() && argCount > code.arity()) {
+    if (!code.isVariadic() && argCount > kwOnlyStart) {
       throw tooManyPositional(code, argCount);
     }
+    // a positional call can not supply the keyword-only parameters
+    if (code.hasKeywordOnlyParams()) {
+      var missing = missingSlots(code, kwOnlyStart, code.arity());
+      if (missing != null) {
+        throw missingArguments(code, missing, "keyword-only");
+      }
+    }
+  }
+
+  /// Names of the parameter slots in `[from, to[` that have no default value, `null` if none.
+  private static List<String> missingSlots(PyFunction.Code code, int from, int to) {
+    List<String> missing = null;
+    for (var slot = from; slot < to; slot++) {
+      if (code.defaultOrdinal(slot) == -1) {
+        if (missing == null) {
+          missing = new ArrayList<>();
+        }
+        missing.add(code.parameters().get(slot));
+      }
+    }
+    return missing;
+  }
+
+  /// True if one of the parameter slots in `[from, to[` has no default value.
+  static boolean hasMissingSlot(PyFunction.Code code, int from, int to) {
+    return missingSlots(code, from, to) != null;
   }
 
   /// Computes the argument reordering plan mapping call-site arguments to canonical slots.
   /// @param code target code
   /// @param positionalCount number of positional arguments
   /// @param keywordNames keyword argument names
-  /// @param positionalOnlyCount number of positional-only parameters
+  /// @param positionalOnlyCount number of leading parameters (the receiver of a bound method)
+  ///         that can not be passed by keyword
   static int[] reorderKeywordArguments(PyFunction.Code code,
                                        int positionalCount, String[] keywordNames, int positionalOnlyCount) {
+    // FIXME
     // A fixed-arity builtin has no keyword support
-    if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
-      throw new PyTypeError(code.name() + "() takes no keyword arguments");
-    }
+    //if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
+    //  throw new PyTypeError(code.name() + "() takes no keyword arguments");
+    //}
     var parameters = code.parameters();
     var arity = parameters.size();
+    var kwOnlyStart = code.keywordOnlyStart();
+    var positionalOnly = Math.max(code.positionalOnlyCount(), positionalOnlyCount);
 
     var plan = new int[positionalCount + keywordNames.length];
     var assigned = new boolean[arity];
+    var extraCount = 0;
     for (var i = 0; i < positionalCount; i++) {
-      plan[i] = i;
-      if (i < arity) {
+      if (i < kwOnlyStart) {
+        plan[i] = i;
         assigned[i] = true;
+      } else {
+        plan[i] = arity + extraCount++;   // extra positional arguments go to the rest parameter
       }
     }
+    var positionalOnlyNames = (ArrayList<String>) null;
     for (var i = 0; i < keywordNames.length; i++) {
       var name = keywordNames[i];
       var index = code.parameterIndex(name);
 
       // Unknown and positional-only names can be collected by **kwargs.
-      if (index < 0 || index < positionalOnlyCount) {
+      if (index < 0 || index < positionalOnly) {
         if (!code.hasKeywordRest()) {
-          throw unexpectedKeyword(code, name);
+          if (index < 0) {
+            throw unexpectedKeyword(code, name);
+          }
+          if (positionalOnlyNames == null) {
+            positionalOnlyNames = new ArrayList<>();
+          }
+          positionalOnlyNames.add(name);
+          continue;
         }
         plan[positionalCount + i] = KWARG_TARGET;   // goes to **kwargs
         continue;
@@ -840,57 +933,63 @@ final class FunctionSupport {
       assigned[index] = true;
       plan[positionalCount + i] = index;
     }
+    if (positionalOnlyNames != null) {
+      throw positionalOnlyKeywords(code, positionalOnlyNames);
+    }
 
     // Checked after keywords, before missing arguments.
-    if (!code.isVariadic() && positionalCount > arity) {
+    if (!code.isVariadic() && positionalCount > kwOnlyStart) {
       throw tooManyPositional(code, positionalCount);
     }
 
     var missing = (ArrayList<String>) null;
-    for (var i = 0; i < code.firstDefault(); i++) {
-      if (!assigned[i]) {
-        if (missing == null) {
-          missing = new ArrayList<>();
+    var missingKeywordOnly = (ArrayList<String>) null;
+    for (var i = 0; i < arity; i++) {
+      if (!assigned[i] && code.defaultOrdinal(i) == -1) {
+        if (i < kwOnlyStart) {
+          (missing == null ? missing = new ArrayList<>() : missing).add(parameters.get(i));
+        } else {
+          (missingKeywordOnly == null ? missingKeywordOnly = new ArrayList<>() : missingKeywordOnly)
+              .add(parameters.get(i));
         }
-        missing.add(parameters.get(i));
       }
     }
+    // CPython reports the missing positional arguments first; the missing keyword-only
+    // arguments are only reported if every positional argument is bound.
     if (missing != null) {
-      throw missingArguments(code, missing);
+      throw missingArguments(code, missing, "positional");
+    }
+    if (missingKeywordOnly != null) {
+      throw missingArguments(code, missingKeywordOnly, "keyword-only");
     }
     return plan;
   }
 
   // -- errors
 
-  private static int countDefaults(Stmt.FunctionDef def) {
-    var count = 0;
-    for (var parameter : def.parameters()) {
-      if (parameter.defaultExpr().isPresent()) {
-        count++;
-      }
-    }
-    return count;
-  }
-
   private static PyTypeError unexpectedKeyword(PyFunction.Code code, String name) {
     return new PyTypeError(code.name() + "() got an unexpected keyword argument '" + name + "'");
+  }
+
+  private static PyTypeError positionalOnlyKeywords(PyFunction.Code code, List<String> names) {
+    return new PyTypeError(code.name() + "() got some positional-only arguments passed as keyword arguments: "
+        + joinNames(names));
   }
 
   private static PyTypeError multipleValues(PyFunction.Code code, String name) {
     return new PyTypeError(code.name() + "() got multiple values for argument '" + name + "'");
   }
 
-  private static PyTypeError missingArguments(PyFunction.Code code, List<String> missing) {
-    return new PyTypeError(code.name() + "() missing " + missing.size() + " required positional argument"
+  private static PyTypeError missingArguments(PyFunction.Code code, List<String> missing, String kind) {
+    return new PyTypeError(code.name() + "() missing " + missing.size() + " required " + kind + " argument"
         + (missing.size() == 1 ? "" : "s") + ": " + joinNames(missing));
   }
 
   private static PyTypeError tooManyPositional(PyFunction.Code code, int given) {
-    var arity = code.arity();
-    var required = code.firstDefault();
-    var expected = required == arity ? Integer.toString(arity) : "from " + required + " to " + arity;
-    var plural = required != arity || arity != 1;
+    var max = code.keywordOnlyStart();
+    var min = Math.min(code.firstDefaultSlot(), max);
+    var expected = min == max ? Integer.toString(max) : "from " + min + " to " + max;
+    var plural = min != max || max != 1;
     return new PyTypeError(code.name() + "() takes " + expected + " positional argument"
         + (plural ? "s" : "") + " but " + given + (given == 1 ? " was" : " were") + " given");
   }

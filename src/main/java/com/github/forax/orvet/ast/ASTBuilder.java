@@ -71,6 +71,7 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.Nonlocal_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Noteq_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Notin_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ParamContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Param_maybe_defaultContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_no_defaultContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_no_default_star_annotationContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_with_defaultContext;
@@ -173,7 +174,7 @@ public final class ASTBuilder {
   // ---------------------------------------------------------------------------------------------
   // helpers
 
-  private record VariadicParams(Param rest, Param keywordRest) {}
+  private record VariadicParams(Param rest, Param keywordRest, List<Param> keywordOnly) {}
 
   private static Token token(ParseTree tree) {
     return switch (tree) {
@@ -485,27 +486,33 @@ public final class ASTBuilder {
     var name = identifier(one(raw, NameContext.class));
 
     var parameters = new ArrayList<Param>();
+    var positionalOnlyCount = 0;
+    var keywordOnlyCount = 0;
     Param rest = null;
     Param keywordRest = null;
     var params = one(raw, ParamsContext.class);
     if (params != null) {
       for (var child : one(params, ParametersContext.class).children) {
         switch (child) {
-          case Slash_no_defaultContext c ->
-              throw unsupported("positional-only parameter marker '/'", terminal(c, "/"));
-          case Slash_with_defaultContext c -> throw unsupported("default parameter value", c);
-          case Param_no_defaultContext c -> parameters.add(param(one(c, ParamContext.class), null));
-          case Param_with_defaultContext c ->
-              parameters.add(param(
-                  one(c, ParamContext.class),
-                  expression(one(
-                      one(c, PythonParser.Default_assignmentContext.class),
-                      ExpressionContext.class))));
+          case Slash_no_defaultContext c -> {
+            slashParams(c, parameters);
+            positionalOnlyCount = parameters.size();
+          }
+          case Slash_with_defaultContext c -> {
+            slashParams(c, parameters);
+            positionalOnlyCount = parameters.size();
+          }
+          case Param_no_defaultContext c -> parameters.add(paramNoDefault(c));
+          case Param_with_defaultContext c -> parameters.add(paramWithDefault(c));
 
           case Star_etcContext c -> {
             var variadicParams = starEtc(c);
             rest = variadicParams.rest;
             keywordRest = variadicParams.keywordRest;
+            // every parameter declared after a bare '*' or after '*rest' is keyword-only
+            var keywordOnly = variadicParams.keywordOnly();
+            parameters.addAll(keywordOnly);
+            keywordOnlyCount = keywordOnly.size();
           }
           default -> throw new AssertionError(child.getText());
         }
@@ -536,7 +543,7 @@ public final class ASTBuilder {
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
 
-    return new Stmt.FunctionDef(name, parameters,
+    return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
         Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
         body, line(ctx), column(ctx));
   }
@@ -551,6 +558,34 @@ public final class ASTBuilder {
         line(name), column(name));
   }
 
+  /// The parameters declared before a {@code '/'} marker, inside a slash context.
+  private void slashParams(ParserRuleContext ctx, List<Param> parameters) {
+    for (var child : ctx.children) {
+      switch (child) {
+        case Param_no_defaultContext c -> parameters.add(paramNoDefault(c));
+        case Param_with_defaultContext c -> parameters.add(paramWithDefault(c));
+        case TerminalNode terminal -> {
+          if (!terminal.getText().equals("/") && !terminal.getText().equals(",")) {
+            throw new AssertionError(terminal.getText());
+          }
+        }
+        default -> throw new AssertionError(child.getText());
+      }
+    }
+  }
+
+  private Param paramNoDefault(Param_no_defaultContext c) {
+    return param(one(c, ParamContext.class), null);
+  }
+
+  private Param paramWithDefault(Param_with_defaultContext c) {
+    return param(
+        one(c, ParamContext.class),
+        expression(one(
+            one(c, PythonParser.Default_assignmentContext.class),
+            ExpressionContext.class)));
+  }
+
   private Param keywordStarParam(KwdsContext ctx) {
     var paramNoDefaultContext = one(ctx, Param_no_defaultContext.class);
     return param(one(paramNoDefaultContext, ParamContext.class), null);
@@ -558,23 +593,36 @@ public final class ASTBuilder {
 
   private VariadicParams starEtc(Star_etcContext ctx) {
     if (ctx.getChild(0) instanceof KwdsContext kwds) {
-      return new VariadicParams(null, keywordStarParam(kwds));
+      return new VariadicParams(null, keywordStarParam(kwds), List.of());
     }
     var second = ctx.getChild(1);
     if (second instanceof Param_no_default_star_annotationContext c) {
       throw unsupported("annotation", c);
     }
-    if (!(second instanceof Param_no_defaultContext p)) {
-      throw unsupported("keyword-only parameter", ctx);
+    // a bare '*' marker (second child is the ',' terminal) declares no rest parameter
+    var rest = second instanceof Param_no_defaultContext p ?
+        param(one(p, ParamContext.class), null) :
+        null;
+    // every parameter after the '*' or the rest parameter is keyword-only
+    var keywordOnly = new ArrayList<Param>();
+    var keywordRest = (Param) null;
+    for (var i = 2; i < ctx.getChildCount(); i++) {
+      switch (ctx.getChild(i)) {
+        case Param_maybe_defaultContext c -> keywordOnly.add(paramMaybeDefault(c));
+        case KwdsContext kwds -> keywordRest = keywordStarParam(kwds);
+        default -> throw new AssertionError(ctx.getChild(i).getText());
+      }
     }
-    var rest = param(one(p, ParamContext.class), null);
-    if (ctx.getChildCount() == 2) {
-      return new VariadicParams(rest, null);
-    }
-    if (ctx.getChildCount() == 3 && ctx.getChild(2) instanceof KwdsContext kwds) {
-      return new VariadicParams(rest, keywordStarParam(kwds));
-    }
-    throw unsupported("keyword-only parameter", ctx.getChild(2));
+    return new VariadicParams(rest, keywordRest, keywordOnly);
+  }
+
+  /// A {@code param_maybe_default}: a parameter with an optional default value.
+  private Param paramMaybeDefault(Param_maybe_defaultContext ctx) {
+    var defaultAssignment = one(ctx, PythonParser.Default_assignmentContext.class);
+    var defaultExpr = defaultAssignment == null ?
+        null :
+        expression(one(defaultAssignment, ExpressionContext.class));
+    return param(one(ctx, ParamContext.class), defaultExpr);
   }
 
   /** Shared by {@code if_stmt} and {@code elif_stmt}. */

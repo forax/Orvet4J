@@ -110,11 +110,11 @@ final class MethodSupport {
     }
 
     void checkArity(PyFunction.Code code, int argCount, Object receiver, Class<?> intrinsicClass) {
-      var required = code.firstDefault();
-      if (argCount < required) {
+      var kwOnlyStart = code.keywordOnlyStart();
+      if (argCount < kwOnlyStart && FunctionSupport.hasMissingSlot(code, argCount, kwOnlyStart)) {
         throw methodNotFound(receiver, intrinsicClass, name);
       }
-      if (!code.isVariadic() && argCount > code.arity()) {
+      if (!code.isVariadic() && argCount > kwOnlyStart) {
         throw methodNotFound(receiver, intrinsicClass, name);
       }
     }

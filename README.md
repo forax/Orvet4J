@@ -52,7 +52,7 @@ and successful parsing does not necessarily mean that a construct is executable.
 | Basic statements | Assignments, chained assignments, expression statements, `pass`, `return` |
 | Control flow | `if` / `elif` / `else`, `while`, `for`, `break`, `continue`, loop `else` |
 | Functions | Function definitions, nested functions, recursion, closures |
-| Function arguments | Positional arguments, one `*args` parameter, keyword arguments for user-defined functions |
+| Function arguments | Positional arguments, positional-only parameters, one `*args` parameter, keyword arguments,<br/> keyword-only parameters, default values and `**kwargs` for user-defined functions |
 | Numeric types | Integers, arbitrary-precision integer arithmetic, floating-point values and mixed integer/float arithmetic |
 | Operators | Arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts and augmented assignments |
 | Comparisons | Equality, ordering, chained comparisons and membership |
@@ -96,7 +96,6 @@ The following Python features are currently outside the supported subset:
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
 - F-strings, bytes literals and `%` string formatting.
 - Tuple unpacking.
-- Default arguments, keyword-only arguments and `**kwargs`.
 - `is` and `is not` comparisons.
 
 ### Supported method calls

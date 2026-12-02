@@ -2,12 +2,12 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.error.PyBaseException;
-import com.github.forax.orvet.rt.intrinsic.TypeIntrinsics;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +27,11 @@ public final class PyFunction {
     private final String name;  //FIXME use real Python qualified name
     private final List<String> parameters;
     private final int flags;  // 0 | VARARGS | KWARGS
-    private final int defaultCount;
     private final int captureCount;
+    private final int positionalOnlyCount;  // number of leading parameters that can only be passed by position ('/' marker or receiver)
+    private final int keywordOnlyStart;  // index of the first parameter that can only be passed by keyword (bare '*' or '*rest')
+    private final int[] slotDefault;  // for each parameter slot, the ordinal of its default value in the defaults array, or -1
+    private final int firstDefaultSlot;  // or arity if no parameter has a default
 
     private Map<String, Integer> parameterIndexMap;  // initialized lazily
 
@@ -48,24 +51,66 @@ public final class PyFunction {
 
     Code(String name, List<String> parameters, int flags, int defaultCount, int captureCount,
          CodeContext context, Stmt.FunctionDef functionDef) {
+      this(name, parameters, flags, defaultCount, captureCount,
+          0, parameters.size(), tailDefaults(parameters.size(), defaultCount),
+          context, functionDef);
+    }
+
+    Code(String name, List<String> parameters, int flags, int defaultCount, int captureCount,
+         int positionalOnlyCount, int keywordOnlyStart, int[] slotDefault, CodeContext context, Stmt.FunctionDef functionDef) {
+      if (positionalOnlyCount < 0 || positionalOnlyCount > parameters.size()) {
+        throw new IllegalArgumentException("invalid positional-only parameter count " + positionalOnlyCount);
+      }
+      if (keywordOnlyStart < 0 || keywordOnlyStart > parameters.size()) {
+        throw new IllegalArgumentException("invalid keyword-only parameter start " + keywordOnlyStart);
+      }
+      if (slotDefault.length != parameters.size()) {
+        throw new IllegalArgumentException("the slot defaults must cover every parameter");
+      }
       this.name = name;
       this.parameters = parameters;
       this.flags = flags;
-      this.defaultCount = defaultCount;
       this.captureCount = captureCount;
+      this.positionalOnlyCount = positionalOnlyCount;
+      this.keywordOnlyStart = keywordOnlyStart;
+      this.slotDefault = slotDefault.clone();
       this.context = context;
       this.functionDef = functionDef;
+      this.firstDefaultSlot = firstDefaultSlot(slotDefault);
       super();
+    }
+
+    private static int firstDefaultSlot(int[] slotDefault) {
+      for (var slot = 0; slot < slotDefault.length; slot++) {
+        if (slotDefault[slot] >= 0) {
+          return slot;
+        }
+      }
+      return slotDefault.length;
+    }
+
+    /// The default values of a builtin are always the trailing parameters.
+    private static int[] tailDefaults(int arity, int defaultCount) {
+      var slotDefault = new int[arity];
+      Arrays.fill(slotDefault, -1);
+      for (var slot = arity - defaultCount; slot < arity; slot++) {
+        slotDefault[slot] = slot - (arity - defaultCount);
+      }
+      return slotDefault;
     }
 
     String name() { return name; }
     List<String> parameters() { return parameters; }
     int arity() { return parameters.size(); }
-    int firstDefault() { return parameters.size() - defaultCount; }
     int captureCount() { return captureCount; }
 
+    int positionalOnlyCount() { return positionalOnlyCount; }
+    int keywordOnlyStart() { return keywordOnlyStart; }
+    boolean hasKeywordOnlyParams() { return keywordOnlyStart < parameters.size(); }
+    int defaultOrdinal(int slot) { return slotDefault[slot]; }
+    int firstDefaultSlot() { return firstDefaultSlot; }
+
     CodeContext context() { return context; }
-    SpecializationContext specializationContext() { return (SpecializationContext) context; }
     Stmt.FunctionDef functionDef() { return functionDef; }
 
     int parameterIndex(String parameter) {
