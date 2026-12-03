@@ -78,8 +78,8 @@ Some implementation details are worth noting:
 
 The current implementation includes the following builtins:
 
-`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `hex`,
-`id`, `int`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
+`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `hash`,
+`hex`, `id`, `int`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
 `slice`, `str`, `sum`, `tuple` and `type`.
 
 This does not mean that every CPython constructor or builtin behavior is fully implemented.
@@ -109,8 +109,7 @@ The following methods are supported:
 - `list`: `clear`, `copy`, `count`, `extend`, `index`, `pop`, `remove` and `sort`.
 - `dict`: `clear`, `copy`, `fromkeys`, get`, `pop`, `popitem` and `update`.
 
-Methods not listed above and ordinary attribute reads or writes
-remain unsupported. Method calls with keyword arguments are also unsupported.
+Methods not listed above and ordinary attribute reads or writes remain unsupported.
 
 See [implementation-plan.md](implementation-plan.md) for more detailed implementation status,
 limitations and known semantic differences.
