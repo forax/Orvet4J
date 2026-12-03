@@ -1017,6 +1017,78 @@ public final class FunctionSupportTest {
       assertGlobal(module, "r2", new PyList<>(5L, 5L, 5L));
     }
 
+    @ParameterizedTest(name = "{0} closures of one def, rest and keyword-only defaults")
+    @ValueSource(ints = {2, 3, 5})
+    public void closuresOfOneDefWithRestAndKeywordOnlyDefaults(int n) {
+      var builder = new StringBuilder("""
+          def make(k):
+              def f(a, *r, kw=k):
+                  return (a, r, kw)
+              return f
+          def apply3(fn):
+              return fn(1, 2, 3)
+          def apply1(fn):
+              return fn(1)
+          """);
+      for (var i = 0; i < n; i++) {
+        builder.append("c").append(i).append(" = make(").append(10 * i).append(")\n");
+      }
+      for (var round = 0; round < 2; round++) {
+        for (var j = 0; j < n; j++) {
+          var i = round == 1 ? n - 1 - j : j;
+          builder.append("r").append(round).append('_').append(i)
+              .append(" = [apply3(c").append(i).append("), apply1(c").append(i).append(")]\n");
+        }
+      }
+      var module = run(builder.toString());
+      for (var round = 0; round < 2; round++) {
+        for (var i = 0; i < n; i++) {
+          assertGlobal(module, "r" + round + "_" + i, new PyList<>(
+              tuple(1L, tuple(2L, 3L), 10L * i),
+              tuple(1L, tuple(), 10L * i)));
+        }
+      }
+    }
+
+    @Test
+    public void closuresOfOneDefWithKeywordRestAndKeywordOnlyDefaults() {
+      var module = run("""
+          def make(k):
+              def f(a, *r, kw=k, **kwargs):
+                  return (a, r, kw, kwargs)
+              return f
+          def apply(fn):
+              return fn(1, 2, 3)
+          c1 = make(10)
+          c2 = make(20)
+          r1 = [apply(c1), apply(c2), apply(c1)]
+          """);
+      assertGlobal(module, "r1", new PyList<>(
+          tuple(1L, tuple(2L, 3L), 10L, new PyDict<>()),
+          tuple(1L, tuple(2L, 3L), 20L, new PyDict<>()),
+          tuple(1L, tuple(2L, 3L), 10L, new PyDict<>())));
+    }
+
+    /// Same idea with positional-only parameters before the rest parameter.
+    @Test
+    public void closuresOfOneDefWithPositionalOnlyRestAndKeywordOnlyDefaults() {
+      var module = run("""
+          def make(k):
+              def f(a, /, *r, kw=k):
+                  return (a, r, kw)
+              return f
+          def apply(fn):
+              return fn(1, 2, 3)
+          c1 = make(7)
+          c2 = make(8)
+          r1 = [apply(c1), apply(c2), apply(c1)]
+          """);
+      assertGlobal(module, "r1", new PyList<>(
+          tuple(1L, tuple(2L, 3L), 7L),
+          tuple(1L, tuple(2L, 3L), 8L),
+          tuple(1L, tuple(2L, 3L), 7L)));
+    }
+
     @Test
     public void manyClosuresMakeTheSiteMegamorphicButKeepTheirDefaults() {
       var module = run("""
@@ -1754,6 +1826,23 @@ public final class FunctionSupportTest {
       var captured = k * (k + 1L) / 2;
       assertGlobal(module, "r1", 1000L + captured);
       assertGlobal(module, "r2", 2000L + captured);
+    }
+
+    @Test
+    public void tooManyCapturedValuesUseTheDynamicDefaultsWithRestAndKeywordOnly() {
+      var params = csv(210, i -> "c" + i);
+      var sum = "c0" + IntStream.range(1, 210).mapToObj(i -> " + c" + i).collect(Collectors.joining());
+      var args = csv(210, i -> String.valueOf(i + 1));
+      var source = "def make(" + params + "):\n"
+          + "    def f(a, *r, kw=c5):\n"
+          + "        return (a, r, kw, " + sum + ")\n"
+          + "    return f\n"
+          + "def apply(fn):\n"
+          + "    return fn(1, 2, 3)\n"
+          + "f = make(" + args + ")\n"
+          + "r1 = apply(f)\n";
+      var module = run(source);
+      assertGlobal(module, "r1", tuple(1L, tuple(2L, 3L), 6L, 22155L));
     }
 
     @Test

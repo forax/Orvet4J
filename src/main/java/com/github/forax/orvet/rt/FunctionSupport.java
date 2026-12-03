@@ -724,15 +724,21 @@ final class FunctionSupport {
         var filter = insertArguments(DEFAULT_AT, 1, code.defaultOrdinal(i));
         adapted = collectArguments(adapted, firstParam + i, filter);
       }
-      // adapted: (PyFunction self, Object x argCount, PyFunction x (arity - argCount)) -> Object
-      // all the trailing PyFunction parameters are the same `self`
+      // adapted: (PyFunction self, Object x slotFilled, PyFunction x (arity - slotFilled),
+      //           Object x restCount) -> Object
+      // the unsupplied slots are the inputs of the default filters, so they are fed with `self`
+      // (the callee), and the extra arguments, that the caller passes just after the supplied
+      // ones, are shifted into the rest slots, after the last unsupplied slot
       var adaptedType = adapted.type();
-      var keep = firstParam + argCount;
+      var missing = arity - slotFilled;
+      var suppliedEnd = firstParam + slotFilled;
+      var missingEnd = firstParam + arity;
       var reorder = new int[adaptedType.parameterCount()];
       for (var j = 0; j < reorder.length; j++) {
-        reorder[j] = j < keep ? j : 0;
+        reorder[j] = j < suppliedEnd ? j : j < missingEnd ? 0 : j - missing;
       }
-      return permuteArguments(adapted, adaptedType.dropParameterTypes(keep, adaptedType.parameterCount()), reorder);
+      return permuteArguments(adapted,
+          adaptedType.dropParameterTypes(suppliedEnd, missingEnd), reorder);
     }
 
     /// Adapts the entry to the call site, permuting arguments according to the plan.
