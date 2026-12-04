@@ -667,20 +667,35 @@ final class Builtins {
   @SuppressWarnings("unused")
   public static Object _sum_(Object iterable, Object start) {
     var total = start;
-    if (!isNumeric(total)) {
-      throw new PyTypeError(
-          "sum() can't sum " + typeName(total) + " values");
+    if (total instanceof String) {
+      throw new PyTypeError("sum() can't sum strings [use ''.join(seq) instead]");
     }
     var iterator = IteratorIntrinsics.$iterator$(iterable);
+    var c = 0.0;  // Neumaier compensation, live once a float is seen
     Object item;
     while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
-      if (!isNumeric(item)) {
+      if (total instanceof Double d) {
+        if (!isNumeric(item)) {
+          throw new PyTypeError("unsupported operand type(s) for +: '"
+                  + typeName(total) + "' and '" + typeName(item) + "'");
+        }
+        // Improved Kahan–Babuška algorithm by Arnold Neumaier (CPython 3.12+);
+        // ints encountered here are converted to double.
+        var x = toDouble(item);
+        var t = d + x;
+        c += Math.abs(d) >= Math.abs(x) ? (d - t) + x : (x - t) + d;
+        total = t;
+        continue;
+      }
+      if (isNumeric(total) && !isNumeric(item)) {
         throw new PyTypeError("unsupported operand type(s) for +: '"
                 + typeName(total) + "' and '" + typeName(item) + "'");
       }
       total = ArithmeticIntrinsics.$add$(total, item);
     }
-
+    if (total instanceof Double f && c != 0.0 && Double.isFinite(c)) {
+      total = f + c;
+    }
     return total;
   }
 
@@ -708,6 +723,23 @@ final class Builtins {
         value instanceof Long ||
         value instanceof BigInteger ||
         value instanceof Double;
+  }
+
+  /// Mirrors IntrinsicSupport.toDouble (not reachable from this package).
+  private static double toDouble(Object value) {
+    return switch (value) {
+      case Double d -> d;
+      case Long l -> (double) l;
+      case Boolean b -> b ? 1.0 : 0.0;
+      case BigInteger b -> {
+        var d = b.doubleValue();  // correctly rounded, infinite if out of range
+        if (Double.isInfinite(d)) {
+          throw new PyOverflowError("int too large to convert to float");
+        }
+        yield d;
+      }
+      default -> throw new AssertionError("not a number: " + value);
+    };
   }
 
   private static boolean isZero(Object value) {

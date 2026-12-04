@@ -695,6 +695,52 @@ public final class BuiltinsTest {
     }
 
     @Test
+    public void compensatesFloatSummation() throws IOException {
+      // Neumaier compensated summation (CPython 3.12+); the naive loop gives 0.9999999999999999
+      assertEquals("1.0", strOf("sum([0.1] * 10)"));
+      // the compensation survives catastrophic cancellation
+      assertEquals("1.0", strOf("sum([1e16, 1.0, -1e16])"));
+      assertEquals("20.0", strOf("sum([1.0, 1e100, 1.0, -1e100] * 10)"));
+    }
+
+    @Test
+    public void convertsIntsToDoublesInFloatPhase() throws IOException {
+      assertEquals("6.5", strOf("sum([1.5, 2, 3])"));
+      assertEquals("6.5", strOf("sum([1, 2, 0.5, 3])"));
+      assertEquals("3.0", strOf("sum([True, 2.0])"));
+    }
+
+    @Test
+    public void rejectsIntTooLargeForFloatPhase() {
+      assertRaises(PyOverflowError.class, "sum([1.0, 10**400])");
+    }
+
+    @Test
+    public void concatenatesSequenceStarts() throws IOException {
+      assertEquals("[1, 2]", strOf("sum([[1], [2]], [])"));
+      assertEquals("[0, 1, 2]", strOf("sum([[1], [2]], [0])"));
+      assertEquals("(9, 1, 2, 3)", strOf("sum([(1, 2), (3,)], (9,))"));
+    }
+
+    @Test
+    public void rejectsStringLikeStarts() {
+      var e = assertThrows(PyTypeError.class, () -> run("sum(['a', 'b'], '')"));
+      assertEquals("sum() can't sum strings [use ''.join(seq) instead]", e.getMessage());
+    }
+
+    @Test
+    public void rejectsNonNumericItemInFloatPhase() {
+      var e = assertThrows(PyTypeError.class, () -> run("sum([1.0, 'x'])"));
+      assertEquals("unsupported operand type(s) for +: 'float' and 'str'", e.getMessage());
+    }
+
+    @Test
+    public void rejectsIncompatibleSequenceItem() {
+      // a list start can only concatenate lists
+      assertRaises(PyTypeError.class, "sum([42], [])");
+    }
+
+    @Test
     public void rejectsUnsupportedValues() {
       assertRaises(PyTypeError.class, "sum([1, 'x'])");
       assertRaises(PyTypeError.class, "sum([1], '0')");
