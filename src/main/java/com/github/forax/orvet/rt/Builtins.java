@@ -38,6 +38,7 @@ final class Builtins {
   // While this class is syntactically declared inside Builtins,
   // it should *never* access fields/methods from Builtins
   static final class CodeInitialization {
+    static final Object MISSING = new Object();
     static final Object[] EMPTY = new Object[0];
 
     static final HashMap<String, PyFunction> CONSTRUCTOR_FUNCTIONS;
@@ -45,12 +46,12 @@ final class Builtins {
     static {
       var constructors = new PyFunction[]{
           specializedVariadic("bool", TypeIntrinsics.class),
-          specializedVariadic("int", TypeIntrinsics.class),
+          fixedWithDefaults("int", 0, 1, 2, new Object[] { MISSING, MISSING }, "number", "base"),
           specializedVariadic("float", TypeIntrinsics.class),
           specializedWithDefaults("str", StringIntrinsics.class, String.class,  new Object[] { "" }, "object"),
           variadic("tuple"),
           variadic("list"),
-          variadic("dict"),
+          fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
           variadic("range"),
           variadic("slice"),
           fixed("NoneType"),
@@ -80,16 +81,18 @@ final class Builtins {
           fixed("isinstance", "obj", "classinfo"),
           fixed("issubclass", "cls", "classinfo"),
           specialized("len", ItemIntrinsics.class, long.class, "object"),
-          variadic("max"),
-          variadic("min"),
+          fixedWithDefaults("max", PyFunction.VARARGS, 1, 1,
+              new Object[] { PyNone.INSTANCE, MISSING }, "iterable", "key", "default"),
+          fixedWithDefaults("min", PyFunction.VARARGS, 1, 1,
+              new Object[] { PyNone.INSTANCE, MISSING }, "iterable", "key", "default"),
           fixed("oct", "x"),
           fixed("ord", "c"),
-          variadic("pow"),
+          fixedWithDefaults("pow", 0, 0, 3, new Object[] { PyNone.INSTANCE }, "base", "exp", "mod"),
           variadicAndKeywordRest("print"),
           specialized("repr", StringIntrinsics.class, String.class, "object"),
           variadic("range"),
-          variadic("round"),
-          variadic("sum"),
+          fixedWithDefaults("round", 0, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
+          fixedWithDefaults("sum", 0, 1, 2, new Object[] { 0L }, "iterable", "start"),
 
           // -- Not yet implemented --
 
@@ -145,36 +148,54 @@ final class Builtins {
     }
 
     private static PyFunction fixed(String name, String... parameters) {
-      var code = new Code(name, List.of(parameters), 0, 0, 0, null, null);
-      return new PyFunction(code, EMPTY, EMPTY);
+      return fixedWithDefaults(name, 0,
+          parameters.length, parameters.length, EMPTY, parameters);
+    }
+
+    private static PyFunction fixedWithDefaults(String name, int flags,
+                                                int positionalOnlyCount, int keywordOnlyStart,
+                                                Object[] defaults, String... parameters) {
+      var code = Code.builtin(name, List.of(parameters), flags,
+          defaults.length, positionalOnlyCount, keywordOnlyStart,
+          null);
+      return new PyFunction(code, EMPTY, defaults);
     }
 
     private static PyFunction variadic(String name) {
-      var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, null, null);
+      var code = Code.builtin(name, List.of(), PyFunction.VARARGS,
+          0, 0, 0,
+          null);
       return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
-      var code = new Code(name, List.of(parameters), 0, 0, 0, context, null);
+      var code = Code.builtin(name, List.of(parameters), 0,
+          0, parameters.length, parameters.length,
+          context);
       return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction specializedWithDefaults(String name, Class<?> intrinsicClass, Class<?> returnType,
                                                 Object[] defaults, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
-      var code = new Code(name, List.of(parameters), 0, defaults.length, 0, context, null);
+      var code = Code.builtin(name, List.of(parameters), 0,
+          defaults.length, 0, parameters.length,
+          context);
       return new PyFunction(code, EMPTY, defaults);
     }
 
     private static PyFunction specializedVariadic(String name, Class<?> intrinsicClass) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, Object.class);
-      var code = new Code(name, List.of(), PyFunction.VARARGS, 0, 0, context, null);
+      var code = Code.builtin(name, List.of(), PyFunction.VARARGS,
+          0, 0, 0, context);
       return new PyFunction(code, EMPTY, EMPTY);
     }
 
     private static PyFunction variadicAndKeywordRest(String name) {
-      var code = new Code(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, null, null);
+      var code = Code.builtin(name, List.of(), PyFunction.VARARGS | PyFunction.KWARGS,
+          0, 0, 0,
+          null);
       return new PyFunction(code, EMPTY, EMPTY);
     }
   }
@@ -329,18 +350,17 @@ final class Builtins {
   }
 
   @SuppressWarnings("unused")
-  public static Object _pow_(Object... args) {
-    requireCount("pow", args.length, 2, 3);
-    if (args.length == 2) {
-      return ArithmeticIntrinsics.$pow$(args[0], args[1]);
+  public static Object _pow_(Object baseArg, Object expArg, Object modArg) {
+    if (modArg == PyNone.INSTANCE) {
+      return ArithmeticIntrinsics.$pow$(baseArg, expArg);
     }
 
-    if (!isInteger(args[0]) || !isInteger(args[1]) || !isInteger(args[2])) {
+    if (!isInteger(baseArg) || !isInteger(expArg) || !isInteger(modArg)) {
       throw new PyTypeError("pow() 3rd argument not allowed unless all arguments are integers");
     }
-    var base = asBigInteger(args[0]);
-    var exponent = asBigInteger(args[1]);
-    var modulus = asBigInteger(args[2]);
+    var base = asBigInteger(baseArg);
+    var exponent = asBigInteger(expArg);
+    var modulus = asBigInteger(modArg);
     if (modulus.signum() == 0) {
       throw new PyValueError("pow() 3rd argument cannot be 0");
     }
@@ -360,17 +380,15 @@ final class Builtins {
   }
 
   @SuppressWarnings("unused")
-  public static Object _round_(Object... args) {
-    requireCount("round", args.length, 1, 2);
-    var value = args[0];
-    var hasNdigits = args.length == 2 && args[1] != PyNone.INSTANCE;
+  public static Object _round_(Object value, Object ndigits) {
+    var hasNdigits = ndigits != PyNone.INSTANCE;
     if (!hasNdigits) {
       return roundWithoutNdigits(value);
     }
-    var ndigits = asIndex(args[1]);
+    var digits = asIndex(ndigits);
     return switch (value) {
-      case Boolean _, Long _, BigInteger _ -> roundInteger(asBigInteger(value), ndigits);
-      case Double d -> roundFloat(d, ndigits);
+      case Boolean _, Long _, BigInteger _ -> roundInteger(asBigInteger(value), digits);
+      case Double d -> roundFloat(d, digits);
       default -> throw new PyTypeError("type " + typeName(value) + " doesn't define __round__ method");
     };
   }
@@ -388,35 +406,53 @@ final class Builtins {
   }
 
   @SuppressWarnings("unused")
-  public static Object _dict_(Object... args) {
+  public static Object _int_(Object number, Object base) {
+    if (number == CodeInitialization.MISSING) {
+      if (base != CodeInitialization.MISSING) {
+        throw new PyTypeError("int() missing string argument");
+      }
+      return TypeIntrinsics.$int$();
+    }
+    if (base == CodeInitialization.MISSING) {
+      return TypeIntrinsics.$int$(number);
+    }
+    return TypeIntrinsics.$int$(number, base);
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _dict_(Object[] args, PyDict<Object, Object> kwargs) {
     requireCount("dict", args.length, 0, 1);
     var result = new PyDict<>();
-    if (args.length == 0) {
-      return result;
-    }
-    var source = args[0];
-    if (source instanceof PyDict<?,?> dictionary) {
-      for (var i = 0; i < dictionary.entryCount(); i++) {
-        if (dictionary.isLive(i)) {
-          result.put(dictionary.keyAt(i), dictionary.valueAt(i));
+    if (args.length != 0) {
+      var source = args[0];
+      if (source instanceof PyDict<?,?> dictionary) {
+        for (var i = 0; i < dictionary.entryCount(); i++) {
+          if (dictionary.isLive(i)) {
+            result.put(dictionary.keyAt(i), dictionary.valueAt(i));
+          }
+        }
+      } else {
+        var iterator = IteratorIntrinsics.$iterator$(source);
+        Object element;
+        var index = 0;
+        while ((element = IteratorIntrinsics.$next$(iterator)) != null) {
+          var size = pairSize(element);
+          if (size < 0) {
+            throw new PyTypeError("cannot convert dictionary update sequence element #" + index + " to a sequence");
+          }
+          if (size != 2) {
+            throw new PyValueError("dictionary update sequence element #" + index
+                + " has length " + size + "; 2 is required");
+          }
+          result.put(pairAt(element, 0), pairAt(element, 1));
+          index++;
         }
       }
-      return result;
     }
-    var iterator = IteratorIntrinsics.$iterator$(source);
-    Object element;
-    var index = 0;
-    while ((element = IteratorIntrinsics.$next$(iterator)) != null) {
-      var size = pairSize(element);
-      if (size < 0) {
-        throw new PyTypeError("cannot convert dictionary update sequence element #" + index + " to a sequence");
+    for (var i = 0; i < kwargs.entryCount(); i++) {
+      if (kwargs.isLive(i)) {
+        result.put(kwargs.keyAt(i), kwargs.valueAt(i));
       }
-      if (size != 2) {
-        throw new PyValueError("dictionary update sequence element #" + index
-            + " has length " + size + "; 2 is required");
-      }
-      result.put(pairAt(element, 0), pairAt(element, 1));
-      index++;
     }
     return result;
   }
@@ -535,79 +571,112 @@ final class Builtins {
   }
 
   @SuppressWarnings("unused")
-  public static Object _min_(Object... args) {
-    if (args.length == 0) {
-      throw new PyTypeError("min expected at least 1 argument, got 0");
+  public static Object _min_(Object iterable, Object key, Object defaultValue, Object[] rest) {
+    if (rest.length != 0 && defaultValue != CodeInitialization.MISSING) {
+      throw new PyTypeError("Cannot specify a default for min() with multiple positional arguments");
     }
     Object best;
-    if (args.length == 1) {
-      var iterator = IteratorIntrinsics.$iterator$(args[0]);
+    Object bestKey;
+    if (rest.length == 0) {
+      var iterator = IteratorIntrinsics.$iterator$(iterable);
       best = IteratorIntrinsics.$next$(iterator);
       if (best == null) {
+        if (defaultValue != CodeInitialization.MISSING) {
+          return defaultValue;
+        }
         throw new PyValueError("min() arg is an empty sequence");
       }
+      bestKey = applyKey(key, best);
       Object item;
       while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
-        if (ComparisonIntrinsics.$lt$(item, best)) {
+        var itemKey = applyKey(key, item);
+        var better = ComparisonIntrinsics.$lt$(itemKey, bestKey);
+        if (better) {
           best = item;
+          bestKey = itemKey;
         }
       }
       return best;
     }
-    best = args[0];
-    for (var i = 1; i < args.length; i++) {
-      var item = args[i];
-      if (ComparisonIntrinsics.$lt$(item, best)) {
+
+    best = iterable;
+    bestKey = applyKey(key, best);
+    for (var item : rest) {
+      var itemKey = applyKey(key, item);
+      var better = ComparisonIntrinsics.$lt$(itemKey, bestKey);
+      if (better) {
         best = item;
+        bestKey = itemKey;
       }
     }
     return best;
   }
 
   @SuppressWarnings("unused")
-  public static Object _max_(Object... args) {
-    if (args.length == 0) {
-      throw new PyTypeError("max expected at least 1 argument, got 0");
+  public static Object _max_(Object iterable, Object key, Object defaultValue, Object[] rest) {
+    if (rest.length != 0 && defaultValue != CodeInitialization.MISSING) {
+      throw new PyTypeError("Cannot specify a default for max() with multiple positional arguments");
     }
     Object best;
-    if (args.length == 1) {
-      var iterator = IteratorIntrinsics.$iterator$(args[0]);
+    Object bestKey;
+    if (rest.length == 0) {
+      var iterator = IteratorIntrinsics.$iterator$(iterable);
       best = IteratorIntrinsics.$next$(iterator);
       if (best == null) {
+        if (defaultValue != CodeInitialization.MISSING) {
+          return defaultValue;
+        }
         throw new PyValueError("max() arg is an empty sequence");
       }
+      bestKey = applyKey(key, best);
       Object item;
       while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
-        if (ComparisonIntrinsics.$lt$(best, item)) {
+        var itemKey = applyKey(key, item);
+        var better = ComparisonIntrinsics.$lt$(bestKey, itemKey);
+        if (better) {
           best = item;
+          bestKey = itemKey;
         }
       }
       return best;
     }
-    best = args[0];
-    for (var i = 1; i < args.length; i++) {
-      var item = args[i];
-      if (ComparisonIntrinsics.$lt$(best, item)) {
+
+    best = iterable;
+    bestKey = applyKey(key, best);
+    for (var item : rest) {
+      var itemKey = applyKey(key, item);
+      var better = ComparisonIntrinsics.$lt$(bestKey, itemKey);
+      if (better) {
         best = item;
+        bestKey = itemKey;
       }
     }
     return best;
   }
 
+  private static Object applyKey(Object key, Object value) {
+    if (key == PyNone.INSTANCE) {
+      return value;
+    }
+    return switch (key) {
+      case PyFunction function -> function.call(value);
+      case PyType type -> type.function().call(value);
+      default -> throw new PyTypeError("'" + typeName(key) + "' object is not callable");
+    };
+  }
+
   @SuppressWarnings("unused")
-  public static Object _sum_(Object... args) {
-    requireCount("sum", args.length, 1, 2);
-    var total = args.length == 2 ? args[1] : 0L;
+  public static Object _sum_(Object iterable, Object start) {
+    var total = start;
     if (!isNumeric(total)) {
       throw new PyTypeError(
           "sum() can't sum " + typeName(total) + " values");
     }
-    var iterator = IteratorIntrinsics.$iterator$(args[0]);
+    var iterator = IteratorIntrinsics.$iterator$(iterable);
     Object item;
     while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
       if (!isNumeric(item)) {
-        throw new PyTypeError(
-            "unsupported operand type(s) for +: '"
+        throw new PyTypeError("unsupported operand type(s) for +: '"
                 + typeName(total) + "' and '" + typeName(item) + "'");
       }
       total = ArithmeticIntrinsics.$add$(total, item);

@@ -93,7 +93,7 @@ final class FunctionSupport {
       var defaultCount = countDefaults(def);
       var captureCount = type.parameterCount() - defaultCount;
       var code = new PyFunction.Code(functionName, parameters, varargs | kwargs,
-          defaultCount, captureCount, def.positionalOnlyCount(), def.parameters().size() - def.keywordOnlyCount(), slotDefaults(def), context, def
+          captureCount, slotDefaults(def), def.positionalOnlyCount(), def.parameters().size() - def.keywordOnlyCount(), context, def
       );
 
       // CPython, creates a fresh function object each time it is executed

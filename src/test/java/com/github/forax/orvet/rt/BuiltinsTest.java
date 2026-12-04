@@ -1210,4 +1210,69 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "format(None, '10')");
     }
   }
+
+
+  @Nested
+  public final class KeywordArguments {
+    @Test
+    public void intAcceptsBaseAsKeywordButNotNumber() throws IOException {
+      assertEquals("255", strOf("int('ff', base=16)"));
+      assertEquals("5", strOf("int('101', base=2)"));
+      assertEquals("0", strOf("int()"));
+      assertRaises(PyTypeError.class, "int(number=42)");
+      assertRaises(PyTypeError.class, "int(base=16)");
+    }
+
+    @Test
+    public void powAcceptsAllNamedParameters() throws IOException {
+      assertEquals("2", strOf("pow(base=2, exp=10, mod=7)"));
+      assertEquals("8", strOf("pow(exp=3, base=2)"));
+      assertEquals("8", strOf("pow(2, 3, None)"));
+      assertRaises(PyTypeError.class, "pow(x=2, exp=3)");
+    }
+
+    @Test
+    public void roundAcceptsNamedParameters() throws IOException {
+      assertEquals("1.2", strOf("round(number=1.25, ndigits=1)"));
+      assertEquals("2", strOf("round(number=2.5)"));
+      assertRaises(PyTypeError.class, "round(value=1)");
+      assertRaises(PyTypeError.class, "round(1, number=2)");
+    }
+
+    @Test
+    public void sumAllowsOnlyStartAsKeyword() throws IOException {
+      assertEquals("13", strOf("sum([1, 2], start=10)"));
+      assertRaises(PyTypeError.class, "sum(iterable=[1, 2])");
+      assertRaises(PyTypeError.class, "sum(start=10)");
+    }
+
+    @Test
+    public void dictKeywordsAreEntries() throws IOException {
+      assertEquals("{'a': 1, 'b': 2}", reprOf("dict(a=1, b=2)"));
+      assertEquals("{'a': 2, 'b': 3}", reprOf("dict({'a': 1}, a=2, b=3)"));
+    }
+
+    @Test
+    public void maxAndMinSupportKeyAndDefault() throws IOException {
+      assertEquals("-3", strOf("max([-3, 2, 1], key=abs)"));
+      assertEquals("1", strOf("min([-3, 2, 1], key=abs)"));
+      assertEquals("42", strOf("max([], default=42)"));
+      assertEquals("None", strOf("min([], default=None)"));
+      assertEquals("-3", strOf("max(-3, 2, key=abs)"));
+      assertRaises(PyTypeError.class, "max(iterable=[1, 2])");
+      assertRaises(PyTypeError.class, "max(1, 2, default=3)");
+    }
+
+    @Test
+    public void positionalOnlyBuiltinsRejectNamedParameters() {
+      assertRaises(PyTypeError.class, "abs(x=1)");
+      assertRaises(PyTypeError.class, "len(object=[])");
+    }
+
+    @Test
+    public void printKeepsItsKeywordOnlyOptions() throws IOException {
+      assertEquals("1, 2!", runCaptureOutput("print(1, 2, sep=', ', end='!')"));
+      assertRaises(PyTypeError.class, "print(1, unknown=True)");
+    }
+  }
 }

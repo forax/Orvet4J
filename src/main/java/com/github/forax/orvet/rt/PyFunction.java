@@ -49,15 +49,8 @@ public final class PyFunction {
     // call sites (idempotent). Method handles are immutable data so benign race is fine
     MethodHandle thunkEntry;
 
-    Code(String name, List<String> parameters, int flags, int defaultCount, int captureCount,
-         CodeContext context, Stmt.FunctionDef functionDef) {
-      this(name, parameters, flags, defaultCount, captureCount,
-          0, parameters.size(), tailDefaults(parameters.size(), defaultCount),
-          context, functionDef);
-    }
-
-    Code(String name, List<String> parameters, int flags, int defaultCount, int captureCount,
-         int positionalOnlyCount, int keywordOnlyStart, int[] slotDefault, CodeContext context, Stmt.FunctionDef functionDef) {
+    Code(String name, List<String> parameters, int flags, int captureCount,
+         int[] slotDefault, int positionalOnlyCount, int keywordOnlyStart, CodeContext context, Stmt.FunctionDef functionDef) {
       if (positionalOnlyCount < 0 || positionalOnlyCount > parameters.size()) {
         throw new IllegalArgumentException("invalid positional-only parameter count " + positionalOnlyCount);
       }
@@ -71,12 +64,12 @@ public final class PyFunction {
       this.parameters = parameters;
       this.flags = flags;
       this.captureCount = captureCount;
+      this.slotDefault = Arrays.copyOf(slotDefault, slotDefault.length);
+      this.firstDefaultSlot = firstDefaultSlot(slotDefault);
       this.positionalOnlyCount = positionalOnlyCount;
       this.keywordOnlyStart = keywordOnlyStart;
-      this.slotDefault = slotDefault.clone();
       this.context = context;
       this.functionDef = functionDef;
-      this.firstDefaultSlot = firstDefaultSlot(slotDefault);
       super();
     }
 
@@ -89,14 +82,23 @@ public final class PyFunction {
       return slotDefault.length;
     }
 
+    static Code builtin(String name, List<String> parameters, int flags, int defaultCount,
+                        int positionalOnlyCount, int keywordOnlyStart, CodeContext context) {
+      return new Code(name, parameters, flags,
+          0, tailDefaults(parameters.size(), defaultCount),
+          positionalOnlyCount, keywordOnlyStart,
+          context, null);
+    }
+
     /// The default values of a builtin are always the trailing parameters.
     private static int[] tailDefaults(int arity, int defaultCount) {
-      var slotDefault = new int[arity];
-      Arrays.fill(slotDefault, -1);
-      for (var slot = arity - defaultCount; slot < arity; slot++) {
-        slotDefault[slot] = slot - (arity - defaultCount);
+      var slots = new int[arity];
+      Arrays.fill(slots, -1);
+      var firstDefault = arity - defaultCount;
+      for (var slot = firstDefault; slot < arity; slot++) {
+        slots[slot] = slot - firstDefault;
       }
-      return slotDefault;
+      return slots;
     }
 
     String name() { return name; }

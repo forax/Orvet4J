@@ -32,10 +32,9 @@ public final class RT {
 
   public static PyFunction defineMethodFunction(Class<?> intrinsicsClass, Class<?> receiverClass, String name,
                                                  int flags, Object[] defaults, String... parameterNames) {
-    var code = new PyFunction.Code(name, List.of(parameterNames), flags,
-        defaults.length, 0,
-        new PyFunction.MethodContext(intrinsicsClass, receiverClass),
-        null);
+    List<String> parameters = List.of(parameterNames);
+    PyFunction.CodeContext context = new PyFunction.MethodContext(intrinsicsClass, receiverClass);
+    var code = PyFunction.Code.builtin(name, parameters, flags, defaults.length, 0, parameters.size(), context);
     return new PyFunction(code, new Object[0], defaults);
   }
 
