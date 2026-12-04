@@ -778,6 +778,13 @@ public final class BuiltinsTest {
           () -> run("sum(42, '')"));
       assertEquals("'int' object is not iterable", error.getMessage());
     }
+
+    @Test
+    public void integerFastPathFallbackContinuesIteration() throws IOException {
+      assertEquals(
+          "9223372036854775810",
+          strOf("sum([1, 2], 9223372036854775807)"));
+    }
   }
 
 
