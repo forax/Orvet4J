@@ -103,6 +103,7 @@ final class Builtins {
           variadic("iter"),
           variadic("map"),
           variadic("next"),
+          variadic("sorted"),
           variadic("reversed"),
           variadic("zip"),
 
@@ -110,9 +111,8 @@ final class Builtins {
           variadic("bytearray"),
           variadic("bytes"),
           variadic("complex"),
-          variadic("function"),
           variadic("frozenset"),
-          variadic("frozendict"),
+          variadic("frozendict"),  // 3.15
           variadic("memoryview"),
           variadic("object"),
           variadic("set"),
@@ -142,7 +142,7 @@ final class Builtins {
           variadic("input"),
           variadic("open"),
           variadic("__import__"),
-          variadic("sentinel")
+          variadic("sentinel")  // 3.15
       };
     }
 
