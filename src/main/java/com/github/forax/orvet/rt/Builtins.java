@@ -90,7 +90,6 @@ final class Builtins {
           fixedWithDefaults("pow", 0, 0, 3, new Object[] { PyNone.INSTANCE }, "base", "exp", "mod"),
           variadicAndKeywordRest("print"),
           specialized("repr", StringIntrinsics.class, String.class, "object"),
-          variadic("range"),
           fixedWithDefaults("round", 0, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
           fixedWithDefaults("sum", 0, 1, 2, new Object[] { 0L }, "iterable", "start"),
 
