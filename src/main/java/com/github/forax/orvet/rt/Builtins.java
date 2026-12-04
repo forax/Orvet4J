@@ -666,37 +666,128 @@ final class Builtins {
 
   @SuppressWarnings("unused")
   public static Object _sum_(Object iterable, Object start) {
-    var total = start;
-    if (total instanceof String) {
+    var iterator = IteratorIntrinsics.$iterator$(iterable);
+    if (start instanceof String) {
       throw new PyTypeError("sum() can't sum strings [use ''.join(seq) instead]");
     }
-    var iterator = IteratorIntrinsics.$iterator$(iterable);
-    var c = 0.0;  // Neumaier compensation, live once a float is seen
+
+    // Select the fast path
+    return switch (start) {
+      case Long l -> sumLongFastPath(iterator, l);
+      case BigInteger b -> sumBigIntegerFastPath(iterator, b);
+      case Double d -> sumDoubleFastPath(iterator, d);
+      default -> sumGeneric(iterator, start);
+    };
+  }
+
+  private static Object sumBigIntegerFastPath(Object iterator, BigInteger start) {
+    if (start.bitLength() > 63) {
+      return sumGeneric(iterator, start);
+    }
+    return sumLongFastPath(iterator, start.longValue());
+  }
+
+  private static Object sumLongFastPath(Object iterator, long total) {
     Object item;
     while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
-      if (total instanceof Double d) {
-        if (!isNumeric(item)) {
-          throw new PyTypeError("unsupported operand type(s) for +: '"
-                  + typeName(total) + "' and '" + typeName(item) + "'");
+      switch (item) {
+        case Long l -> {
+          try {
+            total = Math.addExact(total, l);
+            continue;
+          } catch (ArithmeticException _) {
+            return sumGenericFrom(iterator, total, item);
+          }
         }
-        // Improved Kahan–Babuška algorithm by Arnold Neumaier (CPython 3.12+);
-        // ints encountered here are converted to double.
-        var x = toDouble(item);
-        var t = d + x;
-        c += Math.abs(d) >= Math.abs(x) ? (d - t) + x : (x - t) + d;
-        total = t;
-        continue;
+        case BigInteger b -> {
+          // A signed long has at most 63 value bits
+          if (b.bitLength() > 63) {
+            return sumGenericFrom(iterator, total, item);
+          }
+          try {
+            total = Math.addExact(total, b.longValue());
+            continue;
+          } catch (ArithmeticException _) {
+            return sumGenericFrom(iterator, total, item);
+          }
+        }
+        case Boolean b -> {
+          if (b) {
+            if (total == Long.MAX_VALUE) {
+              return sumGenericFrom(iterator, total, item);
+            }
+            total++;
+          }
+          continue;
+        }
+        default -> {
+          // First non-integer: perform ordinary Python addition.
+          var next = ArithmeticIntrinsics.$add$(total, item);
+
+          // Enter the float fast path if addition produced a Double.
+          if (next instanceof Double d) {
+            return sumDoubleFastPath(iterator, d);
+          }
+          return sumGeneric(iterator, next);
+        }
       }
-      if (isNumeric(total) && !isNumeric(item)) {
-        throw new PyTypeError("unsupported operand type(s) for +: '"
-                + typeName(total) + "' and '" + typeName(item) + "'");
-      }
-      total = ArithmeticIntrinsics.$add$(total, item);
-    }
-    if (total instanceof Double f && c != 0.0 && Double.isFinite(c)) {
-      total = f + c;
     }
     return total;
+  }
+
+  private static Object sumDoubleFastPath(Object iterator, double hi) {
+    // Neumaier compensated summation.
+    var lo = 0.0;
+    Object item;
+    while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
+      double value;
+      switch (item) {
+        case Double d -> value = d;
+        case Long l -> value = (double) l;
+        case BigInteger b -> {
+          value = b.doubleValue();
+          if (Double.isInfinite(value)) {
+            throw new PyOverflowError("int too large to convert to float");
+          }
+        }
+        case Boolean b -> value = b ? 1.0 : 0.0;
+        default -> {
+          return sumGenericFrom(iterator, compensatedSumValue(hi, lo), item);
+        }
+      };
+      var t = hi + value;
+      lo += Math.abs(hi) >= Math.abs(value)
+          ? (hi - t) + value
+          : (value - t) + hi;
+      hi = t;
+    }
+    return compensatedSumValue(hi, lo);
+  }
+
+  /**
+   * Generic addition from the current accumulator.
+   */
+  private static Object sumGeneric(Object iterator, Object total) {
+    Object item;
+    while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
+      total = ArithmeticIntrinsics.$add$(total, item);
+    }
+    return total;
+  }
+
+  /**
+   * Generic addition when a fast path has already consumed an item
+   * but could not process it using its optimized algorithm.
+   */
+  private static Object sumGenericFrom(Object iterator, Object total, Object item) {
+    total = ArithmeticIntrinsics.$add$(total, item);
+    return sumGeneric(iterator, total);
+  }
+
+  private static double compensatedSumValue(double hi, double lo) {
+    // Match CPython's cs_to_double().
+    // Do not let a non-finite compensation alter the running sum.
+    return lo != 0.0 && Double.isFinite(lo) ? hi + lo : hi;
   }
 
   @SuppressWarnings("unused")

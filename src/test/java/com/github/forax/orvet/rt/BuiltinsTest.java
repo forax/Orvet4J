@@ -752,6 +752,32 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "sum()");
       assertRaises(PyTypeError.class, "sum([], 0, 1)");
     }
+
+    @Test
+    public void fastPathSelectionDependsOnInitialStart() throws IOException {
+      assertEquals("1.0", strOf("sum([0.1] * 10, 0)"));
+      assertEquals("2.000000000000001",
+          strOf("sum([0.1] * 10, True)"));
+    }
+
+    @Test
+    public void integerFastPathFallsBackOnOverflow() throws IOException {
+      assertEquals(
+          "9223372036854775808",
+          strOf("sum([1], 9223372036854775807)"));
+    }
+
+    @Test
+    public void floatFastPathFallsBackOnNonNumericItem() throws IOException {
+      assertRaises(PyTypeError.class, "sum([1.0, 'x'])");
+    }
+
+    @Test
+    public void iteratorErrorPrecedesStartError() {
+      var error = assertThrows(PyTypeError.class,
+          () -> run("sum(42, '')"));
+      assertEquals("'int' object is not iterable", error.getMessage());
+    }
   }
 
 
