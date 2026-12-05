@@ -22,6 +22,7 @@ public final class PyFunction {
 
   public static final int VARARGS = 0x1;
   public static final int KWARGS = 0x2;
+  public static final int CLINIC_FIXED = 0x4;
 
   static final class Code {
     private final String name;  //FIXME use real Python qualified name
@@ -135,6 +136,9 @@ public final class PyFunction {
 
     /// True if the function declares a `**kwargs` parameter.
     boolean hasKeywordRest() { return (flags & KWARGS) == KWARGS; }
+
+    /// True if the function arguments need to be checked by [Builtins.ArgumentClinic]
+    boolean isClinicFixed() { return (flags & CLINIC_FIXED) == CLINIC_FIXED; }
   }
 
   final Code code;

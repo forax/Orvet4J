@@ -31,6 +31,8 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 
+import static com.github.forax.orvet.rt.PyFunction.CLINIC_FIXED;
+
 final class Builtins {
   // There is a circular dependency between Builtins and PyType.
   // PyTuple function (constructor) are initialized from builtin codes.
@@ -48,7 +50,7 @@ final class Builtins {
     static {
       var constructors = new PyFunction[]{
           specializedVariadic("bool", TypeIntrinsics.class),
-          fixedWithDefaults("int", 0, 1, 2, new Object[] { MISSING, MISSING }, "number", "base"),
+          fixedWithDefaults("int", CLINIC_FIXED, 1, 2, new Object[] { MISSING, MISSING }, "number", "base"),
           specializedVariadic("float", TypeIntrinsics.class),
           specializedWithDefaults("str", StringIntrinsics.class, String.class,  new Object[] { "" }, "object"),
           variadic("tuple"),
@@ -56,10 +58,10 @@ final class Builtins {
           fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
           variadic("range"),
           variadic("slice"),
-          fixed("NoneType"),
-          fixed("function"),
-          fixed("builtin_function_or_method"),
-          specialized("type", TypeIntrinsics.class, PyType.class, "object")
+          fixed("NoneType", 0),
+          fixed("function", 0),
+          fixed("builtin_function_or_method", 0),
+          specialized("type", 0, TypeIntrinsics.class, PyType.class, "object")
       };
       var constructorFunctions = new HashMap<String, PyFunction>();
       for (var constructor : constructors) {
@@ -68,32 +70,32 @@ final class Builtins {
       CONSTRUCTOR_FUNCTIONS = constructorFunctions;
 
       BUILTINS_FUNCTIONS = new PyFunction[]{
-          fixed("abs", "x"),
-          fixed("all", "iterable"),
-          fixed("any", "iterable"),
-          fixed("ascii", "object"),
-          fixed("bin", "x"),
-          fixed("callable", "object"),
-          fixed("chr", "i"),
-          fixed("divmod", "a", "b"),
+          fixed("abs", CLINIC_FIXED, "x"),
+          fixed("all", CLINIC_FIXED, "iterable"),
+          fixed("any", CLINIC_FIXED, "iterable"),
+          fixed("ascii", CLINIC_FIXED, "object"),
+          fixed("bin", CLINIC_FIXED, "x"),
+          fixed("callable", CLINIC_FIXED, "object"),
+          fixed("chr", CLINIC_FIXED, "i"),
+          fixed("divmod", CLINIC_FIXED, "a", "b"),
           variadic("format"),
-          specialized("hash", HashingIntrinsics.class, long.class, "object"),
-          fixed("hex", "x"),
-          fixed("id", "object"),
-          fixed("isinstance", "obj", "classinfo"),
-          fixed("issubclass", "cls", "classinfo"),
-          specialized("len", ItemIntrinsics.class, long.class, "object"),
+          specialized("hash", CLINIC_FIXED, HashingIntrinsics.class, long.class, "object"),
+          fixed("hex", CLINIC_FIXED, "x"),
+          fixed("id", CLINIC_FIXED, "object"),
+          fixed("isinstance", CLINIC_FIXED, "obj", "classinfo"),
+          fixed("issubclass", CLINIC_FIXED, "cls", "classinfo"),
+          specialized("len", CLINIC_FIXED, ItemIntrinsics.class, long.class, "object"),
           fixedWithDefaults("max", PyFunction.VARARGS, 1, 1,
               new Object[] { PyNone.INSTANCE, MISSING }, "iterable", "key", "default"),
           fixedWithDefaults("min", PyFunction.VARARGS, 1, 1,
               new Object[] { PyNone.INSTANCE, MISSING }, "iterable", "key", "default"),
-          fixed("oct", "x"),
-          fixed("ord", "c"),
-          fixedWithDefaults("pow", 0, 0, 3, new Object[] { PyNone.INSTANCE }, "base", "exp", "mod"),
+          fixed("oct", CLINIC_FIXED, "x"),
+          fixed("ord", CLINIC_FIXED, "c"),
+          fixedWithDefaults("pow", CLINIC_FIXED, 0, 3, new Object[] { PyNone.INSTANCE }, "base", "exp", "mod"),
           variadicAndKeywordRest("print"),
-          specialized("repr", StringIntrinsics.class, String.class, "object"),
-          fixedWithDefaults("round", 0, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
-          fixedWithDefaults("sum", 0, 1, 2, new Object[] { 0L }, "iterable", "start"),
+          specialized("repr", CLINIC_FIXED, StringIntrinsics.class, String.class, "object"),
+          fixedWithDefaults("round", CLINIC_FIXED, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
+          fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
 
           // -- Not yet implemented --
 
@@ -148,8 +150,8 @@ final class Builtins {
       };
     }
 
-    private static PyFunction fixed(String name, String... parameters) {
-      return fixedWithDefaults(name, 0,
+    private static PyFunction fixed(String name, int flags, String... parameters) {
+      return fixedWithDefaults(name, flags,
           parameters.length, parameters.length, EMPTY, parameters);
     }
 
@@ -169,9 +171,9 @@ final class Builtins {
       return new PyFunction(code, EMPTY, EMPTY);
     }
 
-    private static PyFunction specialized(String name, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
+    private static PyFunction specialized(String name, int flags, Class<?> intrinsicClass, Class<?> returnType, String... parameters) {
       var context = new PyFunction.SpecializationContext(intrinsicClass, returnType);
-      var code = Code.builtin(name, List.of(parameters), 0,
+      var code = Code.builtin(name, List.of(parameters), flags,
           0, parameters.length, parameters.length,
           context);
       return new PyFunction(code, EMPTY, EMPTY);

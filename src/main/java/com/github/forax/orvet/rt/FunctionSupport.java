@@ -846,7 +846,7 @@ final class FunctionSupport {
   }
 
   static void checkArity(PyFunction.Code code, int argCount) {
-    if (code.isBuiltin() && Builtins.ArgumentClinic.isClinicSignature(code)) {
+    if (code.isClinicFixed()) {
       Builtins.ArgumentClinic.validateClinicCall(code, argCount, EMPTY_NAMES);
       return;
     }
@@ -897,7 +897,7 @@ final class FunctionSupport {
   ///         that can not be passed by keyword
   static int[] reorderKeywordArguments(PyFunction.Code code,
                                        int positionalCount, String[] keywordNames, int positionalOnlyCount) {
-    if (code.isBuiltin() && positionalOnlyCount == 0 && Builtins.ArgumentClinic.isClinicSignature(code)) {
+    if (code.isClinicFixed()) {
       Builtins.ArgumentClinic.validateClinicCall(code, positionalCount, keywordNames);
     }
     var parameters = code.parameters();
