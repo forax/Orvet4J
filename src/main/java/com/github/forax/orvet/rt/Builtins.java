@@ -27,6 +27,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 
@@ -992,92 +993,64 @@ final class Builtins {
     }
 
     /// Validates a call to a fixed builtin with the calling conventions of the CPython C functions
-    static void validateClinicCall(PyFunction.Code code, int positionalCount, String[] keywordNames) {
-      if (code.positionalOnlyCount() == code.arity()) {
-        if (keywordNames.length != 0) {
-          throw takesNoKeywordArguments(code);
-        }
-        checkArityNoKeywords(code, positionalCount);
+    static void validateClinicCall(Code code, int positionalCount, String[] keywordNames) {
+      var arity = code.arity();
+      var minPos = code.firstDefaultSlot();
+      var posOnly = code.positionalOnlyCount();
+      if (keywordNames.length == 0 && minPos <= positionalCount && positionalCount <= arity) {
         return;
       }
-
-      var parameters = code.parameters();
-      var posOnly = code.positionalOnlyCount();
-      var maxArgs = code.arity();
-      var minPos = code.firstDefaultSlot();
-      var minPosOnly = Math.min(posOnly, minPos);
+      if (posOnly == arity) {
+        if (keywordNames.length != 0) {
+          throw new PyTypeError(code.name() + "() takes no keyword arguments");
+        }
+        throw wrongPositionalCount(code, positionalCount);
+      }
       var total = positionalCount + keywordNames.length;
-
-      if (total > maxArgs) {
+      if (total > arity) {
         throw takesAtMostArguments(code, total, positionalCount);
       }
+      var minPosOnly = Math.min(posOnly, minPos);
       if (positionalCount < minPosOnly) {
         throw takesAtLeastPositional(code, minPosOnly, positionalCount);
       }
 
       // bind the keyword-capable slots `[max(positionalCount, posOnly), maxArgs[` by name
-      var nkwargs = keywordNames.length;
-      for (var slot = Math.max(positionalCount, posOnly); slot < maxArgs; slot++) {
-        var index = nkwargs == 0 ? -1 : indexOfKeyword(keywordNames, parameters.get(slot));
-        if (index >= 0) {
-          nkwargs--;
-          continue;
-        }
-        if (nkwargs == 0 && slot >= minPos) {
-          break;   // every remaining slot has a default value
-        }
-        if (slot < minPos) {
+      var keywords = Arrays.asList(keywordNames);
+      var parameters = code.parameters();
+      for (var slot = Math.max(positionalCount, posOnly); slot < minPos; slot++) {
+        if (!keywords.contains(parameters.get(slot))) {
           throw missingRequiredArgument(code, slot);
         }
       }
-
-      if (nkwargs > 0) {
-        // make sure there are no arguments given by name and position
-        for (var slot = posOnly; slot < positionalCount; slot++) {
-          if (indexOfKeyword(keywordNames, parameters.get(slot)) >= 0) {
-            throw givenByNameAndPosition(code, slot);
-          }
+      // no arguments given by name and position
+      for (var slot = posOnly; slot < positionalCount; slot++) {
+        if (keywords.contains(parameters.get(slot))) {
+          throw givenByNameAndPosition(code, slot);
         }
-        // the remaining keyword arguments are not keyword-capable parameters
-        for (var name : keywordNames) {
-          if (code.parameterIndex(name) < posOnly) {
-            throw unexpectedKeyword(code, name);
-          }
+      }
+      // the remaining keyword arguments are not keyword-capable parameters
+      for (var name : keywordNames) {
+        if (code.parameterIndex(name) < posOnly) {
+          throw unexpectedKeyword(code, name);
         }
       }
     }
 
-    /// Call with no keyword argument to a builtin without keyword-capable parameters
-    private static void checkArityNoKeywords(PyFunction.Code code, int argCount) {
-      if (code.arity() == 1 && code.firstDefaultSlot() == 1) {
-        if (argCount != 1) {
-          throw takesExactlyOneArgument(code, argCount);
-        }
-        return;
-      }
-      if (code.arity() == 0) {
-        if (argCount != 0) {
-          throw takesNoArguments(code, argCount);
-        }
-        return;
-      }
+    private static PyTypeError wrongPositionalCount(Code code, int nargs) {
+      var arity = code.arity();
       var min = code.firstDefaultSlot();
-      var max = code.arity();
-      if (argCount < min) {
-        throw expectedArguments(code, "at least ", min, min, argCount);
+      if (arity == 0) {
+        return new PyTypeError(code.name() + "() takes no arguments (" + nargs + " given)");
       }
-      if (argCount > max) {
-        throw expectedArguments(code, "at most ", max, min, argCount);
+      if (arity == 1 && min == 1) {
+        return new PyTypeError(code.name() + "() takes exactly one argument (" + nargs + " given)");
       }
-    }
-
-    private static int indexOfKeyword(String[] keywordNames, String keyword) {
-      for (var i = 0; i < keywordNames.length; i++) {
-        if (keywordNames[i].equals(keyword)) {
-          return i;
-        }
-      }
-      return -1;
+      var tooFew = nargs < min;
+      var expected = tooFew ? min : arity;
+      var qualifier = min == arity ? "" : tooFew ? "at least " : "at most ";
+      return new PyTypeError(code.name() + " expected " + qualifier + expected
+          + " argument" + (expected == 1 ? "" : "s") + ", got " + nargs);
     }
 
     private static PyTypeError takesAtMostArguments(PyFunction.Code code, int given, int positionalCount) {
@@ -1090,24 +1063,6 @@ final class Builtins {
       return new PyTypeError(code.name() + "() takes " + (minPosOnly < code.arity() ? "at least " : "exactly ")
           + minPosOnly + " positional argument" + (minPosOnly == 1 ? "" : "s")
           + " (" + given + " given)");
-    }
-
-    private static PyTypeError takesNoKeywordArguments(PyFunction.Code code) {
-      return new PyTypeError(code.name() + "() takes no keyword arguments");
-    }
-
-    private static PyTypeError takesExactlyOneArgument(PyFunction.Code code, int given) {
-      return new PyTypeError(code.name() + "() takes exactly one argument (" + given + " given)");
-    }
-
-    private static PyTypeError takesNoArguments(PyFunction.Code code, int given) {
-      return new PyTypeError(code.name() + "() takes no arguments (" + given + " given)");
-    }
-
-    private static PyTypeError expectedArguments(PyFunction.Code code, String qualifier,
-                                                 int expected, int min, int given) {
-      return new PyTypeError(code.name() + " expected " + (min == code.arity() ? "" : qualifier)
-          + expected + " argument" + (expected == 1 ? "" : "s") + ", got " + given);
     }
 
     private static PyTypeError missingRequiredArgument(PyFunction.Code code, int slot) {
