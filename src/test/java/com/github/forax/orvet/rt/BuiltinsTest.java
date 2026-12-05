@@ -43,20 +43,17 @@ public final class BuiltinsTest {
     return s.endsWith("\n") ? s.substring(0, s.length() - 1) : s;
   }
 
-  /** Evaluate {@code expression} and return its repr (without the trailing newline). */
+  /// Evaluate {@code expression} and return its repr (without the trailing newline)
   private static String reprOf(String expression) throws IOException {
-    return stripTrailingNewline(
-        runCaptureOutput("print(repr(" + expression + "))"));
+    return stripTrailingNewline(runCaptureOutput("print(repr(" + expression + "))"));
   }
 
-  /** Evaluate {@code expression} and return its str (as printed by {@code print}). */
+  /// Evaluate {@code expression} and return its str (as printed by {@code print})
   private static String strOf(String expression) throws IOException {
-    return stripTrailingNewline(
-        runCaptureOutput("print(" + expression + ")"));
+    return stripTrailingNewline(runCaptureOutput("print(" + expression + ")"));
   }
 
-  private static void assertRaises(Class<? extends Throwable> expected,
-                                   String source) {
+  private static void assertRaises(Class<? extends Throwable> expected, String source) {
     assertThrows(expected, () -> run(source));
   }
 
@@ -142,6 +139,19 @@ public final class BuiltinsTest {
       var expection = Assertions.assertThrows(PyTypeError.class, () -> run("abs(x=1)\n"));
       assertEquals("abs() takes no keyword arguments", expection.getMessage());
     }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("abs()"), "abs()");
+      assertEquals("abs() takes exactly one argument (0 given)", exception.getMessage(), "abs()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("abs(1, 2)"), "abs(1, 2)");
+      assertEquals("abs() takes exactly one argument (2 given)", exception2.getMessage(), "abs(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("abs(x=1)"), "abs(x=1)");
+      assertEquals("abs() takes no keyword arguments", exception3.getMessage(), "abs(x=1)");
+    }
   }
 
   @Nested
@@ -174,6 +184,28 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "all(42)");
       assertRaises(PyTypeError.class, "any(None)");
     }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception1 = assertThrows(PyTypeError.class,
+          () -> run("all()"), "all()");
+      assertEquals("all() takes exactly one argument (0 given)", exception1.getMessage(), "all()");
+      var exception4 = assertThrows(PyTypeError.class,
+          () -> run("all(1, 2)"), "all(1, 2)");
+      assertEquals("all() takes exactly one argument (2 given)", exception4.getMessage(), "all(1, 2)");
+      var exception5 = assertThrows(PyTypeError.class,
+          () -> run("all(iterable=[])"), "all(iterable=[])");
+      assertEquals("all() takes no keyword arguments", exception5.getMessage(), "all(iterable=[])");
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("any()"), "any()");
+      assertEquals("any() takes exactly one argument (0 given)", exception.getMessage(), "any()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("any(1, 2)"), "any(1, 2)");
+      assertEquals("any() takes exactly one argument (2 given)", exception2.getMessage(), "any(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("any(iterable=[])"), "any(iterable=[])");
+      assertEquals("any() takes no keyword arguments", exception3.getMessage(), "any(iterable=[])");
+    }
   }
 
   @Nested
@@ -188,6 +220,19 @@ public final class BuiltinsTest {
     @Test
     public void handlesNestedValues() throws IOException {
       assertEquals("[1, '\\xe9']", strOf("ascii([1, 'é'])"));
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("ascii()"), "ascii()");
+      assertEquals("ascii() takes exactly one argument (0 given)", exception.getMessage(), "ascii()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("ascii(1, 2)"), "ascii(1, 2)");
+      assertEquals("ascii() takes exactly one argument (2 given)", exception2.getMessage(), "ascii(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("ascii(object='x')"), "ascii(object='x')");
+      assertEquals("ascii() takes no keyword arguments", exception3.getMessage());
     }
   }
 
@@ -256,6 +301,19 @@ public final class BuiltinsTest {
       assertEquals("False", strOf("callable(None)"));
       assertEquals("False", strOf("callable([])"));
     }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("callable()"), "callable()");
+      assertEquals("callable() takes exactly one argument (0 given)", exception.getMessage(), "callable()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("callable(1, 2)"), "callable(1, 2)");
+      assertEquals("callable() takes exactly one argument (2 given)", exception2.getMessage(), "callable(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("callable(object=1)"), "callable(object=1)");
+      assertEquals("callable() takes no keyword arguments", exception3.getMessage());
+    }
   }
 
 
@@ -286,6 +344,19 @@ public final class BuiltinsTest {
     public void noArgument() {
       var exception = Assertions.assertThrows(PyTypeError.class, () -> run("chr()\n"));
       assertEquals("chr() takes exactly one argument (0 given)", exception.getMessage());
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("chr()"), "chr()");
+      assertEquals("chr() takes exactly one argument (0 given)", exception.getMessage());
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("chr(1, 2)"), "chr(1, 2)");
+      assertEquals("chr() takes exactly one argument (2 given)", exception2.getMessage());
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("chr(i=65)"), "chr(i=65)");
+      assertEquals("chr() takes no keyword arguments", exception3.getMessage());
     }
   }
 
@@ -406,6 +477,19 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "divmod('a', 1)");
       assertRaises(PyTypeError.class, "divmod(1, None)");
     }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("divmod(1)"), "divmod(1)");
+      assertEquals("divmod expected 2 arguments, got 1", exception.getMessage(), "divmod(1)");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("divmod(1, 2, 3)"), "divmod(1, 2, 3)");
+      assertEquals("divmod expected 2 arguments, got 3", exception2.getMessage(), "divmod(1, 2, 3)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("divmod(a=1, b=2)"), "divmod(a=1, b=2)");
+      assertEquals("divmod() takes no keyword arguments", exception3.getMessage(), "divmod(a=1, b=2)");
+    }
   }
 
 
@@ -417,6 +501,19 @@ public final class BuiltinsTest {
         value = "hello"
         print(hash(value) == hash(value))
         """));
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("hash()"), "hash()");
+      assertEquals("hash() takes exactly one argument (0 given)", exception.getMessage());
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("hash(1, 2)"), "hash(1, 2)");
+      assertEquals("hash() takes exactly one argument (2 given)", exception2.getMessage());
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("hash(object=1)"), "hash(object=1)");
+      assertEquals("hash() takes no keyword arguments", exception3.getMessage());
     }
   }
 
@@ -433,6 +530,19 @@ public final class BuiltinsTest {
     @Test
     public void returnsAnInteger() throws IOException {
       assertEquals("<class 'int'>", strOf("type(id(None))"));
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("id()"), "id()");
+      assertEquals("id() takes exactly one argument (0 given)", exception.getMessage());
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("id(1, 2)"), "id(1, 2)");
+      assertEquals("id() takes exactly one argument (2 given)", exception2.getMessage());
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("id(object=1)"), "id(object=1)");
+      assertEquals("id() takes no keyword arguments", exception3.getMessage());
     }
   }
 
@@ -534,7 +644,24 @@ public final class BuiltinsTest {
 
     @Test
     public void tooManyArguments() {
-      assertRaises(PyTypeError.class, "int(1, 2, 3)");
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("int(1, 2, 3)"), "int(1, 2, 3)");
+      assertEquals("int() takes at most 2 arguments (3 given)", exception.getMessage(), "int(1, 2, 3)");
+    }
+
+    @Test
+    public void clinicKeywordBindingErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("int(number=42)"), "int(number=42)");
+      assertEquals("int() got an unexpected keyword argument 'number'", exception.getMessage(), "int(number=42)");
+
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("int(1, number=2)"), "int(1, number=2)");
+      assertEquals("int() got an unexpected keyword argument 'number'", exception2.getMessage(), "int(1, number=2)");
+
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("int(base=16)"), "int(base=16)");
+      assertEquals("int() missing string argument", exception3.getMessage(), "int(base=16)");
     }
   }
 
@@ -551,6 +678,30 @@ public final class BuiltinsTest {
     public void expectedArgumentsTooMany() {
       var exception = Assertions.assertThrows(PyTypeError.class, () -> run("isinstance(1, 2, 3)\n"));
       assertEquals("isinstance expected 2 arguments, got 3", exception.getMessage());
+    }
+
+    @Test
+    public void isinstanceRejectsKeywords() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("isinstance(obj=1, classinfo=int)"), "isinstance(obj=1, classinfo=int)");
+      assertEquals("isinstance() takes no keyword arguments", exception.getMessage(), "isinstance(obj=1, classinfo=int)");
+    }
+  }
+
+
+  @Nested
+  public final class IsSubclass {
+    @Test
+    public void issubclassArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("issubclass(1)"), "issubclass(1)");
+      assertEquals("issubclass expected 2 arguments, got 1", exception.getMessage(), "issubclass(1)");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("issubclass(1, 2, 3)"), "issubclass(1, 2, 3)");
+      assertEquals("issubclass expected 2 arguments, got 3", exception2.getMessage(), "issubclass(1, 2, 3)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("issubclass(cls=int, classinfo=int)"), "issubclass(cls=int, classinfo=int)");
+      assertEquals("issubclass() takes no keyword arguments", exception3.getMessage(), "issubclass(cls=int, classinfo=int)");
     }
   }
 
@@ -637,6 +788,19 @@ public final class BuiltinsTest {
     public void exactlyOneArgument() {
       var exception = Assertions.assertThrows(PyTypeError.class, () -> run("len(1, 2)\n"));
       assertEquals("len() takes exactly one argument (2 given)", exception.getMessage());
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("len()"), "len()");
+      assertEquals("len() takes exactly one argument (0 given)", exception.getMessage(), "len()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("len(1, 2)"), "len(1, 2)");
+      assertEquals("len() takes exactly one argument (2 given)", exception2.getMessage(), "len(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("len(object=[])"), "len(object=[])");
+      assertEquals("len() takes no keyword arguments", exception3.getMessage(), "len(object=[])");
     }
   }
 
@@ -894,6 +1058,21 @@ public final class BuiltinsTest {
       var module = run("r = sum([1, 2, 3], start=10)\n");
       assertEquals(16L, module.getGlobal("r"), "r");
     }
+
+    @Test
+    public void clinicErrorPrecedence() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("round(ndigits=2, unknown=3)"), "round(ndigits=2, unknown=3)");
+      assertEquals("round() missing required argument 'number' (pos 1)", exception.getMessage(), "round(ndigits=2, unknown=3)");
+
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("round(1, 2, unknown=3)"), "round(1, 2, unknown=3)");
+      assertEquals("round() takes at most 2 arguments (3 given)", exception2.getMessage(), "round(1, 2, unknown=3)");
+
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("round(1, unknown=2)"), "round(1, unknown=2)");
+      assertEquals("round() got an unexpected keyword argument 'unknown'", exception3.getMessage(), "round(1, unknown=2)");
+    }
   }
 
 
@@ -916,6 +1095,19 @@ public final class BuiltinsTest {
     public void rejectsNonStrings() {
       assertRaises(PyTypeError.class, "ord(65)");
       assertRaises(PyTypeError.class, "ord(None)");
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("ord()"), "ord()");
+      assertEquals("ord() takes exactly one argument (0 given)", exception.getMessage(), "ord()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("ord(1, 2)"), "ord(1, 2)");
+      assertEquals("ord() takes exactly one argument (2 given)", exception2.getMessage(), "ord(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("ord(c='a')"), "ord(c='a')");
+      assertEquals("ord() takes no keyword arguments", exception3.getMessage(), "ord(c='a')");
     }
   }
 
@@ -1008,6 +1200,24 @@ public final class BuiltinsTest {
     public void keywordsAreStillAccepted() {
       var module = run("r = pow(2, 10)\n");
       assertEquals(1024L, module.getGlobal("r"), "r");
+    }
+
+    @Test
+    public void clinicErrorPrecedence() {
+      // Missing required argument takes precedence over an unknown keyword.
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("pow(1, unknown=2)"), "pow(1, unknown=2)");
+      assertEquals("pow() missing required argument 'exp' (pos 2)", exception2.getMessage(), "pow(1, unknown=2)");
+
+      // Excess arguments take precedence over unknown keywords.
+      var exception1 = assertThrows(PyTypeError.class,
+          () -> run("pow(1, 2, 3, unknown=4)"), "pow(1, 2, 3, unknown=4)");
+      assertEquals("pow() takes at most 3 arguments (4 given)", exception1.getMessage(), "pow(1, 2, 3, unknown=4)");
+
+      // Unknown keyword is reported once required arguments are supplied.
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("pow(1, 2, unknown=3)"), "pow(1, 2, unknown=3)");
+      assertEquals("pow() got an unexpected keyword argument 'unknown'", exception.getMessage(), "pow(1, 2, unknown=3)");
     }
   }
 
@@ -1190,6 +1400,37 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "hex('10')");
       assertRaises(PyTypeError.class, "oct(None)");
     }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception6 = assertThrows(PyTypeError.class,
+          () -> run("bin()"), "bin()");
+      assertEquals("bin() takes exactly one argument (0 given)", exception6.getMessage(), "bin()");
+      var exception7 = assertThrows(PyTypeError.class,
+          () -> run("bin(1, 2)"), "bin(1, 2)");
+      assertEquals("bin() takes exactly one argument (2 given)", exception7.getMessage(), "bin(1, 2)");
+      var exception8 = assertThrows(PyTypeError.class,
+          () -> run("bin(x=1)"), "bin(x=1)");
+      assertEquals("bin() takes no keyword arguments", exception8.getMessage(), "bin(x=1)");
+      var exception1 = assertThrows(PyTypeError.class,
+          () -> run("hex()"), "hex()");
+      assertEquals("hex() takes exactly one argument (0 given)", exception1.getMessage(), "hex()");
+      var exception4 = assertThrows(PyTypeError.class,
+          () -> run("hex(1, 2)"), "hex(1, 2)");
+      assertEquals("hex() takes exactly one argument (2 given)", exception4.getMessage(), "hex(1, 2)");
+      var exception5 = assertThrows(PyTypeError.class,
+          () -> run("hex(x=1)"), "hex(x=1)");
+      assertEquals("hex() takes no keyword arguments", exception5.getMessage(), "hex(x=1)");
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("oct()"), "oct()");
+      assertEquals("oct() takes exactly one argument (0 given)", exception.getMessage(), "oct()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("oct(1, 2)"), "oct(1, 2)");
+      assertEquals("oct() takes exactly one argument (2 given)", exception2.getMessage(), "oct(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("oct(x=1)"), "oct(x=1)");
+      assertEquals("oct() takes no keyword arguments", exception3.getMessage(), "oct(x=1)");
+    }
   }
 
 
@@ -1232,6 +1473,19 @@ public final class BuiltinsTest {
       assertEquals("{}", reprOf("{}"));
       assertEquals("{'a': 1, 'b': 2}",
           reprOf("{'a': 1, 'b': 2}"));
+    }
+
+    @Test
+    public void clinicArgumentErrors() {
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("repr()"), "repr()");
+      assertEquals("repr() takes exactly one argument (0 given)", exception.getMessage(), "repr()");
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("repr(1, 2)"), "repr(1, 2)");
+      assertEquals("repr() takes exactly one argument (2 given)", exception2.getMessage(), "repr(1, 2)");
+      var exception3 = assertThrows(PyTypeError.class,
+          () -> run("repr(object=1)"), "repr(object=1)");
+      assertEquals("repr() takes no keyword arguments", exception3.getMessage(), "repr(object=1)");
     }
   }
 
@@ -1348,6 +1602,21 @@ public final class BuiltinsTest {
     public void keywordsAreStillAccepted() {
       var module = run("r = round(2.567, 2)\n");
       assertEquals(2.57, module.getGlobal("r"), "r");
+    }
+
+    @Test
+    public void clinicErrorPrecedence() {
+      var exception2 = assertThrows(PyTypeError.class,
+          () -> run("round(ndigits=2, unknown=3)"), "round(ndigits=2, unknown=3)");
+      assertEquals("round() missing required argument 'number' (pos 1)", exception2.getMessage(), "round(ndigits=2, unknown=3)");
+
+      var exception1 = assertThrows(PyTypeError.class,
+          () -> run("round(1, 2, unknown=3)"), "round(1, 2, unknown=3)");
+      assertEquals("round() takes at most 2 arguments (3 given)", exception1.getMessage(), "round(1, 2, unknown=3)");
+
+      var exception = assertThrows(PyTypeError.class,
+          () -> run("round(1, unknown=2)"), "round(1, unknown=2)");
+      assertEquals("round() got an unexpected keyword argument 'unknown'", exception.getMessage(), "round(1, unknown=2)");
     }
   }
 
