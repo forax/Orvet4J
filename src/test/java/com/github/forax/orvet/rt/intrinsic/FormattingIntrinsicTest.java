@@ -868,7 +868,7 @@ public class FormattingIntrinsicTest {
 
     @Test
     public void onlyDotOrBracketMayFollowAClosedItem() {
-      // positional form (str.format keyword arguments are not supported by this runtime)
+      // positional form
       var list = new PyList<>(1L);
       assertEquals("Only '.' or '[' may follow ']' in format field specifier",
           assertThrows(PyValueError.class, () -> fmt("{0[0]b}", list)).getMessage());
