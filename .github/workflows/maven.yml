@@ -17,12 +17,24 @@ jobs:
 
     steps:
       - uses: actions/checkout@v3
-      - name: setup
+
+      # Java 25: Oracle JDK
+      - name: Setup Java 25
+        if: matrix.java == '25'
+        uses: actions/setup-java@v6
+        with:
+          distribution: oracle
+          java-version: '25'
+
+      # Java 28: OpenJDK early access
+      - name: Setup Java 28 (Valhalla)
+        if: matrix.java == '28'
         uses: oracle-actions/setup-java@v1
         with:
           website: jdk.java.net
-          release: ${{ matrix.java }}
-      - name: build
+          release: '28'
+
+      - name: Build
         run: |
           mvn -Pupdate-corpus generate-test-resources
           mvn -B verify
