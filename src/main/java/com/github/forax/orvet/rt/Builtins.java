@@ -996,10 +996,10 @@ final class Builtins {
     static void validateClinicCall(Code code, int positionalCount, String[] keywordNames) {
       var arity = code.arity();
       var minPos = code.firstDefaultSlot();
-      var posOnly = code.positionalOnlyCount();
       if (keywordNames.length == 0 && minPos <= positionalCount && positionalCount <= arity) {
         return;
       }
+      var posOnly = code.positionalOnlyCount();
       if (posOnly == arity) {
         if (keywordNames.length != 0) {
           throw new PyTypeError(code.name() + "() takes no keyword arguments");
