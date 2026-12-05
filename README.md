@@ -94,7 +94,7 @@ The following Python features are currently outside the supported subset:
 - List, dictionary and set comprehensions.
 - Imports and Python module loading.
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
-- F-strings, bytes literals and `%` string formatting.
+- F-strings and bytes literals.
 - Tuple unpacking.
 - `is` and `is not` comparisons.
 
@@ -103,11 +103,14 @@ The following Python features are currently outside the supported subset:
 Method calls use a limited dispatch path.
 The following methods are supported:
 
-- `str`: `capitalize`, `find`, `format`, `index`, `isalpha`, `isascii`, `isdecimal`, `join`, `lower`,
-  `partition`, `removeprefix`, `removesuffix`, `rfind`, `rindex`, `rpartition`, `swapcase`,
-  `upper` and `zfill`.
-- `list`: `clear`, `copy`, `count`, `extend`, `index`, `pop`, `remove` and `sort`.
-- `dict`: `clear`, `copy`, `fromkeys`, get`, `pop`, `popitem` and `update`.
+- `str`: `capitalize`, `casefold`, `count`, `endswith`, `find`, `format`, `index`, `isalnum`,
+  `isalpha`, `isascii`, `isdecimal`, `isdigit`, `islower`, `isspace`, `isupper`, `join`, `lower`,
+  `lstrip`, `partition`, `removeprefix`, `removesuffix`, `replace`, `rfind`, `rindex`, `rpartition`,
+  `rsplit`, `rstrip`, `split`, `splitlines`, `startswith`, `strip`, `swapcase`, `title`, `upper`
+  and `zfill`.
+- `list`: `append`, `clear`, `copy`, `count`, `extend`, `index`, `insert`, `pop`, `remove`,
+  `reverse` and `sort`.
+- `dict`: `clear`, `copy`, `fromkeys`, `get`, `pop`, `popitem`, `setdefault` and `update`.
 
 Methods not listed above and ordinary attribute reads or writes remain unsupported.
 
