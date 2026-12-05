@@ -122,14 +122,14 @@ Orvet exposes both a command-line launcher and a Java API.
 After building the project, run a Python script with:
 
 ```bash
-java -jar target/orvet-0.1.jar hello.py
+java -jar target/orvet4j-0.1.jar hello.py
 ```
 
 Use `--help` (or `-h`) to display the launcher usage.
 The launcher also accepts `--jmh` followed by JMH options to run benchmarks, for example:
 
 ```bash
-java -jar target/orvet-0.1.jar --jmh SumLoopBenchmark
+java -jar target/orvet4j-0.1.jar --jmh SumLoopBenchmark
 ```
 
 A Python script can also be executed using `Engine` and `ModuleContext`:
@@ -205,7 +205,7 @@ The JMH benchmark is [SumLoopBenchmark.java](src/main/java/com/github/forax/orve
 
 And you can run it with
 ```bash
-java -jar target/orvet-0.1.jar --jmh SumLoopBenchmark
+java -jar target/orvet4j-0.1.jar --jmh SumLoopBenchmark
 ```
 
 ## Building and testing
