@@ -57,6 +57,8 @@ import static java.lang.invoke.MethodType.methodType;
 final class FunctionSupport {
   private FunctionSupport() { throw new AssertionError(); }
 
+  private static final String[] EMPTY_NAMES = new String[0];
+
   /// An invokedynamic [MutableCallSite] managing function invocation and inline caching.
   ///
   /// ## Function Creation
@@ -454,7 +456,6 @@ final class FunctionSupport {
     private static final MethodHandles.Lookup LOOKUP;
     private static final MethodHandle FALLBACK, SAME_CALLEE, SAME_CODE, CAPTURED_ARGS, DEFAULT_AT;
     private static final VarHandle INFO;
-    private static final String[] EMPTY_NAMES = new String[0];
     static {
       var lookup = MethodHandles.lookup();
       LOOKUP = lookup;
@@ -845,6 +846,10 @@ final class FunctionSupport {
   }
 
   static void checkArity(PyFunction.Code code, int argCount) {
+    if (code.isBuiltin() && Builtins.ArgumentClinic.isClinicSignature(code)) {
+      Builtins.ArgumentClinic.validateClinicCall(code, argCount, EMPTY_NAMES);
+      return;
+    }
     var kwOnlyStart = code.keywordOnlyStart();
     if (argCount < kwOnlyStart) {
       // some positional slots are not supplied
@@ -892,11 +897,9 @@ final class FunctionSupport {
   ///         that can not be passed by keyword
   static int[] reorderKeywordArguments(PyFunction.Code code,
                                        int positionalCount, String[] keywordNames, int positionalOnlyCount) {
-    // FIXME
-    // A fixed-arity builtin has no keyword support
-    //if (keywordNames.length != 0 && code.context() == null && !code.isVariadic() && !code.hasKeywordRest()) {
-    //  throw new PyTypeError(code.name() + "() takes no keyword arguments");
-    //}
+    if (code.isBuiltin() && positionalOnlyCount == 0 && Builtins.ArgumentClinic.isClinicSignature(code)) {
+      Builtins.ArgumentClinic.validateClinicCall(code, positionalCount, keywordNames);
+    }
     var parameters = code.parameters();
     var arity = parameters.size();
     var kwOnlyStart = code.keywordOnlyStart();

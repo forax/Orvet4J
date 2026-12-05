@@ -25,6 +25,7 @@ import java.lang.invoke.MethodType;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -976,5 +977,271 @@ final class Builtins {
 
   private static String typeName(Object value) {
     return IntrinsicSupport.typeName(value);
+  }
+
+
+  // -- argument clinic
+
+  /// A CPython C function declared with Argument Clinic whose error messages differ
+  /// from the ones used for Python functions calls.
+  static final class ArgumentClinic {
+
+    /// True if `code` has the shape of a CPython C function declared with Argument Clinic
+    static boolean isClinicSignature(PyFunction.Code code) {
+      return !code.isVariadic() && !code.hasKeywordRest() && code.keywordOnlyStart() == code.arity();
+    }
+
+    /// Validates a call to a fixed builtin with the calling conventions of the CPython C functions
+    static void validateClinicCall(PyFunction.Code code, int positionalCount, String[] keywordNames) {
+      if (code.positionalOnlyCount() == code.arity()) {
+        if (keywordNames.length != 0) {
+          throw takesNoKeywordArguments(code);
+        }
+        checkArityNoKeywords(code, positionalCount);
+        return;
+      }
+
+      var parameters = code.parameters();
+      var posOnly = code.positionalOnlyCount();
+      var maxArgs = code.arity();
+      var minPos = code.firstDefaultSlot();
+      var minPosOnly = Math.min(posOnly, minPos);
+      var total = positionalCount + keywordNames.length;
+
+      if (total > maxArgs) {
+        throw takesAtMostArguments(code, total, positionalCount);
+      }
+      if (positionalCount < minPosOnly) {
+        throw takesAtLeastPositional(code, minPosOnly, positionalCount);
+      }
+
+      // bind the keyword-capable slots `[max(positionalCount, posOnly), maxArgs[` by name
+      var nkwargs = keywordNames.length;
+      for (var slot = Math.max(positionalCount, posOnly); slot < maxArgs; slot++) {
+        var index = nkwargs == 0 ? -1 : indexOfKeyword(keywordNames, parameters.get(slot));
+        if (index >= 0) {
+          nkwargs--;
+          continue;
+        }
+        if (nkwargs == 0 && slot >= minPos) {
+          break;   // every remaining slot has a default value
+        }
+        if (slot < minPos) {
+          throw missingRequiredArgument(code, slot);
+        }
+      }
+
+      if (nkwargs > 0) {
+        // make sure there are no arguments given by name and position
+        for (var slot = posOnly; slot < positionalCount; slot++) {
+          if (indexOfKeyword(keywordNames, parameters.get(slot)) >= 0) {
+            throw givenByNameAndPosition(code, slot);
+          }
+        }
+        // the remaining keyword arguments are not keyword-capable parameters
+        for (var name : keywordNames) {
+          if (code.parameterIndex(name) < posOnly) {
+            throw unexpectedKeyword(code, name);
+          }
+        }
+      }
+    }
+
+    /// Call with no keyword argument to a builtin without keyword-capable parameters
+    private static void checkArityNoKeywords(PyFunction.Code code, int argCount) {
+      if (code.arity() == 1 && code.firstDefaultSlot() == 1) {
+        if (argCount != 1) {
+          throw takesExactlyOneArgument(code, argCount);
+        }
+        return;
+      }
+      if (code.arity() == 0) {
+        if (argCount != 0) {
+          throw takesNoArguments(code, argCount);
+        }
+        return;
+      }
+      var min = code.firstDefaultSlot();
+      var max = code.arity();
+      if (argCount < min) {
+        throw expectedArguments(code, "at least ", min, min, argCount);
+      }
+      if (argCount > max) {
+        throw expectedArguments(code, "at most ", max, min, argCount);
+      }
+    }
+
+    private static int indexOfKeyword(String[] keywordNames, String keyword) {
+      for (var i = 0; i < keywordNames.length; i++) {
+        if (keywordNames[i].equals(keyword)) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    private static PyTypeError takesAtMostArguments(PyFunction.Code code, int given, int positionalCount) {
+      return new PyTypeError(code.name() + "() takes at most " + code.arity()
+          + (positionalCount == 0 ? " keyword " : " ") + "argument" + (code.arity() == 1 ? "" : "s")
+          + " (" + given + " given)");
+    }
+
+    private static PyTypeError takesAtLeastPositional(PyFunction.Code code, int minPosOnly, int given) {
+      return new PyTypeError(code.name() + "() takes " + (minPosOnly < code.arity() ? "at least " : "exactly ")
+          + minPosOnly + " positional argument" + (minPosOnly == 1 ? "" : "s")
+          + " (" + given + " given)");
+    }
+
+    private static PyTypeError takesNoKeywordArguments(PyFunction.Code code) {
+      return new PyTypeError(code.name() + "() takes no keyword arguments");
+    }
+
+    private static PyTypeError takesExactlyOneArgument(PyFunction.Code code, int given) {
+      return new PyTypeError(code.name() + "() takes exactly one argument (" + given + " given)");
+    }
+
+    private static PyTypeError takesNoArguments(PyFunction.Code code, int given) {
+      return new PyTypeError(code.name() + "() takes no arguments (" + given + " given)");
+    }
+
+    private static PyTypeError expectedArguments(PyFunction.Code code, String qualifier,
+                                                 int expected, int min, int given) {
+      return new PyTypeError(code.name() + " expected " + (min == code.arity() ? "" : qualifier)
+          + expected + " argument" + (expected == 1 ? "" : "s") + ", got " + given);
+    }
+
+    private static PyTypeError missingRequiredArgument(PyFunction.Code code, int slot) {
+      return new PyTypeError(code.name() + "() missing required argument '"
+          + code.parameters().get(slot) + "' (pos " + (slot + 1) + ")");
+    }
+
+    private static PyTypeError givenByNameAndPosition(PyFunction.Code code, int slot) {
+      return new PyTypeError("argument for " + code.name() + "() given by name ('"
+          + code.parameters().get(slot) + "') and position (" + (slot + 1) + ")");
+    }
+
+    private static PyTypeError unexpectedKeyword(PyFunction.Code code, String name) {
+      var suggestion = calculateSuggestion(code, name);
+      return new PyTypeError(code.name() + "() got an unexpected keyword argument '" + name + "'"
+          + (suggestion == null ? "" : ". Did you mean '" + suggestion + "'?"));
+    }
+
+
+    // Direct port of _Py_CalculateSuggestions() and levenshtein_distance()
+
+    private static final int MAX_CANDIDATE_ITEMS = 750;
+    private static final int MAX_STRING_SIZE = 40;
+    private static final int MOVE_COST = 2;
+    private static final int CASE_COST = 1;
+
+    /// Finds among the keyword-capable parameters of `code` the name closest to `name`
+    /// (when close enough), or `null`.
+    private static String calculateSuggestion(PyFunction.Code code, String name) {
+      var candidates = code.parameters().subList(code.positionalOnlyCount(), code.arity());
+      if (candidates.size() >= MAX_CANDIDATE_ITEMS) {
+        return null;
+      }
+      var nameBytes = name.getBytes(StandardCharsets.UTF_8);
+      var suggestion = (String) null;
+      var suggestionDistance = Integer.MAX_VALUE;
+      for (var candidate : candidates) {
+        if (candidate.equals(name)) {
+          continue;
+        }
+        var candidateBytes = candidate.getBytes(StandardCharsets.UTF_8);
+        // no more than 1/3 of the involved characters should need changed
+        var maxDistance = (nameBytes.length + candidateBytes.length + 3) * MOVE_COST / 6;
+        // do not take matches we have already beaten
+        maxDistance = Math.min(maxDistance, suggestionDistance - 1);
+        var distance = levenshteinDistance(nameBytes, candidateBytes, maxDistance);
+        if (distance > maxDistance) {
+          continue;
+        }
+        if (suggestion == null || distance < suggestionDistance) {
+          suggestion = candidate;
+          suggestionDistance = distance;
+        }
+      }
+      return suggestion;
+    }
+
+    private static int substitutionCost(byte a, byte b) {
+      if ((a & 31) != (b & 31)) {
+        // not the same, not a case flip
+        return MOVE_COST;
+      }
+      if (a == b) {
+        return 0;
+      }
+      if ('A' <= a && a <= 'Z') {
+        a += 'a' - 'A';
+      }
+      if ('A' <= b && b <= 'Z') {
+        b += 'a' - 'A';
+      }
+      return a == b ? CASE_COST : MOVE_COST;
+    }
+
+    private static int levenshteinDistance(byte[] a, byte[] b, int maxCost) {
+      // trim away common affixes
+      var aOffset = 0;
+      var bOffset = 0;
+      var aSize = a.length;
+      var bSize = b.length;
+      while (aSize != 0 && bSize != 0 && a[aOffset] == b[bOffset]) {
+        aOffset++; bOffset++; aSize--; bSize--;
+      }
+      while (aSize != 0 && bSize != 0 && a[aOffset + aSize - 1] == b[bOffset + bSize - 1]) {
+        aSize--; bSize--;
+      }
+      if (aSize == 0 || bSize == 0) {
+        return (aSize + bSize) * MOVE_COST;
+      }
+      if (aSize > MAX_STRING_SIZE || bSize > MAX_STRING_SIZE) {
+        return maxCost + 1;
+      }
+      // prefer shorter buffer
+      if (bSize < aSize) {
+        var t = a; a = b; b = t;
+        var tOffset = aOffset; aOffset = bOffset; bOffset = tOffset;
+        var tSize = aSize; aSize = bSize; bSize = tSize;
+      }
+      // quick fail when a match is impossible
+      if ((bSize - aSize) * MOVE_COST > maxCost) {
+        return maxCost + 1;
+      }
+      // instead of producing the whole len(a)-by-len(b) matrix, update just one row in place
+      var buffer = new int[aSize];
+      var tmp = MOVE_COST;
+      for (var i = 0; i < aSize; i++) {
+        buffer[i] = tmp;   // cost from b[:0] to a[:i+1]
+        tmp += MOVE_COST;
+      }
+      var result = 0;
+      for (var bIndex = 0; bIndex < bSize; bIndex++) {
+        var code = b[bOffset + bIndex];
+        // cost(b[:b_index], a[:0]) == b_index * MOVE_COST
+        var distance = result = bIndex * MOVE_COST;
+        var minimum = Integer.MAX_VALUE;
+        for (var index = 0; index < aSize; index++) {
+          // 1) substitute: cost(b[:b_index], a[:index]) + substitution_cost(b[b_index], a[index])
+          var substitute = distance + substitutionCost(code, a[aOffset + index]);
+          // 2) delete from b: cost(b[:b_index], a[:index+1]) from the previous row
+          distance = buffer[index];
+          // 3) delete from a: min of the two neighbours + MOVE_COST
+          var insertDelete = Math.min(result, distance) + MOVE_COST;
+          result = Math.min(insertDelete, substitute);
+          buffer[index] = result;
+          if (result < minimum) {
+            minimum = result;
+          }
+        }
+        if (minimum > maxCost) {
+          // everything in this row is too big, bail early
+          return maxCost + 1;
+        }
+      }
+      return result;
+    }
   }
 }

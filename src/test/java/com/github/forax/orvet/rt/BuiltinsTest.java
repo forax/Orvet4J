@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -18,9 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public final class BuiltinsTest {
 
-  private static void run(String source) {
+  private static ModuleContext run(String source) {
     var context = new ModuleContext();
     Engine.run(context, source);
+    return context;
   }
 
   private static String runCaptureOutput(String source) throws IOException {
@@ -133,6 +135,12 @@ public final class BuiltinsTest {
     public void rejectsNonNumbers() {
       assertRaises(PyTypeError.class, "abs('x')");
       assertRaises(PyTypeError.class, "abs(None)");
+    }
+
+    @Test
+    public void keywordsAreRejected() {
+      var expection = Assertions.assertThrows(PyTypeError.class, () -> run("abs(x=1)\n"));
+      assertEquals("abs() takes no keyword arguments", expection.getMessage());
     }
   }
 
@@ -272,6 +280,12 @@ public final class BuiltinsTest {
     public void rejectsNonIntegers() {
       assertRaises(PyTypeError.class, "chr(1.0)");
       assertRaises(PyTypeError.class, "chr('65')");
+    }
+
+    @Test
+    public void noArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("chr()\n"));
+      assertEquals("chr() takes exactly one argument (0 given)", exception.getMessage());
     }
   }
 
@@ -526,6 +540,22 @@ public final class BuiltinsTest {
 
 
   @Nested
+  public final class IsInstance {
+    @Test
+    public void expectedArgumentsTooFew() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("isinstance(1)\n"));
+      assertEquals("isinstance expected 2 arguments, got 1", exception.getMessage());
+    }
+
+    @Test
+    public void expectedArgumentsTooMany() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("isinstance(1, 2, 3)\n"));
+      assertEquals("isinstance expected 2 arguments, got 3", exception.getMessage());
+    }
+  }
+
+
+  @Nested
   public final class Float {
     @Test
     public void noArguments() throws IOException {
@@ -596,7 +626,20 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "len(1)");
       assertRaises(PyTypeError.class, "len(None)");
     }
+
+    @Test
+    public void keywordsAreRejectedBeforeTheArityCheck() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("len(x=1, y=2)\n"));
+      assertEquals("len() takes no keyword arguments", exception.getMessage());
+    }
+
+    @Test
+    public void exactlyOneArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("len(1, 2)\n"));
+      assertEquals("len() takes exactly one argument (2 given)", exception.getMessage());
+    }
   }
+
 
   @Nested
   public final class ListConstructor {
@@ -785,6 +828,72 @@ public final class BuiltinsTest {
           "9223372036854775810",
           strOf("sum([1, 2], 9223372036854775807)"));
     }
+
+    @Test
+    public void noArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum()\n"));
+      assertEquals("sum() takes at least 1 positional argument (0 given)", exception.getMessage());
+    }
+
+    @Test
+    public void tooManyPositionalArguments() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([], 1, 2)\n"));
+      assertEquals("sum() takes at most 2 arguments (3 given)", exception.getMessage());
+    }
+
+    @Test
+    public void tooManyArgumentsWithAKeyword() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([1], 5, start=2)\n"));
+      assertEquals("sum() takes at most 2 arguments (3 given)", exception.getMessage());
+    }
+
+    @Test
+    public void missingArgumentWhenOnlyKeywordsAreGiven() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum(start=0)\n"));
+      assertEquals("sum() takes at least 1 positional argument (0 given)", exception.getMessage());
+    }
+
+    @Test
+    public void positionalOnlyParameterPassedByKeyword() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum(iterable=[])\n"));
+      assertEquals("sum() takes at least 1 positional argument (0 given)", exception.getMessage());
+    }
+
+    @Test
+    public void positionalOnlyParameterPassedByKeywordAfterAnArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([1], iterable=[2])\n"));
+      assertEquals("sum() got an unexpected keyword argument 'iterable'", exception.getMessage());
+    }
+
+    @Test
+    public void unexpectedKeywordArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([], foo=1)\n"));
+      assertEquals("sum() got an unexpected keyword argument 'foo'", exception.getMessage());
+    }
+
+    @Test
+    public void unexpectedKeywordArgumentWithSuggestion() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([], strt=0)\n"));
+      assertEquals("sum() got an unexpected keyword argument 'strt'. Did you mean 'start'?", exception.getMessage());
+    }
+
+    @Test
+    public void nonIterableFirstArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum(1)\n"));
+      assertEquals("'int' object is not iterable", exception.getMessage());
+    }
+
+    @Test
+    public void stringStart() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("sum([1, 2], 'x')\n"));
+      assertEquals("sum() can't sum strings [use ''.join(seq) instead]", exception.getMessage());
+    }
+
+    @Test
+    public void keywordStartIsStillAccepted() {
+      var module = run("r = sum([1, 2, 3], start=10)\n");
+      assertEquals(16L, module.getGlobal("r"), "r");
+    }
   }
 
 
@@ -875,6 +984,30 @@ public final class BuiltinsTest {
     public void argumentCount() {
       assertRaises(PyTypeError.class, "pow(1)");
       assertRaises(PyTypeError.class, "pow(1, 2, 3, 4)");
+    }
+
+    @Test
+    public void missingRequiredArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("pow(1)\n"));
+      assertEquals("pow() missing required argument 'exp' (pos 2)", exception.getMessage());
+    }
+
+    @Test
+    public void missingRequiredArgumentWithALeftoverKeyword() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("pow(1, base=2)\n"));
+      assertEquals("pow() missing required argument 'exp' (pos 2)", exception.getMessage());
+    }
+
+    @Test
+    public void argumentGivenByNameAndPosition() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("pow(1, 2, base=3)\n"));
+      assertEquals("argument for pow() given by name ('base') and position (1)", exception.getMessage());
+    }
+
+    @Test
+    public void keywordsAreStillAccepted() {
+      var module = run("r = pow(2, 10)\n");
+      assertEquals(1024L, module.getGlobal("r"), "r");
     }
   }
 
@@ -1197,6 +1330,24 @@ public final class BuiltinsTest {
     public void argumentCount() {
       assertRaises(PyTypeError.class, "round()");
       assertRaises(PyTypeError.class, "round(1, 2, 3)");
+    }
+
+    @Test
+    public void missingRequiredArgument() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("round()\n"));
+      assertEquals("round() missing required argument 'number' (pos 1)", exception.getMessage());
+    }
+
+    @Test
+    public void tooManyArguments() {
+      var exception = Assertions.assertThrows(PyTypeError.class, () -> run("round(1, 2, 3)\n"));
+      assertEquals("round() takes at most 2 arguments (3 given)", exception.getMessage());
+    }
+
+    @Test
+    public void keywordsAreStillAccepted() {
+      var module = run("r = round(2.567, 2)\n");
+      assertEquals(2.57, module.getGlobal("r"), "r");
     }
   }
 
