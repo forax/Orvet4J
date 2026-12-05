@@ -9,14 +9,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    name: Java + Valhalla early access build
+    strategy:
+      matrix:
+        java: ['25', '28']
+
+    name: Java ${{ matrix.java }}
+
     steps:
       - uses: actions/checkout@v3
       - name: setup
         uses: oracle-actions/setup-java@v1
         with:
           website: jdk.java.net
-          release: '28'
+          release: ${{ matrix.java }}
       - name: build
         run: |
           mvn -Pupdate-corpus generate-test-resources
