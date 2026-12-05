@@ -631,7 +631,7 @@ final class Builtins {
       Object item;
       while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
         var itemKey = applyKey(key, item);
-        var better = ComparisonIntrinsics.$lt$(bestKey, itemKey);
+        var better = ComparisonIntrinsics.$gt$(itemKey, bestKey);
         if (better) {
           best = item;
           bestKey = itemKey;
