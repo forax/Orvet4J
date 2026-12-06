@@ -14,6 +14,7 @@ import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
+import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 
 import java.lang.invoke.MethodHandle;
@@ -53,8 +54,8 @@ final class ForeignSupport {
   /// A receiver that is not a foreign object has no generic attribute support yet.
   static Object getAttribute(Object receiver, String name) {
     if (!(receiver instanceof PyForeignObject foreign)) {
-      throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver)
-          + "' object has no attribute '" + name + "'");
+      throw new UnimplementedFeatureError("'" + IntrinsicSupport.typeName(receiver)
+          + "' attribute '" + name + "' not yet implemented");
     }
     return foreign.getAttribute(name);
   }
