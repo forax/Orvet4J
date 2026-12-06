@@ -127,7 +127,7 @@ Currently, orvet comes with a bundled CPython native library for Linux x86_64 on
 
 The JEP native library (`libjep.so`) must be built against the exact CPython distribution that is shipped; the
 build for Linux x86_64 is bundled in the jar under `native/linux-x86_64/` and extracted
-into the cache directory at runtime. [docs/build-jep-native.sh](docs/build-jep-native.sh)
+into the cache directory at runtime. [docs/build-jep-native.sh](scripts/build-jep-native.sh)
 rebuilds it against a new CPython distribution, and the foreign integration tests
 (`ForeignIntegrationTest`) run when `orvet.python.home` is configured.
 

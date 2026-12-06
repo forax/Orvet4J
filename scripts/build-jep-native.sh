@@ -8,14 +8,14 @@
 # by ForeignPythonRuntime.
 #
 # Usage:
-#   docs/build-jep-native.sh [python-version] [python-release] [platform-tag]
+#   scripts/build-jep-native.sh [python-version] [python-release] [platform-tag]
 #
 # The platform tag defaults to the platform of the current machine, one of:
 #   x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu,
 #   x86_64-apple-darwin, aarch64-apple-darwin
 #
 # Example (the default configuration of the project):
-#   docs/build-jep-native.sh 3.14.10 20261110 x86_64-unknown-linux-gnu
+#   scripts/build-jep-native.sh 3.14.10 20261110 x86_64-unknown-linux-gnu
 #
 # The same build can be triggered from Maven with:
 #   mvn package -Pbuild-jep-native

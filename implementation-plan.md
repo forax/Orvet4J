@@ -309,7 +309,7 @@ Known deviations/limits:
 - The `update-corpus` profile clones MicroPython `tests/basics` and `tests/float` at `v1.24.1` and downloads the python-build-standalone CPython 3.14.10 release `20261110`.
 - Four OS-activated profiles select Linux x86_64/aarch64 and macOS x86_64/aarch64 archives; the base property is macOS aarch64.
 - The profile downloads the CPython archive, extracts it and regenerates committed `.golden` files. No SHA-256 verification of the downloaded archive is configured.
-- The JEP native library (`libjep.so`) built against CPython 3.14.10 is bundled for Linux x86_64 under `src/main/resources/native/linux-x86_64/`, together with the JEP Python package under `native/jep-python/`; `docs/build-jep-native.sh` rebuilds them for another platform.
+- The JEP native library (`libjep.so`) built against CPython 3.14.10 is bundled for Linux x86_64 under `src/main/resources/native/linux-x86_64/`, together with the JEP Python package under `native/jep-python/`; `scripts` rebuilds them for another platform.
 
 ## 9. CPython foreign object integration [IMPLEMENTED, initial scope]
 
