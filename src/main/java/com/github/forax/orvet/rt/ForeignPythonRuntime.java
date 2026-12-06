@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.channels.FileChannel;
@@ -17,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 
+import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import jep.JepConfig;
 import jep.JepException;
 import jep.MainInterpreter;
@@ -413,9 +413,9 @@ final class ForeignPythonRuntime implements AutoCloseable {
     if (Files.exists(destination)) {
       return destination;
     }
-    try (InputStream input = ForeignPythonRuntime.class.getResourceAsStream(resource)) {
+    try (var input = ForeignPythonRuntime.class.getResourceAsStream(resource)) {
       if (input == null) {
-        throw new PyRuntimeError("the resource '" + resource + "' is missing from the application jar; "
+        throw new UnimplementedFeatureError("the resource '" + resource + "' is missing from the application jar; "
             + "set the system property '" + PROPERTY_JEP_LIBRARY + "' to point to a libjep.so built for " + PLATFORM);
       }
       Files.createDirectories(destination.getParent());
