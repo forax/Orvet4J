@@ -113,6 +113,7 @@ public final class ConformanceTestIT {
           Assumptions.assumeTrue(false, "WELL KNOWN FAILURE:\n" + e.getMessage());
           return;
         }
+        e.addSuppressed(new AssertionError("while executing " + pyFile.getFileName()));
         throw e;
       }
 
