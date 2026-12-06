@@ -8,12 +8,14 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         java: ['25', '28']
 
-    name: Java ${{ matrix.java }}
+    name: ${{ matrix.os }} — Java ${{ matrix.java }}
 
     steps:
       - uses: actions/checkout@v7
@@ -25,6 +27,7 @@ jobs:
         with:
           distribution: oracle
           java-version: '25'
+          cache: maven
 
       # Java 28: OpenJDK early access
       - name: Setup Java 28 (Valhalla)
