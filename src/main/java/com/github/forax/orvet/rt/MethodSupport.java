@@ -78,28 +78,46 @@ final class MethodSupport {
 
       // 1. Check the receiver
       var functionAndTest = findFunction(receiver);
-      var argCount = type().parameterCount();
       var function = functionAndTest.function;
       var code = function.code;
+
+      // The receiver of a native intrinsic method is the first declared parameter ("self");
+      // the receiver of a foreign method only serves the attribute lookup, the CPython
+      // attribute lookup already binds it into the returned callable.
+      var foreign = receiver instanceof PyForeignObject;
+      var argCount = type().parameterCount() - (foreign ? 1 : 0);
 
       // 2. Validate the arguments before resolving the function
       int[] reorderPlan;
       if (keywordNames.length == 0) {
-        checkArity(code, argCount, receiver, functionAndTest.intrinsicClass());
+        if (foreign) {
+          FunctionSupport.checkArity(code, argCount);
+        } else {
+          checkArity(code, argCount, receiver, functionAndTest.intrinsicClass());
+        }
         reorderPlan = null;
       } else {
         // The receiver is the first declared parameter ("self")
-        reorderPlan = FunctionSupport.reorderKeywordArguments(code, positionalCount + 1, keywordNames, 1);
+        reorderPlan = foreign
+            ? FunctionSupport.reorderKeywordArguments(code, positionalCount, keywordNames, 0)
+            : FunctionSupport.reorderKeywordArguments(code, positionalCount + 1, keywordNames, 1);
       }
 
       // 3. Resolve the function
       var target = FunctionSupport.FunctionCallSite.getFunctionMH(function);
+      if (foreign) {
+        // the foreign callable does not take the receiver as a parameter: insert a
+        // placeholder parameter that consumes the receiver of the call site
+        target = dropArguments(target, 0, Object.class);
+      }
 
       // 4. Adapt to the call site.
       var defaultValues = function.defaults;
+      var firstParam = foreign ? 1 : 0;
       var adapted = reorderPlan == null
-          ? FunctionSupport.FunctionCallSite.adaptArguments(code, target, 0, defaultValues, argCount).asType(type())
-          : FunctionSupport.FunctionCallSite.adaptKeywords(code, target, type(), reorderPlan, defaultValues, 0, positionalCount + 1, keywordNames);
+          ? FunctionSupport.FunctionCallSite.adaptArguments(code, target, firstParam, defaultValues, argCount).asType(type())
+          : FunctionSupport.FunctionCallSite.adaptKeywords(code, target, type(), reorderPlan, defaultValues,
+              firstParam, positionalCount + (foreign ? 0 : 1), keywordNames);
 
       // 5. Install the inlining cache
       var test = functionAndTest.test;
@@ -170,12 +188,23 @@ final class MethodSupport {
 
     private FunctionAndTest findFunction(Object receiver) {
       return switch (receiver) {
+        case PyForeignObject foreign -> findForeignMethod(foreign);
         case String _ -> findInIntrinsicClass(receiver);
         case PyList<?> _ -> findInIntrinsicClass(receiver);
         case PyDict<?, ?> _ -> findInIntrinsicClass(receiver);
         case PyType type -> findIntrinsicClassWithPyType(type, receiver);
         default -> throw attributeError(receiver);
       };
+    }
+
+    /// A foreign method call uses Python attribute lookup to obtain the bound method as a
+    /// foreign object, followed by the ordinary Orvet call mechanism: the attribute is
+    /// adapted into a `PyFunction` (raising `PyTypeError` if it is not callable) and the
+    /// existing argument collection and dispatch machinery is reused as is.
+    private FunctionAndTest findForeignMethod(PyForeignObject foreign) {
+      var attribute = foreign.getAttribute(name);
+      var function = FunctionSupport.asFunction(attribute);
+      return new FunctionAndTest(function, INSTANCE_CHECK.bindTo(foreign), null);
     }
 
     private PyAttributeError attributeError(Object receiver) {

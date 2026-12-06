@@ -230,6 +230,7 @@ final class Builtins {
       case PyFunction.MethodContext context ->
           MethodSupport.MethodCallSite.resolve(name, builtinMethodType(code, Object.class), context);
       case ModuleContext _ -> throw new AssertionError("module context");
+      case PyFunction.ForeignContext _ -> throw new AssertionError("foreign context is resolved by ForeignSupport");
       case null -> {
         var methodType = builtinMethodType(code, Object.class);
         try {

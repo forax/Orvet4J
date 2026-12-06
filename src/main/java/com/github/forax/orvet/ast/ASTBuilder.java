@@ -32,6 +32,9 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.Del_targetsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.DictContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.DictcompContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.DisjunctionContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Dotted_as_nameContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Dotted_as_namesContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Dotted_nameContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Double_starred_kvpairContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Double_starred_kvpairsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Elif_stmtContext;
@@ -51,6 +54,8 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.Gt_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Gte_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.If_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Import_stmtContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Import_nameContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Import_fromContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.In_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.InversionContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Is_bitwise_orContext;
@@ -288,7 +293,7 @@ public final class ASTBuilder {
       case Type_aliasContext c -> throw unsupported("type alias", c);
       case Star_expressionsContext c -> out.add(new Stmt.ExprStmt(starExpressions(c), line(c), column(c)));
       case Return_stmtContext c -> out.add(returnStmt(c));
-      case Import_stmtContext c -> throw unsupported("import", c);
+      case Import_stmtContext c -> out.add(importStmt(c));
       case Raise_stmtContext c -> throw unsupported("raise", c);
       case Pass_stmtContext _ -> { }
       case Del_stmtContext c -> out.add(delStmt(c));
@@ -321,6 +326,30 @@ public final class ASTBuilder {
         ? new Expr.NoneLiteral(line(ctx), column(ctx))
         : starExpressions(value);
     return new Stmt.Return(expr, line(ctx), column(ctx));
+  }
+
+  private Stmt importStmt(Import_stmtContext ctx) {
+    var importName = one(ctx, Import_nameContext.class);
+    if (importName == null) {
+      throw unsupported("from import", one(ctx, Import_fromContext.class));
+    }
+    var items = new ArrayList<Stmt.ImportItem>();
+    for (var dottedAsName : all(one(importName, Dotted_as_namesContext.class), Dotted_as_nameContext.class)) {
+      var dottedName = one(dottedAsName, Dotted_nameContext.class);
+      var alias = dottedAsName.getChild(dottedAsName.getChildCount() - 1) instanceof NameContext name
+          ? identifier(name)
+          : null;
+      items.add(new Stmt.ImportItem(dottedName(dottedName), alias, line(dottedAsName), column(dottedAsName)));
+    }
+    return new Stmt.Import(items, line(ctx), column(ctx));
+  }
+
+  /// The dotted name of a module, `a.b.c`.
+  private String dottedName(Dotted_nameContext ctx) {
+    if (ctx.getChildCount() == 1) {
+      return identifier((NameContext) ctx.getChild(0));
+    }
+    return dottedName((Dotted_nameContext) ctx.getChild(0)) + "." + identifier((NameContext) ctx.getChild(2));
   }
 
   private Stmt delStmt(Del_stmtContext ctx) {
@@ -858,7 +887,8 @@ public final class ASTBuilder {
       throw unsupported("generator expression", genexp);
     }
     return switch (op.getText()) {
-      case "." -> throw unsupported("attribute access", op);  // only 'obj.name(args)' is accepted
+      case "." -> new Expr.Attribute(expr(base), identifier((NameContext) ctx.getChild(2)),
+          line(ctx), column(ctx));  // 'obj.name'; only 'obj.name(args)' was accepted before
       case "(" -> call(ctx, base);
       case "[" -> new Expr.Subscript(expr(base), subscriptIndex(one(ctx, SlicesContext.class)),
           line(ctx), column(ctx));

@@ -16,9 +16,10 @@ import java.util.Objects;
 /// A Python function (or a native/builtin one, see [Code#isBuiltin()]).
 public final class PyFunction {
   /// Common context interface between specializable builtin and Python function
-  sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext { }
+  sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext, ForeignContext { }
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
   record MethodContext(Class<?> intrinsicClass, Class<?> receiverClass) implements CodeContext { }
+  record ForeignContext(PyForeignObject receiver) implements PyFunction.CodeContext { }
 
   public static final int VARARGS = 0x1;
   public static final int KWARGS = 0x2;

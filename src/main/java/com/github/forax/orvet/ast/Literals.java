@@ -3,16 +3,14 @@ package com.github.forax.orvet.ast;
 import java.math.BigInteger;
 import java.util.Locale;
 
-/**
- * Decoding of number and string tokens, independent of ANTLR so it can be tested against CPython.
- * Every method takes the position of the token, used for diagnostics.
- */
+/// Decoding of number and string tokens, independent of ANTLR so it can be tested against CPython.
+/// Every method takes the position of the token, used for diagnostics.
 final class Literals {
   private static final int MAX_DECIMAL_DIGITS = 4300;  // CPython's default int_max_str_digits
 
   private Literals() {}
 
-  /** Returns a Long, a BigInteger (only if the value does not fit in a long) or a Double. */
+  /// Returns a Long, a BigInteger (only if the value does not fit in a long) or a Double.
   static Object parseNumber(String text, int line, int column) {
     var digits = text.replace("_", "").toLowerCase(Locale.ROOT);
     if (digits.endsWith("j")) {
@@ -46,7 +44,7 @@ final class Literals {
     return value;
   }
 
-  /** Decodes one STRING token (prefix, quotes and escapes). */
+  /// Decodes one STRING token (prefix, quotes and escapes).
   static String decodeString(String text, int line, int column) {
     var raw = false;
     var start = 0;

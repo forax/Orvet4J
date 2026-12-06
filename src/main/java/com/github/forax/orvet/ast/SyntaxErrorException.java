@@ -6,9 +6,9 @@ public final class SyntaxErrorException extends RuntimeException {
   private final int column;
 
   public SyntaxErrorException(String reason, int line, int column) {
-    super("syntax error: " + reason + " at line " + line + ":" + column);
     this.line = line;
     this.column = column;
+    super("syntax error: " + reason + " at line " + line + ":" + column);
   }
 
   public int line() { return line; }

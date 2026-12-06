@@ -85,6 +85,8 @@ public final class BytecodeGenerator {
   private static final Handle BSM_METHOD_CALL = bsm("bsmMethodCall", BSM_PREFIX + "I[Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_GET_GLOBAL = bsm("bsmGetGlobal", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_SET_GLOBAL = bsm("bsmSetGlobal", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
+  private static final Handle BSM_GET_ATTRIBUTE = bsm("bsmGetAttribute", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
+  private static final Handle BSM_IMPORT = bsm("bsmImport", BSM_PREFIX + "Ljava/lang/String;Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_CONST = bsm("bsmConst", CONDY_PREFIX + O + ")" + O);
   private static final Handle BSM_BIG_INT = bsm("bsmBigInt", CONDY_PREFIX + "Ljava/lang/String;)" + O);
 
@@ -396,6 +398,17 @@ public final class BytecodeGenerator {
         case Stmt.While s -> whileStmt(s);
         case Stmt.For s -> forStmt(s);
         case Stmt.FunctionDef s -> functionDef(s);
+        case Stmt.Import s -> importStmt(s);
+      }
+    }
+
+    /// `import a.b as alias`: each item imports a module and stores it
+    /// into the bound name (the alias, or the first segment of the dotted name)
+    private void importStmt(Stmt.Import s) {
+      for (var item : s.items()) {
+        mv.visitInvokeDynamicInsn("import", "()" + O, BSM_IMPORT,
+            item.moduleName(), item.alias() == null ? "" : item.alias());
+        storeName(item.boundName());   //FIXME, it should be stored as global
       }
     }
 
@@ -723,6 +736,10 @@ public final class BytecodeGenerator {
           expr(m.receiver());
           var bsmArgs = pushArguments(m.args(), m.line(), m.column());
           mv.visitInvokeDynamicInsn(m.name(), callDescriptor(m.args()), BSM_METHOD_CALL, bsmArgs);
+        }
+        case Expr.Attribute a -> {
+          expr(a.receiver());
+          mv.visitInvokeDynamicInsn("getAttribute", "(" + O + ")" + O, BSM_GET_ATTRIBUTE, a.name());
         }
         case Expr.Subscript s -> {
           expr(s.value());

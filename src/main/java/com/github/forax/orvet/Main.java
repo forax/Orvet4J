@@ -37,7 +37,8 @@ public final class Main {
 
   private static void runScript(Path path) throws IOException {
     var source = Files.readString(path);
-    var context = new ModuleContext();
+    var scriptDirectory = path.toAbsolutePath().getParent();
+    var context = new ModuleContext(scriptDirectory);
     Engine.run(context, source);
   }
 

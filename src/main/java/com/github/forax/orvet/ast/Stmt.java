@@ -15,7 +15,7 @@ public sealed interface Stmt {
     }
   }
 
-  /** {@code t1 = t2 = value}: the value is evaluated once, then assigned to the targets left to right. */
+  /// `t1 = t2 = value`: the value is evaluated once, then assigned to the targets left to right.
   record Assign(List<Target> targets, Expr value, int line, int column) implements Stmt {
     public Assign {
       targets = List.copyOf(targets);
@@ -26,7 +26,7 @@ public sealed interface Stmt {
     }
   }
 
-  /** The target is a name or a subscript. */
+  /// The target is a name or a subscript.
   record AugAssign(Target target, Expr.BinaryOperator op, Expr value, int line, int column)
       implements Stmt {
     public AugAssign {
@@ -114,6 +114,33 @@ public sealed interface Stmt {
       requireNonNull(rest);
       requireNonNull(keywordRest);
       requireNonNull(body);
+    }
+  }
+
+  /// One item of an import statement.
+  record ImportItem(String moduleName, String alias, int line, int column) {
+    public ImportItem {
+      requireNonNull(moduleName);
+    }
+
+    /// The name the imported module is bound to: the alias if present, the first segment
+    /// of a dotted module name otherwise (like CPython).
+    public String boundName() {
+      if (alias != null) {
+        return alias;
+      }
+      var dot = moduleName.indexOf('.');
+      return dot < 0 ? moduleName : moduleName.substring(0, dot);
+    }
+  }
+
+  /// `import module`, `import module as alias`, or a comma-separated list of those.
+  record Import(List<ImportItem> items, int line, int column) implements Stmt {
+    public Import {
+      items = List.copyOf(items);
+      if (items.isEmpty()) {
+        throw new IllegalArgumentException("no import item");
+      }
     }
   }
 }

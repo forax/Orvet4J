@@ -627,6 +627,10 @@ final class FunctionSupport {
       if (compiledEntry != null) {
         return compiledEntry;
       }
+      if (code.context() instanceof PyFunction.ForeignContext) {
+        var mh = ForeignSupport.resolve();
+        return code.compiledEntry = mh;  // idempotent, volatile write
+      }
       if (code.isBuiltin()) {
         var mh = Builtins.resolve(code);
         return code.compiledEntry = mh;  // idempotent, volatile write
@@ -841,6 +845,10 @@ final class FunctionSupport {
     }
     if (callee instanceof PyType type) {
       return type.function();
+    }
+    // a Python callable starts as a foreign object and is adapted lazily, on the first call
+    if (callee instanceof PyForeignObject foreign) {
+      return foreign.asFunction();
     }
     throw new PyTypeError("'" + IntrinsicSupport.typeName(callee) + "' object is not callable");
   }

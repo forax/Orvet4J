@@ -4,7 +4,7 @@ import java.util.List;
 
 import static java.util.Objects.requireNonNull;
 
-/** Assignment targets, kept apart from expressions so that a literal can never be assigned to. */
+/// Assignment targets, kept apart from expressions so that a literal can never be assigned to.
 public sealed interface Target {
   int line();
   int column();
@@ -22,7 +22,7 @@ public sealed interface Target {
     }
   }
 
-  /** Fixed-size unpacking; elements may be nested tuples, the list may be empty. */
+  /// Fixed-size unpacking; elements may be nested tuples, the list may be empty.
   record TupleTarget(List<Target> elements, int line, int column) implements Target {
     public TupleTarget {
       elements = List.copyOf(elements);

@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** Dumps an AST as an s-expression; with {@code positions}, every node is followed by {@code @line:column}. */
+/// Dumps an AST as an s-expression; with `positions`, every node is followed by `@line:column`.
 final class ASTPrinter {
   private final boolean positions;
 
@@ -106,6 +106,13 @@ final class ASTPrinter {
             "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
             block(s.body())));
       }
+      case Stmt.Import s -> node("import", l, c, s.items().stream()
+          .map(item ->
+              leaf(item.alias() != null
+                      ? item.moduleName() + " as " + item.alias()
+                      : item.moduleName(),
+                  item.line(), item.column()))
+          .toList());
     };
   }
 
@@ -135,6 +142,7 @@ final class ASTPrinter {
       case Expr.Conditional e -> node("conditional", l, c, expr(e.test()), expr(e.then()), expr(e.orElse()));
       case Expr.Call e -> node("call", l, c, prepend(expr(e.func()), callArguments(e.args())));
       case Expr.MethodCall e -> node("method", l, c, prepend(expr(e.receiver()), prepend(e.name(), callArguments(e.args()))));
+      case Expr.Attribute e -> node("attribute", l, c, expr(e.receiver()), leaf(e.name(), l, c));
       case Expr.Subscript e -> node("subscript", l, c, expr(e.value()), expr(e.index()));
       case Expr.Slice e -> node("slice", l, c, expr(e.lower()), expr(e.upper()), expr(e.step()));
       case Expr.ListDisplay e -> node("list", l, c, exprs(e.elements()));

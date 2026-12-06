@@ -40,7 +40,7 @@ public sealed interface Expr {
     }
   }
 
-  /** The value is a Long, a BigInteger that does not fit in a long, a Double, a String or a Boolean. */
+  /// The value is a Long, a BigInteger that does not fit in a long, a Double, a String or a Boolean.
   record Literal(Object value, int line, int column) implements Expr {
     public Literal {
       switch (value) {
@@ -92,7 +92,7 @@ public sealed interface Expr {
     }
   }
 
-  /** A comparison chain {@code first ops[0] rest[0] ops[1] rest[1] ...}; a single comparison is a chain of one. */
+  /// A comparison chain `first ops[0] rest[0] ops[1] rest[1] ...`; a single comparison is a chain of one.
   record Compare(Expr first, List<CompareOperator> ops, List<Expr> rest, int line, int column)
       implements Expr {
     public Compare {
@@ -137,7 +137,7 @@ public sealed interface Expr {
     }
   }
 
-  /** {@code receiver.name(args)}; the only form of attribute access that is accepted. */
+  /// `receiver.name(args)`; the only form of attribute access that is accepted.
   record MethodCall(Expr receiver, String name, CallArguments args, int line, int column)
       implements Expr {
     public MethodCall {
@@ -147,7 +147,15 @@ public sealed interface Expr {
     }
   }
 
-  /** The index is an arbitrary expression, a {@link Slice} or a {@link TupleDisplay} (possibly containing slices). */
+  /// `receiver.name`; an attribute read without calling the result.
+  record Attribute(Expr receiver, String name, int line, int column) implements Expr {
+    public Attribute {
+      requireNonNull(receiver);
+      requireNonNull(name);
+    }
+  }
+
+  /// The index is an arbitrary expression, a [Slice] or a [TupleDisplay] (possibly containing slices).
   record Subscript(Expr value, Expr index, int line, int column) implements Expr {
     public Subscript {
       requireNonNull(value);
@@ -155,7 +163,7 @@ public sealed interface Expr {
     }
   }
 
-  /** Omitted parts are {@link NoneLiteral}s. */
+  /// Omitted parts are [NoneLiteral]s.
   record Slice(Expr lower, Expr upper, Expr step, int line, int column) implements Expr {
     public Slice {
       requireNonNull(lower);

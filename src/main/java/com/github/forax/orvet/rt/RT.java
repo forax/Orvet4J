@@ -79,4 +79,13 @@ public final class RT {
     var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
     return GlobalSupport.setGlobal(loader.context, globalName);
   }
+
+  public static CallSite bsmGetAttribute(MethodHandles.Lookup lookup, String name, MethodType type, String attributeName) {
+    return AttributeSupport.attributeCallSite(attributeName);
+  }
+
+  public static CallSite bsmImport(MethodHandles.Lookup lookup, String name, MethodType type, String moduleName, String alias) {
+    var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
+    return ImportSupport.importCallSite(loader.context, moduleName, alias.isEmpty() ? null : alias);
+  }
 }

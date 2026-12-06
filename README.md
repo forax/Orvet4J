@@ -92,11 +92,14 @@ The following Python features are currently outside the supported subset:
 - String, list and dictionary methods not included in the supported method-call list below.
 - Set operations and set literals.
 - List, dictionary and set comprehensions.
-- Imports and Python module loading.
+- `from ... import ...`, relative imports and import alias stores.
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
 - F-strings and bytes literals.
 - Tuple unpacking.
 - `is` and `is not` comparisons.
+
+Imports of Python modules are supported through the CPython foreign object
+integration described below.
 
 ### Supported method calls
 
@@ -112,7 +115,107 @@ The following methods are supported:
   `reverse` and `sort`.
 - `dict`: `clear`, `copy`, `fromkeys`, `get`, `pop`, `popitem`, `setdefault` and `update`.
 
-Methods not listed above and ordinary attribute reads or writes remain unsupported.
+Methods not listed above, attribute reads on Orvet-native values, and attribute writes remain unsupported.
+Attribute reads on foreign Python objects are supported through the CPython integration described below.
+
+## CPython foreign object integration
+
+Orvet can import Python modules and use them through an embedded CPython interpreter,
+using [JEP](https://ninia.github.io/jep/) (Java Embedded Python) as the bridge. JEP is an
+implementation detail: JEP objects are never exposed to Orvet programs.
+
+### How it works
+
+```text
+                    Orvet4J
+                       |
+              Orvet runtime values
+                       |
+              Foreign object boundary
+                       |
+               PyForeignObject
+                       |
+               ForeignSupport
+                       |
+              ForeignPythonRuntime
+                       |
+                      JEP
+                       |
+                    CPython
+                       |
+                 Python libraries
+```
+
+Orvet keeps compiling Python source into JVM bytecode and keeps using its own runtime
+values and `invokedynamic` call sites. CPython executes the imported library code.
+
+Every complex Python object coming from CPython — modules, functions, classes, instances,
+bound methods, lists, dictionaries, tuples, NumPy arrays and extension objects — is
+represented by a single `PyForeignObject` wrapper. There is no `PyModule` type: a module is
+just another foreign object. Primitive values are converted lazily when they cross the
+boundary: `None` to Orvet `None`, `bool` to `Boolean`, `int` to `Long` (or `BigInteger`
+when it does not fit), `float` to `Double`, `str` to `String`; everything else stays
+wrapped. Python callables are adapted into an Orvet function adapter only when they are
+called, and CPython itself performs the argument binding.
+
+A foreign method call such as `array.tolist()` is a Python attribute lookup returning a
+bound method, followed by the ordinary Orvet call mechanism.
+
+### Lazy runtime initialization
+
+CPython is initialized lazily: a script that does not import any Python module never
+loads the native libraries nor starts CPython. The first import resolves the CPython
+distribution, extracts (and, if necessary, downloads) it into a versioned cache directory
+and creates the interpreter.
+
+### Interpreter thread ownership
+
+The interpreter belongs to the Java thread that created it. Operations initiated from any
+other thread fail immediately with a `RuntimeError`; there is no executor, no thread
+switching and no automatic thread attachment. One runtime is shared by all the Orvet
+executions in the JVM; the thread that performed the first import stays the owner for the
+runtime's lifetime.
+
+### Configuring the runtime
+
+| System property (or environment variable) | Meaning |
+|---|---|
+| `orvet.python.home` / `ORVET_PYTHON_HOME` | Directory of a CPython distribution that contains a shared libpython library; when unset, a python-build-standalone distribution is downloaded and extracted into the cache |
+| `orvet.jep.library.path` / `ORVET_JEP_LIBRARY` | Path of the `libjep.so` native library; when unset, the one bundled in the application jar for the current platform is used |
+| `orvet.python.path` | Extra entries appended to `sys.path`, separated by the path separator |
+| `orvet.cache.dir` | Base directory of the runtime cache (default `~/.cache/orvet4j`) |
+
+The directory of the running script is appended to `sys.path`, so modules placed next to
+the script can be imported. CPython's native import machinery handles everything else:
+`sys.modules` caching, packages, standard library, native extensions and third-party
+libraries installed in the distribution.
+
+### Exceptions
+
+Python exceptions raised by foreign calls are translated into the matching Orvet
+exceptions (`TypeError` to `PyTypeError`, `AttributeError` to `PyAttributeError`,
+`ImportError` to `PyImportError`, ...), preserving the message; the Python traceback is
+kept as stack trace elements on the exception cause. Exception types without an Orvet
+equivalent keep their type name in a generic Python exception.
+
+### Current limitations
+
+- Attribute assignment and deletion (`obj.attr = value`, `del obj.attr`) are not supported.
+- Foreign item access (`obj[index]`), iteration, operators, equality and `str()`/`repr()`
+  are not wired yet; they are planned as generic foreign operations.
+- Passing an Orvet function to CPython as a callback is not supported.
+- One interpreter per JVM, owned by one thread (one runtime per owner thread may come later).
+- The interpreter is configured once per JVM: the script directory of the first importing
+  script is the one registered in `sys.path`.
+
+### Bundled CPython and native library
+
+The JEP Java API comes from the `org.ninia:jep` Maven artifact. The JEP native library
+(`libjep.so`) must be built against the exact CPython distribution that is shipped; the
+build for Linux x86_64 is bundled in the jar under `native/linux-x86_64/` and extracted
+into the cache directory at runtime. [docs/build-jep-native.sh](docs/build-jep-native.sh)
+rebuilds it against a new CPython distribution, and the foreign integration tests
+(`ForeignIntegrationTest`) run when `orvet.python.home` is configured.
 
 See [implementation-plan.md](implementation-plan.md) for more detailed implementation status,
 limitations and known semantic differences.

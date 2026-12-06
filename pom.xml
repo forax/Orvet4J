@@ -9,7 +9,8 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
-        <!-- Python build-standalone coordinates -->
+        <!-- CPython build-standalone coordinates, shared by the corpus tooling and the
+             foreign object runtime (see ForeignPythonRuntime) -->
         <python.version>3.14.10</python.version>
         <python.release>20261110</python.release>
         <python.base.url>https://github.com/astral-sh/python-build-standalone/releases/download</python.base.url>
@@ -18,6 +19,10 @@
         <python.platform>aarch64-apple-darwin</python.platform>
 
         <python.archive>cpython-${python.version}%2B${python.release}-${python.platform}-install_only.tar.gz</python.archive>
+
+        <!-- Java Embedded Python: the Java API comes from Maven, the native library
+             (libjep.so) is built against the CPython distribution above and shipped
+             as a resource under src/main/resources/native/&lt;os&gt;-&lt;arch&gt;/ -->
     </properties>
 
     <dependencies>
@@ -25,6 +30,11 @@
             <groupId>org.antlr</groupId>
             <artifactId>antlr4-runtime</artifactId>
             <version>4.13.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.ninia</groupId>
+            <artifactId>jep</artifactId>
+            <version>4.4.0</version>
         </dependency>
         <dependency>
             <groupId>org.ow2.asm</groupId>

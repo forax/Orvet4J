@@ -210,6 +210,13 @@ public final class ScopeAnalyzer {
         scope.recordAssignment(def.name(), inLoop);
         collectFunction(def, scope);
       }
+      case Stmt.Import(var items, _, _) -> {
+        for (var item : items) {
+          var name = item.boundName();
+          scope.locals.add(name);
+          scope.recordAssignment(name, inLoop);
+        }
+      }
     }
   }
 
@@ -284,6 +291,7 @@ public final class ScopeAnalyzer {
         }
         resolveStatements(def.body().stmts(), scope.inner(def));
       }
+      case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
     }
   }
 
@@ -349,6 +357,7 @@ public final class ScopeAnalyzer {
           resolveExpr(arg.value(), scope);
         }
       }
+      case Expr.Attribute(var receiver, _, _, _) -> resolveExpr(receiver, scope);
       case Expr.Subscript(var value, var index, _, _) -> {
         resolveExpr(value, scope);
         resolveExpr(index, scope);
@@ -568,6 +577,13 @@ public final class ScopeAnalyzer {
         out.add(s.name());
         return Optional.of(out);
       }
+      case Stmt.Import(var items, _, _) -> {
+        var out = new LinkedHashSet<>(assigned);
+        for (var item : items) {
+          out.add(item.boundName());
+        }
+        return Optional.of(out);
+      }
     }
   }
 
@@ -699,6 +715,7 @@ public final class ScopeAnalyzer {
           checkExpr(arg.value(), scope, assigned);
         }
       }
+      case Expr.Attribute(var receiver, _, _, _) -> checkExpr(receiver, scope, assigned);
       case Expr.Subscript(var value, var index, _, _) -> {
         checkExpr(value, scope, assigned);
         checkExpr(index, scope, assigned);

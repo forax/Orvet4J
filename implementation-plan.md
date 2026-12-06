@@ -150,7 +150,7 @@ Default expressions are evaluated once per `def` execution and stored in `PyFunc
 - Keyword-rest calls receive a fresh `PyDict` through `KeywordRestAdapter`.
 - Arguments are evaluated before the arity check. Failed calls and exceptions do not permanently poison a call site.
 - `PyFunction.call(Object...)` uses the megamorphic path. `createDirectMethodHandle` binds captures/self and adapts rest arguments.
-- There is no specialized global-call fast path or integration of global-value switch points into `FunctionCallSite`.
+- There is no specialized global-call path, the VM removes guards if the global value does not change too many times.
 
 ### 3.3 Method calls [PARTIAL: intrinsic-backed dispatch, including keyword binding]
 
@@ -258,7 +258,9 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 - Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions and truth-value testing.
 - Containers/sequences: list/dict/tuple displays, indexing, supported slicing, list slice assignment/deletion, concatenation and repetition.
 - Iteration: strings, lists, tuples, dictionaries and ranges.
-- Method calls: `obj.name(...)` for the intrinsic-backed method tables in §3.3/§7; keyword arguments bind to declared method parameters.
+- Method calls: `obj.name(...)` for the intrinsic-backed method tables in §3.3/§7; keyword arguments bind to declared method parameters. On foreign Python objects (§9), a method call is a Python attribute lookup followed by the ordinary call machinery.
+- Attribute reads: `obj.name` is compiled to an `getAttribute` invokedynamic. On foreign Python objects it performs a Python attribute lookup (descriptors and module-level `__getattr__` included) and converts the result through the foreign conversion boundary. On Orvet-native values it still reports an unsupported attribute.
+- Imports: `import module`, `import module as alias` and comma-separated lists, including dotted names; see §9.
 - String formatting: printf-style `%` formatting is implemented for `s r a c d i u f F e E g G x X o %%`, flags `-+ 0#`, width, precision, `*` width/precision and `%(key)s` mapping keys restricted to `PyDict`. `str.format` and the `format` builtin are described in §3.3 and §4.2.
 
 ### 6.2 Front-end rejections and unavailable constructs
@@ -269,10 +271,10 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 - set displays; list/dict/set comprehensions and generator expressions;
 - `lambda`, assignment expressions (`:=`), star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
-- classes, `with`, `try`, `raise`, `assert`, imports, `global`, `nonlocal`, `match`;
+- classes, `with`, `try`, `raise`, `assert`, `from ... import ...`, relative imports, `global`, `nonlocal`, `match`;
 - async/await/yield constructs;
-- general attribute access and assignment (method-call syntax is the separate restricted feature above);
-- `del name`, attribute deletion, matrix multiplication, ellipsis, f-strings/t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
+- attribute assignment and deletion (`obj.attr = value`, `del obj.attr`; attribute *reads* are supported, see §6.1);
+- `del name`, matrix multiplication, ellipsis, f-strings/t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
 
 Tuple-unpacking assignment and `for` targets are represented in the AST but rejected later by code generation.
 
@@ -300,13 +302,39 @@ Known deviations/limits:
 
 - Maven coordinates: `com.github.forax.orvet4j:orvet4j:0.1`.
 - Maven compiler plugin 3.16.0 with `<release>25</release>`.
-- ANTLR 4.13.2; ASM and ASM-util 9.11.1; JUnit Jupiter 5.14.3.
+- ANTLR 4.13.2; ASM and ASM-util 9.11.1; JUnit Jupiter 5.14.3; JEP (`org.ninia:jep`) 4.4.0.
 - JMH core/annotation processor 1.37; Surefire and Failsafe 3.6.1; Shade plugin 3.6.2.
 - The shaded JAR manifest main class is `com.github.forax.orvet.Main`. The launcher accepts a Python script path, `--help`/`-h`, or `--jmh` followed by JMH options.
 - Failsafe is bound to `integration-test`/`verify` and runs `ConformanceTestIT`.
 - The `update-corpus` profile clones MicroPython `tests/basics` and `tests/float` at `v1.24.1` and downloads the python-build-standalone CPython 3.14.10 release `20261110`.
 - Four OS-activated profiles select Linux x86_64/aarch64 and macOS x86_64/aarch64 archives; the base property is macOS aarch64.
 - The profile downloads the CPython archive, extracts it and regenerates committed `.golden` files. No SHA-256 verification of the downloaded archive is configured.
+- The JEP native library (`libjep.so`) built against CPython 3.14.10 is bundled for Linux x86_64 under `src/main/resources/native/linux-x86_64/`, together with the JEP Python package under `native/jep-python/`; `docs/build-jep-native.sh` rebuilds them for another platform.
+
+## 9. CPython foreign object integration [IMPLEMENTED, initial scope]
+
+Orvet embeds CPython through JEP to import and use existing Python modules. JEP is an
+implementation detail of the foreign subsystem: JEP objects stay private to the runtime
+package and never escape through the public API.
+
+### 9.1 Components
+
+- `ForeignPythonRuntime` owns the lazily initialized interpreter: distribution resolution (user-provided via `orvet.python.home` or a versioned cache, downloaded from python-build-standalone when missing), native library loading (libpython loaded explicitly, then `MainInterpreter.setJepLibraryPath`), CPython home configuration, interpreter creation, owner-thread storage, deferred reference management and shutdown. Every operation checks thread ownership first; there is no executor and no thread switching.
+- `PyForeignObject` is the single wrapper for every complex Python object (modules, functions, classes, instances, bound methods, containers, iterators, extension objects). It preserves the identity of the underlying Python object, exposes `getAttribute` and lazily adapts callables through `asFunction()` (cached; a non-callable object raises `PyTypeError`). There is no `PyModule` type.
+- `ForeignContext` extends the sealed `PyFunction.CodeContext` hierarchy: a foreign adapter is a variadic builtin function with a keyword-rest parameter, so CPython performs the argument binding (defaults, validation, unexpected keywords).
+- `ForeignSupport` resolves the foreign compiled entry (`(PyFunction, Object[], PyDict) -> Object`, the builtin calling convention), performs foreign attribute access and translates JEP exceptions into Orvet ones (`PyTypeError`, `PyAttributeError`, `PyImportError`, `PyValueError`, `PyIndexError`, `PyKeyError`, `PyZeroDivisionError`, ...; unknown types keep their Python name in a generic `PyException`). The Python traceback is preserved as stack trace elements on the exception cause.
+- `PythonValueConverter.expose` converts CPython values entering Orvet: exact built-in type checks through a Python prelude (`bool` before `int`), `None`/`bool`/`int`/`float`/`str` to Orvet primitives (big ints to `BigInteger`), everything else stays a `PyForeignObject`. Complex objects are wrapped from the raw JEP reference, never from a JEP-converted tuple element (JEP materializes containers inside converted tuples).
+- `PythonValueConverter.toPython` converts Orvet values going into CPython: primitives, `PyNone` to Java null, containers recursively with cycle/repeated-reference handling through a memo, and foreign objects passed back as the original Python object without copying. Passing a foreign object of another runtime, an Orvet `PyFunction` callback or other non-canonical values is rejected.
+- `AttributeSupport`/`ImportSupport` are the `bsmGetAttribute`/`bsmImport` call sites; imports use CPython's `__import__` machinery, bind the top-level module for a plain dotted import and the leaf module for `import a.b as alias`, and never inspect module attributes.
+
+### 9.2 Status and known limits
+
+- Lazy initialization: a script without imports never touches CPython; the first import initializes it on the importing thread, which becomes the owner thread for the JVM-wide runtime. Operations from other threads fail immediately with `PyRuntimeError`.
+- Foreign references are tracked with weak references drained during owner-thread operations, and closed at runtime shutdown on the owner thread; no `Cleaner` touches JEP objects.
+- Supported operations: import (`import module [as alias]`), attribute reads (descriptors and module `__getattr__` included), lazy callable adaptation, foreign invocation with positional/keyword arguments, primitive argument/result conversion and recursive container conversion. Foreign method calls reuse generic attribute access plus the ordinary call machinery.
+- Not yet wired: foreign item access, iteration, operators, equality, `str`/`repr`, attribute stores/deletions, `from ... import ...`, relative imports, Orvet callbacks passed to CPython, one runtime per owner thread.
+- The interpreter configuration is process-wide: the first importing script's directory is registered in `sys.path` for the JVM lifetime; a runtime re-created after a close reuses the loaded native library and CPython main interpreter.
+- `ForeignIntegrationTest` covers the integration end to end and is skipped when `orvet.python.home` (or `ORVET_PYTHON_HOME`) is not configured.
 
 ## 9. Tests and verification
 

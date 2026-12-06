@@ -417,10 +417,16 @@ public final class ASTBuilderTest {
   }
 
   @Test
+  public void attributeAccess() {
+    assertAst("x = a.b\n", "(block (assign [x] (attribute a b)))");
+    assertAst("(a.b)(1)\n", "(block (expr (call (attribute a b) 1)))");
+    assertAst("a.b.c()\n", "(block (expr (method (attribute a b) c)))");
+    assertAst("x = a.b.c.d\n", "(block (assign [x] (attribute (attribute (attribute a b) c) d)))");
+    assertAstAt("x = a.b\n", "(block@1:0 (assign@1:0 [x@1:0] (attribute@1:4 a@1:4 b@1:4)))");
+  }
+
+  @Test
   public void unsupportedAttributes() {
-    assertUnsupported("x = a.b\n", "attribute access", 1, 5);
-    assertUnsupported("(a.b)(1)\n", "attribute access", 1, 2);
-    assertUnsupported("a.b.c()\n", "attribute access", 1, 1);
     assertUnsupported("x.y = 1\n", "attribute store", 1, 1);
     assertUnsupported("x.y += 1\n", "attribute store", 1, 1);
     assertUnsupported("a.b, c = x\n", "attribute store", 1, 1);
@@ -459,14 +465,24 @@ public final class ASTBuilderTest {
     assertUnsupported("try:\n    pass\nfinally:\n    pass\n", "try", 1, 0);
     assertUnsupported("raise x\n", "raise", 1, 0);
     assertUnsupported("assert x\n", "assert", 1, 0);
-    assertUnsupported("import a\n", "import", 1, 0);
-    assertUnsupported("from a import b\n", "import", 1, 0);
+    assertUnsupported("from a import b\n", "from import", 1, 0);
     assertUnsupported("global x\n", "global", 1, 0);
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);
     assertUnsupported("match x:\n    case 1:\n        pass\n", "match", 1, 0);
     assertUnsupported("type X = int\n", "type alias", 1, 0);
     assertUnsupported("yield x\n", "yield", 1, 0);
     assertUnsupported("async for x in y:\n    pass\n", "async for", 1, 0);
+  }
+
+  @Test
+  public void importStatements() {
+    assertAst("import a\n", "(block (import a))");
+    assertAst("import a.b.c\n", "(block (import a.b.c))");
+    assertAst("import a as b\n", "(block (import a as b))");
+    assertAst("import a.b as c, d\n", "(block (import a.b as c d))");
+    assertAst("import a, b as c\nx = a\nx = c\n",
+        "(block (import a b as c) (assign [x] a) (assign [x] c))");
+    assertAstAt("import a.b as c\n", "(block@1:0 (import@1:0 a.b as c@1:7))");
   }
 
   // ---------------------------------------------------------------------------- syntax errors
