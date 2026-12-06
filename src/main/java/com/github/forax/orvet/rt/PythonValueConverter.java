@@ -7,6 +7,7 @@ import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 
 import jep.JepException;
 import jep.python.PyCallable;
@@ -71,47 +72,29 @@ final class PythonValueConverter {
 
   private static Object toPython(ForeignPythonRuntime runtime, Object value,
                                  IdentityHashMap<Object, Object> memo) {
-    switch (value) {
-      case null -> throw new AssertionError("Java null is not an Orvet value");
-      case PyNone _ -> {
-        return null;  // JEP converts Java null to Python None
-      }
-      case Boolean b -> {
-        return b;
-      }
-      case Long l -> {
-        return l;
-      }
-      case BigInteger big -> {
-        return big;  // JEP converts BigInteger to a Python int
-      }
-      case Double d -> {
-        return d;
-      }
-      case String s -> {
-        return s;
-      }
+    Objects.requireNonNull(value);
+    return switch (value) {
+      case PyNone _ -> null;  // JEP converts Java null to Python None
+      case Boolean b -> b;
+      case Long l -> l;
+      case BigInteger big -> big;  // JEP converts BigInteger to a Python int
+      case Double d -> d;
+      case String s -> s;
       case PyForeignObject foreign -> {
         if (foreign.runtime() != runtime) {
           throw new PyRuntimeError("a foreign object can not be passed to another Python runtime");
         }
-        return foreign.pyObject();  // the original Python object, no copy
+        yield foreign.pyObject();  // the original Python object, no copy
       }
-      case PyList<?> list -> {
-        return convertList(runtime, list, memo);
-      }
-      case PyTuple tuple -> {
-        return convertTuple(runtime, tuple, memo);
-      }
-      case PyDict<?, ?> dict -> {
-        return convertDict(runtime, dict, memo);
-      }
+      case PyList<?> list -> convertList(runtime, list, memo);
+      case PyTuple tuple -> convertTuple(runtime, tuple, memo);
+      case PyDict<?, ?> dict -> convertDict(runtime, dict, memo);
       case PyFunction _, PyType _, PyRange _, PySlice _, PyIterator _ ->
           throw new PyTypeError("passing an Orvet '" + value.getClass().getSimpleName()
               + "' to Python is not supported yet");
       default -> throw new PyTypeError("a value of type '" + IntrinsicSupport.typeName(value)
           + "' can not be passed to Python");
-    }
+    };
   }
 
   /// Recursive list conversion; the memo preserves the object identity of containers that

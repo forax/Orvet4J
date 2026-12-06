@@ -496,7 +496,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
     checkOwnerThread();
     drainReferences();
     try {
-      return (Boolean) interpreter.invoke("_orvet_callable", object.pyObject());
+      return (boolean) interpreter.invoke("_orvet_callable", object.pyObject());
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
