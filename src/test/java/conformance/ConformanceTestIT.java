@@ -119,7 +119,7 @@ public final class ConformanceTestIT {
       }
 
       // Capture the result
-      actual = out.toString();
+      actual = out.toString().replace("\r\n", "\n");
     } finally {
       System.setOut(originalOut);
       //System.setErr(originalErr);
