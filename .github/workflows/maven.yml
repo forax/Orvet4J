@@ -42,3 +42,14 @@ jobs:
           mvn -Pupdate-corpus generate-test-resources
           mvn -Pbuild-jep-native package
           mvn -B verify
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: jar-${{ matrix.os }}-java${{ matrix.java }}
+          path: |
+            **/target/*.jar
+            !**/target/original-*.jar
+            !**/target/*-tests.jar
+          if-no-files-found: error
+          retention-days: 14
