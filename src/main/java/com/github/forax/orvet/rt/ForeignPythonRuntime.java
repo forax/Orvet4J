@@ -6,17 +6,20 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import java.io.IOException;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.math.BigInteger;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
+import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import jep.JepConfig;
 import jep.JepException;
 import jep.MainInterpreter;
@@ -42,6 +45,8 @@ import jep.SharedInterpreter;
 /// All the remaining references are closed when the runtime is closed, so no foreign
 /// object can outlive the interpreter that owns it.
 final class ForeignPythonRuntime implements AutoCloseable {
+  private static final Object[] EMPTY_ARGS = new Object[0];
+
   private static final Object LOCK = new Object();
   private static volatile ForeignPythonRuntime instance;
 
@@ -309,7 +314,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
     var lockPath = cache.resolve("download.lock");
     try (var channel = FileChannel.open(lockPath,
         StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-      try (var lock = channel.lock()) {
+      try (var _ = channel.lock()) {
         if (Files.exists(home.resolve("bin")) && Files.exists(home.resolve("lib"))) {
           return home;  // extracted by a concurrent process holding the lock before us
         }
@@ -343,11 +348,11 @@ final class ForeignPythonRuntime implements AutoCloseable {
 
   private static void extractTarGz(Path archive, Path destination) throws IOException {
     var process = new ProcessBuilder("tar", "-xzf", archive.toString(), "-C", destination.toString())
-        .redirectErrorStream(true);
+        .redirectErrorStream(true)
+        .start();
     try {
-      var result = process.start();
-      var output = new String(result.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (result.waitFor() != 0) {
+      var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      if (process.waitFor() != 0) {
         throw new PyRuntimeError("failed to extract " + archive + ": " + output);
       }
     } catch (InterruptedException e) {
@@ -445,22 +450,6 @@ final class ForeignPythonRuntime implements AutoCloseable {
     return runtime == null ? null : runtime.ownerThread;
   }
 
-  /// The JEP interpreter; only for the conversion machinery, never exposed outside the package.
-  SharedInterpreter interpreter() {
-    return interpreter;
-  }
-
-  PyCallable listCallable() {
-    return listCallable;
-  }
-
-  PyCallable dictCallable() {
-    return dictCallable;
-  }
-
-  PyCallable tupleCallable() {
-    return tupleCallable;
-  }
 
   // ---------------------------------------------------------------------------------------------
   // operations, each one verifies the ownership before touching the interpreter
@@ -471,21 +460,21 @@ final class ForeignPythonRuntime implements AutoCloseable {
     drainReferences();
     Objects.requireNonNull(moduleName);
     try {
-      var module = importCallable.callAs(PyObject.class, new Object[] { moduleName });
+      var module = importCallable.callAs(PyObject.class, moduleName);
       return wrap(module);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
-  /// Python attribute lookup on a foreign object; the result goes through [PythonValueConverter].
+  /// Python attribute lookup on a foreign object.
   Object getAttribute(PyForeignObject receiver, String name) {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(name);
     try {
-      var attribute = receiver.pyObject().getAttr(name, PyObject.class);
-      return PythonValueConverter.expose(this, attribute);
+      var value = receiver.pyObject().getAttr(name, PyObject.class);
+      return expose(this, value);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -512,10 +501,10 @@ final class ForeignPythonRuntime implements AutoCloseable {
       var pyCallable = callable.pyObject().as(PyCallable.class);
       var pyArgs = new Object[args.length];
       for (var i = 0; i < args.length; i++) {
-        pyArgs[i] = PythonValueConverter.toPython(this, args[i]);
+        pyArgs[i] = toPython(this, args[i]);
       }
       if (kwargs == null || kwargs.entryCount() == 0) {
-        return PythonValueConverter.expose(this, pyCallable.callAs(PyObject.class, pyArgs));
+        return expose(this, pyCallable.callAs(PyObject.class, pyArgs));
       }
       var keywordMap = new LinkedHashMap<String, Object>();
       for (var i = 0; i < kwargs.entryCount(); i++) {
@@ -527,9 +516,9 @@ final class ForeignPythonRuntime implements AutoCloseable {
           throw new PyTypeError("keyword argument names must be strings, got '" +
               kwargs.keyAt(i) + "'");
         }
-        keywordMap.put(name, PythonValueConverter.toPython(this, kwargs.valueAt(i)));
+        keywordMap.put(name, toPython(this, kwargs.valueAt(i)));
       }
-      return PythonValueConverter.expose(this, pyCallable.callAs(PyObject.class, pyArgs, keywordMap));
+      return expose(this, pyCallable.callAs(PyObject.class, pyArgs, keywordMap));
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -591,6 +580,146 @@ final class ForeignPythonRuntime implements AutoCloseable {
     }
     try {
       interpreter.close();
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CPython -> Orvet
+
+  /// Converts a raw Python object into its Orvet representation.
+  /// see [ForeignPythonRuntime#PRELUDE]
+  private static Object expose(ForeignPythonRuntime runtime, PyObject object) {
+    runtime.checkOwnerThread();
+    try {
+      // `_orvet_classify` returns a (tag, value) tuple; JEP materializes the tuple
+      // as an unmodifiable list. The tag selects the conversion, and the value is
+      // already converted for the primitive tags. For the complex tag the element of
+      // the tuple is NOT used: JEP's default conversions would have materialized
+      // containers as Java collections, so the raw `object` received by this method
+      // is wrapped instead, preserving the reference identity.
+      var tagged = (java.util.List<?>) runtime.interpreter.invoke("_orvet_classify", object);
+      var kind = (String) tagged.get(0);
+      var value = tagged.get(1);
+      return switch (kind) {
+        case "b" -> value;                           // Boolean
+        case "i" -> value;                           // Long
+        case "I" -> new BigInteger((String) value);  // int too large for a long
+        case "d" -> value;                           // Double
+        case "s" -> value;                           // String
+        case "n" -> PyNone.INSTANCE;                 // Python None
+        default -> runtime.wrap(object);             // complex objects stay foreign
+      };
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Orvet -> CPython
+
+  /// Converts an Orvet value into a value passable to CPython through JEP.
+  ///
+  /// Primitives map to their Python equivalents, [PyNone#INSTANCE] maps to Java `null`
+  /// (which JEP converts to Python `None`), containers are converted recursively and a
+  /// [PyForeignObject] is passed back as the original Python object, without copying.
+  private static Object toPython(ForeignPythonRuntime runtime, Object value) {
+    return toPython(runtime, value, new IdentityHashMap<>());
+  }
+
+  private static Object toPython(ForeignPythonRuntime runtime, Object value,
+                                 IdentityHashMap<Object, Object> memo) {
+    Objects.requireNonNull(value);
+    return switch (value) {
+      case PyNone _ -> null;  // JEP converts Java null to Python None
+      case Boolean b -> b;
+      case Long l -> l;
+      case BigInteger big -> big;  // JEP converts BigInteger to a Python int
+      case Double d -> d;
+      case String s -> s;
+      case PyForeignObject foreign -> {
+        if (foreign.runtime() != runtime) {
+          throw new PyRuntimeError("a foreign object can not be passed to another Python runtime");
+        }
+        yield foreign.pyObject();  // the original Python object, no copy
+      }
+      case PyList<?> list -> convertList(runtime, list, memo);
+      case PyTuple tuple -> convertTuple(runtime, tuple, memo);
+      case PyDict<?, ?> dict -> convertDict(runtime, dict, memo);
+      case PyFunction _, PyType _, PyRange _, PySlice _, PyIterator _ ->
+          throw new PyTypeError("passing an Orvet '" + value.getClass().getSimpleName()
+              + "' to Python is not supported yet");
+      default -> throw new PyTypeError("a value of type '" + IntrinsicSupport.typeName(value)
+          + "' can not be passed to Python");
+    };
+  }
+
+  /// Recursive list conversion; the memo preserves the object identity of containers that
+  /// appear several times, and a placeholder registered before the elements are converted
+  /// terminates cycles without infinite recursion.
+  private static PyObject convertList(ForeignPythonRuntime runtime, PyList<?> list,
+                                      IdentityHashMap<Object, Object> memo) {
+    var cached = memo.get(list);
+    if (cached instanceof PyObject pyObject) {
+      return pyObject;
+    }
+    try {
+      // create the python list first, so cycles can refer to it while it is being filled
+      var pyObject = runtime.listCallable.callAs(PyObject.class, EMPTY_ARGS);
+      memo.put(list, pyObject);
+      var append = pyObject.getAttr("append", PyCallable.class);
+      for (var i = 0; i < list.size(); i++) {
+        append.callAs(PyObject.class, new Object[] { toPython(runtime, list.get(i), memo) });
+      }
+      return pyObject;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// A tuple can not participate in a cycle through itself (it is immutable), so its elements
+  /// are converted eagerly and the tuple is built in one call; the memo keeps the identity
+  /// of tuples appearing several times.
+  private static PyObject convertTuple(ForeignPythonRuntime runtime, PyTuple tuple,
+                                       IdentityHashMap<Object, Object> memo) {
+    var cached = memo.get(tuple);
+    if (cached instanceof PyObject pyObject) {
+      return pyObject;
+    }
+    try {
+      var elements = new ArrayList<Object>(tuple.size());
+      for (var i = 0; i < tuple.size(); i++) {
+        elements.add(toPython(runtime, tuple.get(i), memo));
+      }
+      var pyObject = runtime.tupleCallable.callAs(PyObject.class, new Object[] { elements });
+      memo.put(tuple, pyObject);
+      return pyObject;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  private static PyObject convertDict(ForeignPythonRuntime runtime, PyDict<?, ?> dict,
+                                      IdentityHashMap<Object, Object> memo) {
+    var cached = memo.get(dict);
+    if (cached instanceof PyObject pyObject) {
+      return pyObject;
+    }
+    try {
+      // create the python dict first, so cycles can refer to it while it is being filled
+      var pyObject = runtime.dictCallable.callAs(PyObject.class, EMPTY_ARGS);
+      memo.put(dict, pyObject);
+      var setItem = pyObject.getAttr("__setitem__", PyCallable.class);
+      for (var i = 0; i < dict.entryCount(); i++) {
+        if (!dict.isLive(i)) {
+          continue;
+        }
+        setItem.callAs(PyObject.class, new Object[] {
+            toPython(runtime, dict.keyAt(i), memo),
+            toPython(runtime, dict.valueAt(i), memo) });
+      }
+      return pyObject;
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
