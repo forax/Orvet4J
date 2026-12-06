@@ -40,4 +40,5 @@ jobs:
       - name: Build
         run: |
           mvn -Pupdate-corpus generate-test-resources
+          mvn -Pbuild-jep-native package
           mvn -B verify
