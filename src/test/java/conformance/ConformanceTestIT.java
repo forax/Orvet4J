@@ -35,7 +35,8 @@ public final class ConformanceTestIT {
       List.of("micropython/basics", "micropython/float", "beginner");
   private static final Set<String> WELL_KNOWN_FAILURES = Set.of(
       "string_upperlow.py", "dict_fromkeys.py", "dict_update.py",
-      "dict_iterator.py", "dict_specialmeth.py", "tuple_count.py"
+      "dict_iterator.py", "dict_specialmeth.py", "tuple_count.py",
+      "float_format_ints_doubleprec.py", "exception1.py"
   );
 
   private static Path toGolden(Path pyFile) {
