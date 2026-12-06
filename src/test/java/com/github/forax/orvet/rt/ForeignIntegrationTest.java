@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// of the integration design (imports, attribute access, lazy callable adaptation,
 /// invocation, conversions, exceptions, thread ownership and reference lifetime).
 ///
-/// The tests require a CPython distribution and a libjep.so built against it, configured
+/// The tests require a CPython distribution and a libjep native library built against it, configured
 /// through the system properties `orvet.python.home` and `orvet.jep.library.path` (or the
 /// environment variables `ORVET_PYTHON_HOME` and `ORVET_JEP_LIBRARY`); they are skipped
 /// when neither is provided.

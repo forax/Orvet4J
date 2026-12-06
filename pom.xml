@@ -21,8 +21,8 @@
         <python.platform>aarch64-apple-darwin</python.platform>
 
         <!-- Java Embedded Python: the Java API comes from Maven, the native library
-             (libjep.so) is built against the CPython distribution above and shipped
-             as a resource under src/main/resources/native/&lt;os&gt;-&lt;arch&gt;/ -->
+             (libjep.so, libjep.dylib on macOS) is built against the CPython distribution
+             above and shipped as a resource under src/main/resources/native/&lt;os&gt;-&lt;arch&gt;/ -->
     </properties>
 
     <dependencies>
@@ -235,7 +235,8 @@
         </profile>
 
         <!-- (Re)builds the JEP native library for the current platform and installs it
-             into src/main/resources/native/<platform>/libjep.so, then packages it in the
+             into src/main/resources/native/<platform>/libjep.so (libjep.dylib),
+             then packages it in the
              jar. Runs scripts/build-jep-native.sh, which requires a JDK, a C compiler
              (gcc on Linux, clang via the Xcode Command Line Tools on macOS) and network
              access to download the CPython distribution and the JEP sources.

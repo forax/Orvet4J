@@ -3,9 +3,9 @@
 #
 # The JEP native library must be built against the exact CPython distribution that
 # Orvet ships: the same version, ABI and shared libpython library. The result is copied
-# into src/main/resources/native/<platform>/libjep.so (the file keeps the .so name even
-# on macOS) so it is bundled in the application jar and extracted into the runtime cache
-# by ForeignPythonRuntime.
+# into src/main/resources/native/<platform>/libjep.so (libjep.dylib on macOS) so it is
+# bundled in the application jar and extracted into the runtime cache by
+# ForeignPythonRuntime.
 #
 # Usage:
 #   scripts/build-jep-native.sh [python-version] [python-release] [platform-tag]
@@ -135,10 +135,14 @@ if [ -z "$LIBJEP" ]; then
   exit 1
 fi
 mkdir -p "$NATIVE_DIR"
-# the resource is always named libjep.so, even on macOS, to match ForeignPythonRuntime
-cp "$LIBJEP" "$NATIVE_DIR/libjep.so"
+# the resource is named libjep.dylib on macOS, libjep.so elsewhere, to match ForeignPythonRuntime
+LIBJEP_RESOURCE=libjep.so
+if [ "$IS_MACOS" = 1 ]; then
+  LIBJEP_RESOURCE=libjep.dylib
+fi
+cp "$LIBJEP" "$NATIVE_DIR/$LIBJEP_RESOURCE"
 # '/.' copies the content of the package, not the directory itself (BSD cp semantics)
 cp -R "$WORK/jep/src/main/python/jep/." "$PROJECT_ROOT/src/main/resources/native/jep-python/"
 
-echo "==> Done: $NATIVE_DIR/libjep.so"
+echo "==> Done: $NATIVE_DIR/$LIBJEP_RESOURCE"
 echo "    rebuild the application jar with: mvn package"

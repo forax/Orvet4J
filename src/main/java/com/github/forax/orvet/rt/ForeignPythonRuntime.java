@@ -80,8 +80,8 @@ final class ForeignPythonRuntime implements AutoCloseable {
   // ---------------------------------------------------------------------------------------------
   // configuration: CPython distribution and JEP native library resolution
 
-  /// CPython distribution coordinates (python-build-standalone); libjep.so must be
-  /// built against the exact same CPython version.
+  /// CPython distribution coordinates (python-build-standalone);
+  /// the libjep native library must be built against the exact same CPython version.
   private static final String PYTHON_VERSION = "3.14.10";
   private static final String PYTHON_RELEASE = "20261110";
   private static final String PYTHON_BASE_URL =
@@ -90,7 +90,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
 
   /// System property: directory of a pre-installed CPython distribution (with a shared libpython).
   private static final String PROPERTY_PYTHON_HOME = "orvet.python.home";
-  /// System property: path of the libjep.so native library to use.
+  /// System property: path of the libjep native library to use.
   private static final String PROPERTY_JEP_LIBRARY = "orvet.jep.library.path";
   /// System property: extra entries appended to sys.path, separated by the path separator.
   private static final String PROPERTY_PYTHON_PATH = "orvet.python.path";
@@ -389,9 +389,13 @@ final class ForeignPythonRuntime implements AutoCloseable {
       }
       return library;
     }
-    var resource = "/native/" + PLATFORM + "/libjep.so";
+    var resource = "/native/" + PLATFORM + "/" + jepLibraryName();
     var cache = cacheRoot().resolve("jep").resolve(JEP_VERSION).resolve(PLATFORM);
-    return extractResource(resource, cache.resolve("libjep.so"));
+    return extractResource(resource, cache.resolve(jepLibraryName()));
+  }
+
+  private static String jepLibraryName() {
+    return OS.equals("macos") ? "libjep.dylib" : "libjep.so";
   }
 
   /// The JEP Python package (its `import jep` support files), extracted into a `jep`
@@ -416,7 +420,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
     try (var input = ForeignPythonRuntime.class.getResourceAsStream(resource)) {
       if (input == null) {
         throw new UnimplementedFeatureError("the resource '" + resource + "' is missing from the application jar; "
-            + "set the system property '" + PROPERTY_JEP_LIBRARY + "' to point to a libjep.so built for " + PLATFORM);
+            + "set the system property '" + PROPERTY_JEP_LIBRARY + "' to point to a libjep native library built for " + PLATFORM);
       }
       Files.createDirectories(destination.getParent());
       Files.copy(input, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

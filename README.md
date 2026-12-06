@@ -125,7 +125,7 @@ using [JEP](https://ninia.github.io/jep/) (Java Embedded Python) as the bridge.
 
 Currently, orvet comes with a bundled CPython native library for Linux x86_64 only.
 
-The JEP native library (`libjep.so`) must be built against the exact CPython distribution that is shipped; the
+The JEP native library (`libjep.so`, `libjep.dylib` on macOS) must be built against the exact CPython distribution that is shipped; the
 build for Linux x86_64 is bundled in the jar under `native/linux-x86_64/` and extracted
 into the cache directory at runtime. [docs/build-jep-native.sh](scripts/build-jep-native.sh)
 rebuilds it against a new CPython distribution, and the foreign integration tests
@@ -136,7 +136,7 @@ rebuilds it against a new CPython distribution, and the foreign integration test
 | System property (or environment variable) | Meaning |
 |---|---|
 | `orvet.python.home` / `ORVET_PYTHON_HOME` | Directory of a CPython distribution that contains a shared libpython library; when unset, a python-build-standalone distribution is downloaded and extracted into the cache |
-| `orvet.jep.library.path` / `ORVET_JEP_LIBRARY` | Path of the `libjep.so` native library; when unset, the one bundled in the application jar for the current platform is used |
+| `orvet.jep.library.path` / `ORVET_JEP_LIBRARY` | Path of the `libjep.so`/`libjep.dylib` native library; when unset, the one bundled in the application jar for the current platform is used |
 | `orvet.python.path` | Extra entries appended to `sys.path`, separated by the path separator |
 | `orvet.cache.dir` | Base directory of the runtime cache (default `~/.cache/orvet4j`) |
 
