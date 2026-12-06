@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.presentation.UnicodeRepresentation.UNICODE_REPRESENTATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /// failsafe maven plugin is not yet activate on this repository
@@ -119,7 +121,7 @@ public final class ConformanceTestIT {
       }
 
       // Capture the result
-      actual = out.toString().replace("\r\n", "\n");
+      actual = out.toString();
     } finally {
       System.setOut(originalOut);
       //System.setErr(originalErr);
@@ -127,8 +129,14 @@ public final class ConformanceTestIT {
 
     // 4. Compare
     try {
-      assertEquals(goldenSource, actual,
-          "Output mismatch for " + pyFile.getFileName());
+      //assertEquals(goldenSource, actual,
+      //    "Output mismatch for " + pyFile.getFileName());
+
+      assertThat(actual)
+          .as("Output for " + pyFile.getFileName())
+          .withRepresentation(UNICODE_REPRESENTATION)
+          .isEqualTo(goldenSource);
+
     } catch (Throwable e) {
       if (WELL_KNOWN_FAILURES.contains(pyFile.getFileName().toString())) {
         Assumptions.assumeTrue(false, "WELL KNOWN FAILURE:\n" + e.getMessage());
