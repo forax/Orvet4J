@@ -129,14 +129,8 @@ public final class ConformanceTestIT {
 
     // 4. Compare
     try {
-      //assertEquals(goldenSource, actual,
-      //    "Output mismatch for " + pyFile.getFileName());
-
-      assertThat(actual)
-          .as("Output for " + pyFile.getFileName())
-          .withRepresentation(UNICODE_REPRESENTATION)
-          .isEqualTo(goldenSource);
-
+      assertEquals(goldenSource, actual,
+          "Output mismatch for " + pyFile.getFileName());
     } catch (Throwable e) {
       if (WELL_KNOWN_FAILURES.contains(pyFile.getFileName().toString())) {
         Assumptions.assumeTrue(false, "WELL KNOWN FAILURE:\n" + e.getMessage());
