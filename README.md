@@ -129,7 +129,7 @@ The JEP native library (`libjep.so`, `libjep.dylib` on macOS) must be built agai
 build for Linux x86_64 is bundled in the jar under `native/linux-x86_64/` and extracted
 into the cache directory at runtime. [docs/build-jep-native.sh](scripts/build-jep-native.sh)
 rebuilds it against a new CPython distribution, and the foreign integration tests
-(`ForeignIntegrationTest`) run when `orvet.python.home` is configured.
+(`ForeignPythonRuntimeTest`) run when `orvet.python.home` is configured.
 
 ### Configuring the foreign runtime
 

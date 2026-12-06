@@ -334,7 +334,7 @@ package and never escape through the public API.
 - Supported operations: import (`import module [as alias]`), attribute reads (descriptors and module `__getattr__` included), lazy callable adaptation, foreign invocation with positional/keyword arguments, primitive argument/result conversion and recursive container conversion. Foreign method calls reuse generic attribute access plus the ordinary call machinery.
 - Not yet wired: foreign item access, iteration, operators, equality, `str`/`repr`, attribute stores/deletions, `from ... import ...`, relative imports, Orvet callbacks passed to CPython, one runtime per owner thread.
 - The interpreter configuration is process-wide: the first importing script's directory is registered in `sys.path` for the JVM lifetime; a runtime re-created after a close reuses the loaded native library and CPython main interpreter.
-- `ForeignIntegrationTest` covers the integration end to end and is skipped when `orvet.python.home` (or `ORVET_PYTHON_HOME`) is not configured.
+- `ForeignPythonRuntimeTest` covers the integration end to end and is skipped when `orvet.python.home` (or `ORVET_PYTHON_HOME`) is not configured.
 
 ## 9. Tests and verification
 
