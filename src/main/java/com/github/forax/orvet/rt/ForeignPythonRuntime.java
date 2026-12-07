@@ -197,6 +197,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
     try {
       // 1. Resolve the CPython distribution for this OS/architecture (extract/download if needed).
       var pythonHome = resolvePythonHome();
+
       // 2. Locate the CPython shared library and the JEP native library.
       var libPython = locateLibPython(pythonHome);
       var libJep = resolveJepLibrary();
