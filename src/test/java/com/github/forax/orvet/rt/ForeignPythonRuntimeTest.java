@@ -380,7 +380,7 @@ public final class ForeignPythonRuntimeTest {
 
   private static void createGarbage(ModuleContext unused) {
     for (var i = 0; i < 100; i++) {
-      Object ignored = runtime().importModule("mymodule");
+      var ignored = runtime().importModule("mymodule");
       assert ignored != null;
     }
   }
