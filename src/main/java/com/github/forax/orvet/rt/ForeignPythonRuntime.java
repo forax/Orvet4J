@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.math.BigInteger;
+import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -336,7 +337,8 @@ final class ForeignPythonRuntime implements AutoCloseable {
   }
 
   private static void download(String url, Path destination) throws IOException {
-    try (var stream = new java.net.URL(url).openStream();
+    var uri = URI.create(url);
+    try (var stream = uri.toURL().openStream();
          var output = Files.newOutputStream(destination, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
       stream.transferTo(output);
     } catch (IOException e) {
