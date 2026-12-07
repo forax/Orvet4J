@@ -20,7 +20,6 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodTooLargeException;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
-import org.openjdk.jmh.annotations.Param;
 
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
