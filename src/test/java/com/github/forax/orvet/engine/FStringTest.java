@@ -5,8 +5,10 @@ import com.github.forax.orvet.ast.SyntaxErrorException;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
+import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -26,17 +28,16 @@ public final class FStringTest {
     return context;
   }
 
-  private static Object eval(String source, String global) {
-    return run(source).getGlobal(global);
-  }
-
   private static String evalString(String source) {
-    return (String) eval(source, "result");
+    return (String) run(source).getGlobal("result");
   }
 
   private static String fields(int from, int to) {
-    return IntStream.rangeClosed(from, to).mapToObj(i -> "{" + i + "}").collect(Collectors.joining());
+    return IntStream.rangeClosed(from, to)
+        .mapToObj(i -> "{" + i + "}")
+        .collect(Collectors.joining());
   }
+
 
   @Nested
   public final class Interpolation {
@@ -148,6 +149,94 @@ public final class FStringTest {
   }
 
   @Nested
+  public final class ExpressionsInsideFields {
+    @Test
+    public void dictDisplayAndSubscriptInsideField() {
+      // the '{' of a dict display must not be confused with the field braces and the ':'
+      // of a key/value pair must not start a format specification
+      assertEquals("1", evalString("result = f'{ {\"a\": 1}[\"a\"] }'"));
+      assertEquals("{'a': 1}", evalString("result = f'{ {\"a\": 1} }'"));
+      assertEquals("{}", evalString("result = f'{ {} }'"));
+      assertEquals("20", evalString("result = f'{ {\"k\": [10, 20]}[\"k\"][1] }'"));
+    }
+
+    @Test
+    public void dictDisplayWithTupleKeyAndSubscriptInsideField() {
+      assertEquals("v", evalString("result = f'{ {(1, 2): \"v\"}[(1, 2)] }'"));
+    }
+
+    @Test
+    public void sameQuoteNestingInsideField() {
+      // PEP 701: the expression is tokenized in normal mode, so it can reuse the quote
+      // character of the enclosing f-string
+      assertEquals("v", evalString("""
+          d = {"k": "v"}
+          result = f"{d["k"]}"
+          """));
+      assertEquals("v", evalString("""
+          d = {'k': 'v'}
+          result = f'{d['k']}'
+          """));
+      assertEquals("7", evalString("""
+          d = {"k": {"in": 7}}
+          result = f"{d["k"]["in"]}"
+          """));
+    }
+
+    @Test
+    public void sameQuoteNestingInsideFormatSpecification() {
+      assertEquals("    42", evalString("""
+          keys = {"w": 6}
+          result = f"{42:{keys["w"]}}"
+          """));
+    }
+
+    @Test
+    public void backslashInsideFieldExpression() {
+      // PEP 701: backslashes are allowed inside the expression of a replacement field
+      assertEquals("\n", evalString("result = f\"{'\\n'}\""));
+      assertEquals("['a', 'b']", evalString("result = f\"{'a\\tb'.split()}\""));
+    }
+
+    @Test
+    public void multilineExpressionInsideTripleQuotedFString() {
+      // PEP 701: the expression of a replacement field may span several lines
+      assertEquals("\n3\n", evalString("""
+          result = f\"""
+          {
+            1 +
+            2
+          }
+          \"""
+          """));
+      assertEquals("3", evalString("""
+          def add(a, b):
+              return a + b
+          result = f\"""{
+              add(1,
+                  2)
+          }\"""
+          """));
+    }
+
+    @Test
+    public void multilineExpressionInsideSingleQuotedFString() {
+      assertEquals("3", evalString("result = f'{1 +\n2}'"));
+    }
+
+    @Test
+    public void tupleExpressionInsideField() {
+      // a field accepts star_expressions, so a tuple display is formatted with its repr,
+      // like CPython
+      assertEquals("(1, 2)", evalString("a = 1\nb = 2\nresult = f'{a, b}'"));
+      assertEquals("(1,)", evalString("a = 1\nresult = f'{a,}'"));
+      assertEquals("(1, 2)", evalString("result = f'{(1, 2)}'"));
+      assertEquals("()", evalString("result = f'{()}'"));
+      assertEquals("('x', None)", evalString("a = 'x'\nresult = f'{a, None}'"));
+    }
+  }
+
+  @Nested
   public final class Conversions {
     @Test
     public void conversionCharacters() {
@@ -179,6 +268,15 @@ public final class FStringTest {
     @Test
     public void invalidConversionCharacterIsRejected() {
       assertThrows(SyntaxErrorException.class, () -> run("result = f'{42!q}'"));
+    }
+
+    @Test
+    public void conversionWithNestedFormatSpecification() {
+      assertEquals("  'hi'  ", evalString("""
+          x = 'hi'
+          w = 8
+          result = f'{x!r:^{w}}'
+          """));
     }
   }
 
@@ -292,6 +390,86 @@ public final class FStringTest {
           """);
       assertEquals("probe(7)=7", context.getGlobal("result"));
       assertEquals(1, ((PyList<?>) context.getGlobal("seen")).size());
+    }
+
+    @Test
+    public void debugWithExplicitConversionAndNestedFormatSpecification() {
+      // the debug prefix is concatenated with the converted value formatted by the nested
+      // specification; with a specification, the explicit conversion still applies
+      assertEquals("x=   'hi'   ", evalString("""
+          x = 'hi'
+          w = 10
+          result = f'{x=!r:^{w}}'
+          """));
+      assertEquals("x=   42   ", evalString("""
+          x = 42
+          w = 8
+          result = f'{x=:^{w}}'
+          """));
+    }
+  }
+
+  @Nested
+  public final class EvaluationOrder {
+    @Test
+    public void exceptionFromLaterFieldAfterEarlierFieldsAreEvaluated() {
+      // the fields are evaluated left to right and the exception propagates as soon as a
+      // field fails, so the side effects of the earlier fields are visible
+      var context = new ModuleContext();
+      assertThrows(PyNameError.class, () -> Engine.run(context, """
+          seen = []
+          def probe(v):
+              seen.append(v)
+              return v
+          result = f'{probe(1)} {probe(2)} {missing}'
+          """));
+      var seen = (PyList<?>) context.getGlobal("seen");
+      assertEquals(2, seen.size());
+      assertEquals(1L, seen.get(0));
+      assertEquals(2L, seen.get(1));
+    }
+
+    @Test
+    public void exceptionFromLaterFieldIsZeroDivision() {
+      var context = new ModuleContext();
+      assertThrows(PyZeroDivisionError.class, () -> Engine.run(context, """
+          seen = []
+          def probe(v):
+              seen.append(v)
+              return v
+          result = f'{probe(1)} {1/0}'
+          """));
+      var seen = (PyList<?>) context.getGlobal("seen");
+      assertEquals(1, seen.size());
+      assertEquals(1L, seen.get(0));
+    }
+
+    @Test
+    public void exceptionFromFirstFieldSkipsLaterFields() {
+      var context = new ModuleContext();
+      assertThrows(PyNameError.class, () -> Engine.run(context, """
+          seen = []
+          def probe(v):
+              seen.append(v)
+              return v
+          result = f'{missing} {probe(1)}'
+          """));
+      assertEquals(0, ((PyList<?>) context.getGlobal("seen")).size());
+    }
+
+    @Test
+    public void exceptionFromNestedFormatSpecificationAfterMainExpressionIsEvaluated() {
+      var context = new ModuleContext();
+      assertThrows(PyNameError.class, () -> Engine.run(context, """
+          seen = []
+          def probe(v):
+              seen.append(v)
+              return v
+          result = f'{probe(7):{missing}}'
+          """));
+      var seen = (PyList<?>) context.getGlobal("seen");
+      assertEquals(1, seen.size());
+      assertEquals(7L, seen.get(0));
     }
   }
 
