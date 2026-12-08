@@ -131,12 +131,14 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.With_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Yield_exprContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Yield_stmtContext;
 import org.antlr.v4.runtime.BaseErrorListener;
+import org.antlr.v4.runtime.CharStream;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.RecognitionException;
 import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.misc.Interval;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
 
@@ -154,16 +156,17 @@ import java.util.Optional;
  * be silently accepted.
  */
 public final class ASTBuilder {
-  private final String source;
+  private final CharStream input;
   private boolean inFunction;
   private int loopDepth;
 
-  private ASTBuilder(String source) {
-    this.source = source;
+  private ASTBuilder(CharStream input) {
+    this.input = input;
   }
 
   public static Script createScript(String source) {
-    var lexer = new PythonLexer(CharStreams.fromString(source));
+    var input = CharStreams.fromString(source);
+    var lexer = new PythonLexer(input);
     lexer.removeErrorListeners();
     var throwingErrorListener = new ThrowingErrorListener();
     lexer.addErrorListener(throwingErrorListener);
@@ -171,7 +174,7 @@ public final class ASTBuilder {
     parser.removeErrorListeners();
     parser.addErrorListener(throwingErrorListener);
     var tree = parser.file_input();
-    return new Script(new ASTBuilder(source).fileInput(tree));
+    return new Script(new ASTBuilder(input).fileInput(tree));
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -1093,10 +1096,10 @@ public final class ASTBuilder {
       if (child instanceof TerminalNode terminal && terminal.getText().equals("=")) {
         var start = ctx.getStart().getStopIndex() + 1;
         var end = terminal.getSymbol().getStopIndex() + 1;
-        while (end < source.length() && isSpace(source.charAt(end))) {
+        while (end < input.size() && isSpace(input.getText(Interval.of(end, end)).charAt(0))) {
           end++;
         }
-        debugPrefix = source.substring(start, end);
+        debugPrefix = input.getText(Interval.of(start, end - 1));
         break;
       }
     }

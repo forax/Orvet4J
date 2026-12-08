@@ -588,6 +588,9 @@ public final class ASTBuilderTest {
     @Test
     public void fStringDebugFields() {
       assertAst("x = f'{v=}'\n", "(block (assign [x] (fstring [(field 'v=' v !r)])))");
+      assertAst("s = \"😀\"\nf'{v=}'\n",
+          "(block (assign [s] '😀') (expr (fstring [(field 'v=' v !r)])))");
+      assertAst("x = f'😀{v =  }'\n", "(block (assign [x] (fstring ['😀' (field 'v =  ' v !r)])))");
       assertAst("x = f'{ v = }'\n", "(block (assign [x] (fstring [(field ' v = ' v !r)])))");
       assertAst("x = f'{v =  }'\n", "(block (assign [x] (fstring [(field 'v =  ' v !r)])))");
       assertAst("x = f'{v=!r}'\n", "(block (assign [x] (fstring [(field 'v=' v !r)])))");
