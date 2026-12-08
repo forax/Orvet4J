@@ -3,6 +3,7 @@ package com.github.forax.orvet.engine;
 import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.rt.Dictionary;
+import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.RT;
 
@@ -10,6 +11,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.nio.file.Path;
 import java.util.Objects;
 
 /// Facade: source -> AST -> `Script_<n>` class -> run `__main__`.
@@ -33,24 +35,49 @@ public final class Engine {
     }
   }
 
-  /// Runs a program and returns its module, whose globals can then be inspected.
+  /// Runs a program without a script directory, so no user directory is added to the
+  /// Python import paths.
   public static void run(ModuleContext context, String source) {
     Objects.requireNonNull(context);
     Objects.requireNonNull(source);
     var script = ASTBuilder.createScript(source);
-    run(context, script);
+    runScript(context, null, script);
   }
 
   public static void run(ModuleContext context, Script script) {
     Objects.requireNonNull(context);
     Objects.requireNonNull(script);
-    var main = compile(context, script);
-    try {
-      main.invokeExact();
-    } catch(RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable e) {
-      throw new UndeclaredThrowableException(e);
-    }
+    runScript(context, null, script);
+  }
+
+  /// Runs a program whose script directory is added to the Python import paths and returns
+  /// its module, whose globals can then be inspected. CPython objects seen during the
+  /// execution are closed when it ends, so only the Orvet values of the module remain usable.
+  public static void run(ModuleContext context, Path scriptDirectory, String source) {
+    Objects.requireNonNull(context);
+    Objects.requireNonNull(scriptDirectory);
+    Objects.requireNonNull(source);
+    var script = ASTBuilder.createScript(source);
+    run(context, scriptDirectory, script);
+  }
+
+  public static void run(ModuleContext context, Path scriptDirectory, Script script) {
+    Objects.requireNonNull(context);
+    Objects.requireNonNull(scriptDirectory);
+    Objects.requireNonNull(script);
+    runScript(context, scriptDirectory, script);
+  }
+
+  private static void runScript(ModuleContext context, Path scriptDirectory, Script script) {
+    ForeignPythonRuntimeContext.inScope(scriptDirectory, () -> {
+      var main = compile(context, script);
+      try {
+        main.invokeExact();
+      } catch (RuntimeException | Error e) {
+        throw e;
+      } catch (Throwable e) {
+        throw new UndeclaredThrowableException(e);
+      }
+    });
   }
 }

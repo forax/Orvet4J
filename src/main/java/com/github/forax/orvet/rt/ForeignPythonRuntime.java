@@ -14,10 +14,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
@@ -27,64 +29,29 @@ import jep.MainInterpreter;
 import jep.PyConfig;
 import jep.python.PyObject;
 import jep.python.PyCallable;
-import jep.SharedInterpreter;
+import jep.SubInterpreter;
 
-/// Owner of the lazily initialized CPython interpreter, accessed through JEP.
+/// Owner of one CPython sub-interpreter, accessed through JEP.
 ///
-/// The runtime is initialized on the first import that requires CPython. The Java thread
-/// that performs the initialization becomes the _owner thread_: every operation
-/// involving a foreign Python object must be executed from that thread, otherwise a
-/// [PyRuntimeError] is raised immediately. There is no executor, no thread switching
-/// and no automatic thread attachment.
-///
-/// For the initial implementation, one runtime is shared by all the Orvet executions
-/// running in the JVM. A future implementation may support one runtime per owner thread.
+/// The process-wide CPython and JEP configuration (the distribution resolution, the native
+/// libraries and the interpreter parameters) is done once by the static initializer. Each
+/// [ForeignPythonRuntimeContext] creates its own runtime, lazily on the first import that
+/// requires CPython; the runtime creates one [SubInterpreter] and becomes unusable when the
+/// execution scope ends. The Java thread that creates the runtime is its _owner thread_:
+/// every operation involving a foreign Python object must be executed from that thread,
+/// otherwise a [PyRuntimeError] is raised immediately. There is no executor, no thread
+/// switching and no automatic thread attachment.
 ///
 /// The runtime also owns the lifetime of the foreign Python references: every [PyObject]
 /// handed to a [PyForeignObject] is tracked with a weak reference, and the references
 /// whose wrapper has become unreachable are closed during owner-thread operations.
 /// All the remaining references are closed when the runtime is closed, so no foreign
 /// object can outlive the interpreter that owns it.
-final class ForeignPythonRuntime implements AutoCloseable {
+final class ForeignPythonRuntime {
   private static final Object[] EMPTY_ARGS = new Object[0];
 
-  private static final Object LOCK = new Object();
-  private static volatile ForeignPythonRuntime instance;
-
-  /// Returns the shared runtime, initializing CPython if this is the first use.
-  /// The thread that wins the initialization becomes the owner thread; subsequent
-  /// operations from other threads fail the ownership check.
-  static ForeignPythonRuntime getInstance(Path scriptDirectory) {
-    var runtime = instance;
-    if (runtime != null) {
-      runtime.checkOwnerThread();
-      return runtime;
-    }
-    synchronized (LOCK) {
-      runtime = instance;
-      if (runtime == null) {
-        instance = runtime = ForeignPythonRuntime.create(scriptDirectory);
-      }
-      return runtime;
-    }
-  }
-
-  /// True if the runtime has been initialized; does not initialize CPython.
-  static boolean isInitialized() {
-    return instance != null;
-  }
-
-  /// For tests only: drops the shared runtime if it was closed, so another one can be created.
-  static void forgetClosedInstance(ForeignPythonRuntime closed) {
-    synchronized (LOCK) {
-      if (instance == closed) {
-        instance = null;
-      }
-    }
-  }
-
   // ---------------------------------------------------------------------------------------------
-  // configuration: CPython distribution and JEP native library resolution
+  // process-wide initialization: CPython distribution and JEP native library resolution
 
   /// CPython distribution coordinates (python-build-standalone);
   /// the libjep native library must be built against the exact same CPython version.
@@ -104,6 +71,37 @@ final class ForeignPythonRuntime implements AutoCloseable {
   private static final String OS = os();
   private static final String ARCH = arch();
   private static final String PLATFORM = OS + "-" + ARCH;
+
+  /// The parent directory of the JEP Python package (its `import jep` support files),
+  /// resolved once by the static initializer and added to the import paths of every runtime.
+  private static final Path JEP_PYTHON_PACKAGE;
+
+  static {
+    try {
+      // 1. Resolve the CPython distribution for this OS/architecture (extract/download if needed).
+      var pythonHome = resolvePythonHome();
+      // 2. Locate the CPython shared library, the JEP native library and the JEP Python package.
+      var libPython = locateLibPython(pythonHome);
+      var libJep = resolveJepLibrary();
+      var jepPythonPackage = resolveJepPythonPackage();
+
+      // 3. Load the CPython shared library.
+      //    Loading libpython first satisfies the dynamic dependency of libjep without
+      //    requiring LD_LIBRARY_PATH to be configured by the launcher.
+      System.load(libPython.toAbsolutePath().toString());
+
+      // 4. Configure the JEP native library and CPython's home and standard library
+      //    locations. Both settings are process-wide and can only be applied before the
+      //    first interpreter initialization; a configuration that does not match the one
+      //    already applied in this JVM fails instead of being silently ignored.
+      MainInterpreter.setJepLibraryPath(libJep.toAbsolutePath().toString());
+      MainInterpreter.setInitParams(PyConfig.python().setHome(pythonHome.toAbsolutePath().toString()));
+
+      JEP_PYTHON_PACKAGE = jepPythonPackage;
+    } catch (IOException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
 
   private static String os() {
     var name = System.getProperty("os.name").toLowerCase();
@@ -148,7 +146,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
   }
 
   private final Thread ownerThread;
-  private final SharedInterpreter interpreter;
+  private final SubInterpreter interpreter;
   private final PyCallable importCallable;
   private final PyCallable listCallable;
   private final PyCallable dictCallable;
@@ -158,9 +156,9 @@ final class ForeignPythonRuntime implements AutoCloseable {
   /// become unreachable are drained (and their Python reference closed) during owner-thread
   /// operations. The entry holds the JEP object strongly, so it stays closeable until drained.
   private final ReferenceQueue<PyForeignObject> referenceQueue;
-  private final ArrayList<WrapperReference> references;
+  private final Set<WrapperReference> references;
 
-  private ForeignPythonRuntime(SharedInterpreter interpreter, PyCallable importCallable, PyCallable listCallable, PyCallable dictCallable, PyCallable tupleCallable) {
+  private ForeignPythonRuntime(SubInterpreter interpreter, PyCallable importCallable, PyCallable listCallable, PyCallable dictCallable, PyCallable tupleCallable) {
     this.interpreter = interpreter;
     this.importCallable = importCallable;
     this.listCallable = listCallable;
@@ -168,7 +166,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
     this.tupleCallable = tupleCallable;
     this.ownerThread = Thread.currentThread();
     this.referenceQueue = new ReferenceQueue<>();
-    this.references = new ArrayList<>();
+    this.references = Collections.<WrapperReference>newSetFromMap(new IdentityHashMap<>());
     super();
   }
 
@@ -193,87 +191,46 @@ final class ForeignPythonRuntime implements AutoCloseable {
           return callable(o)
       """;
 
-  private static ForeignPythonRuntime create(Path scriptDirectory) {
+  /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
+  /// thread. The process-wide configuration was already done by the static initializer,
+  /// so creating a runtime only starts one interpreter.
+  public static ForeignPythonRuntime create(Path scriptDirectory) {
+    // 1. Compute the Python import paths: the JEP Python package, the directory of the
+    //    script, if any, and the entries of the user-provided `orvet.python.path`.
+    var includePaths = new ArrayList<String>();
+    includePaths.add(JEP_PYTHON_PACKAGE.toString());
+    if (scriptDirectory != null) {
+      includePaths.add(scriptDirectory.toAbsolutePath().toString());
+    }
+    var userPaths = System.getProperty(PROPERTY_PYTHON_PATH);
+    if (userPaths != null && !userPaths.isEmpty()) {
+      for (var entry : userPaths.split(java.io.File.pathSeparator)) {
+        if (!entry.isEmpty()) {
+          includePaths.add(entry);
+        }
+      }
+    }
+
+    // 2. Create the JEP sub-interpreter on the current thread.
     try {
-      // 1. Resolve the CPython distribution for this OS/architecture (extract/download if needed).
-      var pythonHome = resolvePythonHome();
+      var interpreter = new SubInterpreter(new JepConfig().addIncludePaths(includePaths.toArray(String[]::new)));
 
-      // 2. Locate the CPython shared library and the JEP native library.
-      var libPython = locateLibPython(pythonHome);
-      var libJep = resolveJepLibrary();
-
-      // 3. Load the CPython shared library and the JEP native library.
-      //    Loading libpython first satisfies the dynamic dependency of libjep without
-      //    requiring LD_LIBRARY_PATH to be configured by the launcher.
-      System.load(libPython.toAbsolutePath().toString());
-
-      // 4. Configure CPython's home and standard library locations.
-      configureNative(libJep, PyConfig.python().setHome(pythonHome.toAbsolutePath().toString()));
-
-      // 5. Create the JEP interpreter on the current thread, with the Python import paths.
-      var jepPythonPackage = resolveJepPythonPackage();
-      var includePaths = new ArrayList<String>();
-      includePaths.add(jepPythonPackage.toString());
-      if (scriptDirectory != null) {
-        includePaths.add(scriptDirectory.toAbsolutePath().toString());
-      }
-      var userPaths = System.getProperty(PROPERTY_PYTHON_PATH);
-      if (userPaths != null && !userPaths.isEmpty()) {
-        for (var entry : userPaths.split(java.io.File.pathSeparator)) {
-          if (!entry.isEmpty()) {
-            includePaths.add(entry);
-          }
-        }
-      }
-      SharedInterpreter interpreter;
-      try {
-        SharedInterpreter.setConfig(new JepConfig().addIncludePaths(includePaths.toArray(String[]::new)));
-        interpreter = new SharedInterpreter();
-      } catch (JepException e) {
-        // a SharedInterpreter already exists in this JVM: the config can not be applied
-        // anymore, so create a fresh interpreter and configure its import paths directly
-        interpreter = new SharedInterpreter();
-        for (var includePath : includePaths) {
-          interpreter.set("__orvet_path_entry", includePath);
-          interpreter.exec("import sys\nif __orvet_path_entry not in sys.path:\n    sys.path.append(__orvet_path_entry)\ndel __orvet_path_entry");
-        }
-      }
-
-      // 6. Install the conversion prelude and cache the builtins used by the runtime.
+      // 3. Install the conversion prelude and cache the builtins used by the runtime.
       interpreter.exec(PRELUDE);
       var importCallable = interpreter.getValue("__import__", PyCallable.class);
       var listCallable = interpreter.getValue("list", PyCallable.class);
       var dictCallable = interpreter.getValue("dict", PyCallable.class);
       var tupleCallable = interpreter.getValue("tuple", PyCallable.class);
 
-      return new ForeignPythonRuntime(interpreter,
-          importCallable, listCallable, dictCallable, tupleCallable);
+      return new ForeignPythonRuntime(interpreter, importCallable, listCallable, dictCallable, tupleCallable);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
-    } catch (IOException e) {
-      throw new PyRuntimeError("failed to initialize the Python runtime: " + e.getMessage(), e);
     }
   }
 
-  /// Configures the JEP native library and the CPython home. Both settings are process-wide
-  /// and can only be applied before the first interpreter initialization; a second runtime
-  /// created in the same JVM (after the previous one was closed) reuses the existing
-  /// configuration: the native library and the CPython main interpreter stay loaded.
-  private static void configureNative(Path libJep, PyConfig pyConfig) {
-    try {
-      MainInterpreter.setJepLibraryPath(libJep.toAbsolutePath().toString());
-    } catch (IllegalStateException e) {
-      // the JEP native library is already loaded, keep the previous configuration
-    }
-    try {
-      MainInterpreter.setInitParams(pyConfig);
-    } catch (IllegalStateException e) {
-      // CPython is already initialized, keep the previous configuration
-    }
-  }
 
   // ---------------------------------------------------------------------------------------------
-  // initialization helpers (only called from the constructor, on the owner thread)
+  // initialization helpers (only called from the static initializer)
 
   /// The CPython distribution directory: either the user-provided one or a versioned
   /// cache directory extracted (and downloaded if necessary) from python-build-standalone.
@@ -447,18 +404,12 @@ final class ForeignPythonRuntime implements AutoCloseable {
     }
   }
 
-  /// The thread that owns the interpreter, or null if the runtime was not initialized yet.
-  static Thread ownerThreadOrNull() {
-    var runtime = instance;
-    return runtime == null ? null : runtime.ownerThread;
-  }
-
 
   // ---------------------------------------------------------------------------------------------
   // operations, each one verifies the ownership before touching the interpreter
 
   /// Imports a module through CPython's import machinery and wraps it in a [PyForeignObject].
-  PyForeignObject importModule(String moduleName) {
+  public PyForeignObject importModule(String moduleName) {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(moduleName);
@@ -471,7 +422,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
   }
 
   /// Python attribute lookup on a foreign object.
-  Object getAttribute(PyForeignObject receiver, String name) {
+  public Object getAttribute(PyForeignObject receiver, String name) {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(name);
@@ -484,7 +435,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
   }
 
   /// True if the underlying Python object is callable; the check itself is a Python `callable()`.
-  boolean isCallable(PyForeignObject object) {
+  public boolean isCallable(PyForeignObject object) {
     checkOwnerThread();
     drainReferences();
     try {
@@ -496,7 +447,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.
   /// CPython performs the actual argument binding and validation.
-  Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
+  public Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
     Objects.requireNonNull(args);
     checkOwnerThread();
     drainReferences();
@@ -531,7 +482,7 @@ final class ForeignPythonRuntime implements AutoCloseable {
   // conversion
 
   /// Wraps a raw Python object; the reference is tracked so it can be closed later on the owner thread.
-  PyForeignObject wrap(PyObject object) {
+  private PyForeignObject wrap(PyObject object) {
     var foreign = new PyForeignObject(this, object);
     synchronized (references) {
       references.add(new WrapperReference(foreign, referenceQueue, object));
@@ -555,19 +506,10 @@ final class ForeignPythonRuntime implements AutoCloseable {
     }
   }
 
-  /// The number of tracked foreign references; only meaningful on the owner thread.
-  int trackedReferenceCount() {
-    synchronized (references) {
-      drainReferences();
-      return references.size();
-    }
-  }
-
   // ---------------------------------------------------------------------------------------------
   // shutdown
 
   /// Closes the interpreter on the owner thread, releasing every foreign reference first.
-  @Override
   public synchronized void close() {
     checkOwnerThread();
     synchronized (references) {

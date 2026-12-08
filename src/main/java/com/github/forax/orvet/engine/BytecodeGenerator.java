@@ -85,7 +85,6 @@ public final class BytecodeGenerator {
   private static final Handle BSM_GET_GLOBAL = bsm("bsmGetGlobal", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_SET_GLOBAL = bsm("bsmSetGlobal", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_GET_ATTRIBUTE = bsm("bsmGetAttribute", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
-  private static final Handle BSM_IMPORT = bsm("bsmImport", BSM_PREFIX + "Ljava/lang/String;Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_CONST = bsm("bsmConst", CONDY_PREFIX + O + ")" + O);
   private static final Handle BSM_BIG_INT = bsm("bsmBigInt", CONDY_PREFIX + "Ljava/lang/String;)" + O);
 
@@ -401,13 +400,20 @@ public final class BytecodeGenerator {
       }
     }
 
-    /// `import a.b as alias`: each item imports a module and stores it
-    /// into the bound name (the alias, or the first segment of the dotted name)
+    /// `import a.b as alias`: each item imports a module through RT.importModule, using the
+    /// runtime of the running execution, and stores it into the bound name (the alias, or
+    /// the first segment of the dotted name)
     private void importStmt(Stmt.Import s) {
       for (var item : s.items()) {
-        mv.visitInvokeDynamicInsn("import", "()" + O, BSM_IMPORT,
-            item.moduleName(), item.alias() == null ? "" : item.alias());
-        storeName(item.boundName());   //FIXME, it should be stored as global
+        mv.visitLdcInsn(item.moduleName());
+        var alias = item.alias();
+        if (alias == null) {
+          mv.visitInsn(ACONST_NULL);
+        } else {
+          mv.visitLdcInsn(alias);
+        }
+        mv.visitMethodInsn(INVOKESTATIC, RT, "importModule", "(Ljava/lang/String;Ljava/lang/String;)" + O, false);
+        storeName(item.boundName());
       }
     }
 

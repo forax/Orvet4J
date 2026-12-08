@@ -38,6 +38,17 @@ public final class RT {
     return new PyFunction(code, new Object[0], defaults);
   }
 
+  /// Imports a Python module through the runtime of the running execution: the module is
+  /// imported in the sub-interpreter created for the current execution, so the same module
+  /// name can resolve to different module objects in two different executions.
+  ///
+  /// @throws IllegalStateException if no execution scope is active, which happens when a
+  ///         script compiled with `Engine.compile()` is invoked outside `Engine.run()` or
+  ///         outside `ForeignPythonRuntimeContext.inScope()`
+  public static Object importModule(String moduleName, String alias) {
+    var runtime = ForeignPythonRuntimeContext.getRuntime();
+    return ImportSupport.importModule(runtime, moduleName, alias == null || alias.isEmpty() ? null : alias);
+  }
 
 
   public static CallSite bsmSpecialize(MethodHandles.Lookup unused, String name, MethodType type, Class<?> intrinsicClass) {
@@ -82,10 +93,5 @@ public final class RT {
 
   public static CallSite bsmGetAttribute(MethodHandles.Lookup lookup, String name, MethodType type, String attributeName) {
     return AttributeSupport.attributeCallSite(attributeName);
-  }
-
-  public static CallSite bsmImport(MethodHandles.Lookup lookup, String name, MethodType type, String moduleName, String alias) {
-    var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
-    return ImportSupport.importCallSite(loader.context, moduleName, alias.isEmpty() ? null : alias);
   }
 }

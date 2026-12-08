@@ -38,8 +38,8 @@ public final class Main {
   private static void runScript(Path path) throws IOException {
     var source = Files.readString(path);
     var scriptDirectory = path.toAbsolutePath().getParent();
-    var context = new ModuleContext(scriptDirectory);
-    Engine.run(context, source);
+    var context = new ModuleContext();
+    Engine.run(context, scriptDirectory, source);
   }
 
   private static void runJMH(String[] args) throws IOException {

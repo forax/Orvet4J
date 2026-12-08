@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyAttributeError;
@@ -11,62 +12,375 @@ import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.lang.invoke.MethodHandle;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+/// Tests for the per-execution Python runtime: each [Engine] run establishes its own
+/// [ForeignPythonRuntimeContext], lazily creates its own runtime with one JEP
+/// [jep.SubInterpreter], and closes it when the execution ends.
 public final class ForeignPythonRuntimeTest {
   private static Path pythonLib;
 
   @BeforeAll
   public static void requirePythonRuntime() {
     pythonLib = testPythonLibrary();
+
+    // Exercise the runtime through the public execution API to verify the process-wide
+    // configuration (CPython distribution, JEP native library) before the tests run.
     try {
-      ForeignPythonRuntime.getInstance(pythonLib);
-    } catch (Exception e) {
-      Assumptions.assumeTrue(false, "Failed to initialize ForeignPythonRuntime " + e.getMessage());
+      run("import mymodule\n");
+    } catch (RuntimeException e) {
+      Assumptions.assumeTrue(false, "Failed to initialize the Python runtime: " + e.getMessage());
     }
   }
 
-  /// Runs a script whose module directory contains the test Python library.
+  /// Runs a script whose script directory is the test Python library and returns its module context.
   private static ModuleContext run(String source) {
-    var moduleContext = new ModuleContext(pythonLib);
-    Engine.run(moduleContext, source);
+    var moduleContext = new ModuleContext();
+    Engine.run(moduleContext, pythonLib, source);
     return moduleContext;
   }
 
-  @Test
-  @Order(2)
-  public void firstImportInitializesCPythonOnTheImportingThread() {
-    var context = run("""
-        import mymodule
+  /// Establishes an execution scope through the public API; the context is closed afterward,
+  /// including when `body` fails.
+  private static void inScope(Path scriptDirectory, Runnable body) {
+    ForeignPythonRuntimeContext.inScope(scriptDirectory, body);
+  }
 
-        result = mymodule.add(10, 20)
-        """);
-    assertTrue(ForeignPythonRuntime.isInitialized(), "the first import initializes CPython");
-    assertSame(Thread.currentThread(), ForeignPythonRuntime.ownerThreadOrNull(),
-        "the interpreter is created on the importing thread");
-    assertEquals(30L, context.getGlobal("result"));
+  /// Compiles and runs `source` inside a fresh execution scope (what Engine.run() establishes),
+  /// then runs `verification` INSIDE the scope, while the interpreter and its foreign objects
+  /// are still alive; the context is closed afterward.
+  private static void runInScope(ModuleContext moduleContext, String source, Runnable verification) {
+    inScope(pythonLib, () -> {
+      invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript(source)));
+      verification.run();
+    });
+  }
+
+  private static void runInScope(String source, Runnable verification) {
+    runInScope(new ModuleContext(), source, verification);
+  }
+
+  /// Invokes a compiled `__main__` handle, wrapping the checked failures of invokeExact.
+  private static void invokeMain(MethodHandle main) {
+    try {
+      main.invokeExact();
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // execution scope and runtime lifecycle
+
+  @Test
+  public void firstImportInitializesTheRuntimeWithinTheExecutionScope() {
+    var moduleContext = new ModuleContext();
+    inScope(pythonLib, () -> {
+      invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript("""
+          import mymodule
+          result = mymodule.add(10, 20)
+          """)));
+      assertEquals(30L, moduleContext.getGlobal("result"));
+    });
   }
 
   @Test
-  @Order(3)
+  public void scriptWithoutImportDoesNotRequireAnExplicitScope() {
+    var moduleContext = new ModuleContext();
+    var main = Engine.compile(moduleContext, ASTBuilder.createScript("""
+        x = 1 + 2
+        print(x)
+        """));
+    invokeMain(main);
+    assertEquals(3L, moduleContext.getGlobal("x"));
+  }
+
+  @Test
+  public void twoRunsHaveIndependentInterpreters() {
+    run("""
+        import mymodule
+        mymodule.counter.increment()
+        """);
+    var second = run("""
+        import mymodule
+        value = mymodule.counter.value
+        """);
+    assertEquals(42L, second.getGlobal("value"),
+        "each execution imports the module in its own interpreter, so the module state is not shared");
+  }
+
+  @Test
+  public void runFromAnotherThreadUsesItsOwnOwnerThread() throws Exception {
+    var result = new AtomicLong(-1);
+    var failure = new AtomicReference<Throwable>();
+    var other = new Thread(() -> {
+      try {
+        var moduleContext = new ModuleContext();
+        Engine.run(moduleContext, pythonLib, """
+            import mymodule
+            result = mymodule.add(5, 6)
+            """);
+        result.set((Long) moduleContext.getGlobal("result"));
+      } catch (Throwable t) {
+        failure.set(t);
+      }
+    });
+    other.start();
+    other.join();
+    if (failure.get() != null) {
+      throw new AssertionError("a run from another thread failed", failure.get());
+    }
+    assertEquals(11L, result.get(),
+        "an execution running on another thread creates its own runtime on its own thread");
+  }
+
+  @Test
+  public void recursiveRunIsRejected() {
+    inScope(pythonLib, () -> {
+      // Engine.run() inside an active execution scope is a recursive call.
+      assertThrows(IllegalStateException.class,
+          () -> Engine.run(new ModuleContext(), pythonLib, "x = 1\n"));
+
+      // An explicit scope inside an active scope is rejected as well.
+      assertThrows(IllegalStateException.class,
+          () -> ForeignPythonRuntimeContext.inScope(pythonLib, () -> { }));
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // runtime cleanup
+
+  @Test
+  public void executionScopeClosesForeignObjectsWhenItEnds() {
+    var moduleContext = new ModuleContext();
+    inScope(pythonLib, () -> {
+      invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript("""
+          import mymodule
+          """)));
+      assertInstanceOf(PyForeignObject.class, moduleContext.getGlobal("mymodule"));
+    });
+
+    // The scope owns the interpreter; a foreign object cannot be used after the scope ends.
+    var module = (PyForeignObject) moduleContext.getGlobal("mymodule");
+    assertThrows(PyRuntimeError.class, () -> module.getAttribute("ANSWER"));
+  }
+
+  @Test
+  public void failedExecutionStillClosesTheRuntime() {
+    var moduleContext = new ModuleContext();
+    var exception = assertThrows(PyBaseException.class, () ->
+        inScope(pythonLib, () -> {
+          invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript("""
+              import mymodule
+              module = mymodule
+              result = mymodule.divide(1, 0)
+              """)));
+        }));
+    assertInstanceOf(PyZeroDivisionError.class, exception);
+
+    var module = (PyForeignObject) moduleContext.getGlobal("module");
+    assertThrows(PyRuntimeError.class, () -> module.getAttribute("ANSWER"),
+        "the interpreter is closed even when the execution fails");
+  }
+
+  @Test
+  public void failedCompilationStillClosesTheRuntime() {
+    var moduleContext = new ModuleContext();
+    var module = new AtomicReference<PyForeignObject>();
+    assertThrows(UnsupportedSyntaxException.class, () ->
+        inScope(pythonLib, () -> {
+          invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript("""
+              import mymodule
+              """)));
+          module.set((PyForeignObject) moduleContext.getGlobal("mymodule"));
+          Engine.compile(new ModuleContext(), ASTBuilder.createScript("""
+              import mymodule
+              mymodule.ANSWER = 1
+              """));
+        }));
+
+    assertThrows(PyRuntimeError.class, () -> module.get().getAttribute("ANSWER"),
+        "the interpreter is closed even when compilation fails inside the execution scope");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // script directories
+
+  @Test
+  public void eachExecutionUsesItsOwnScriptDirectory(@TempDir Path tempDir) throws IOException {
+    Files.writeString(tempDir.resolve("mymodule.py"), """
+        VERSION = "temp"
+
+        def add(a, b):
+            return a * b
+        """);
+
+    var fromLibrary = run("""
+        import mymodule
+        result = mymodule.add(3, 4)
+        """);
+    assertEquals(7L, fromLibrary.getGlobal("result"),
+        "the execution without a directory override uses the test library directory");
+
+    var fromTemp = new ModuleContext();
+    Engine.run(fromTemp, tempDir, """
+        import mymodule
+        result = mymodule.add(3, 4)
+        """);
+    assertEquals(12L, fromTemp.getGlobal("result"),
+        "each execution resolves its imports using the script directory of its own run");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // foreign object lifetime
+
+  @Test
+  public void foreignAccessFromAnotherThreadFailsImmediately() throws Exception {
+    var moduleContext = new ModuleContext();
+    runInScope(moduleContext, """
+        import mymodule
+        module = mymodule
+        """, () -> {
+      var module = (PyForeignObject) moduleContext.getGlobal("module");
+      var failure = new AtomicReference<Throwable>();
+      var other = new Thread(() -> {
+        try {
+          module.getAttribute("ANSWER");
+          module.asFunction();
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      try {
+        other.start();
+        other.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(e);
+      }
+      assertInstanceOf(PyRuntimeError.class, failure.get(),
+          "attribute access and adaptation from another thread fail");
+      assertTrue(failure.get().getMessage().contains("owner thread"));
+
+      // calls from another thread fail too
+      var callFailure = new AtomicReference<Throwable>();
+      var caller = new Thread(() -> {
+        try {
+          ((PyForeignObject) module.getAttribute("add")).asFunction().call(1L, 2L);
+        } catch (Throwable t) {
+          callFailure.set(t);
+        }
+      });
+      try {
+        caller.start();
+        caller.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(e);
+      }
+      assertInstanceOf(PyRuntimeError.class, callFailure.get(), "a call from another thread fails");
+    });
+  }
+
+  @Test
+  public void foreignObjectPassedToAnotherRuntimeFails() {
+    // Each Engine.run() owns a separate interpreter. A foreign object retained from
+    // the first execution must not be passed to Python in the second execution.
+    var firstContext = run("""
+        import mymodule
+        module = mymodule
+        """);
+    var foreign = firstContext.getGlobal("module");
+
+    var secondContext = new ModuleContext();
+    secondContext.setGlobal("foreign", foreign);
+    var failure = assertThrows(PyRuntimeError.class, () ->
+        Engine.run(secondContext, pythonLib, """
+            import mymodule
+            result = mymodule.add(foreign, 1)
+            """));
+    assertTrue(failure.getMessage().contains("another Python runtime"),
+        "a foreign object can not be passed to the interpreter of another runtime");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // compiled scripts and explicit scopes
+
+  @Test
+  public void compiledScriptRunsInsideAnExplicitScope() {
+    var moduleContext = new ModuleContext();
+    var main = Engine.compile(moduleContext, ASTBuilder.createScript("""
+        import mymodule
+        result = mymodule.add(2, 3)
+        """));
+
+    // outside an execution scope, the first import fails with a clear error
+    var failure = assertThrows(IllegalStateException.class, () -> invokeMain(main));
+    assertTrue(failure.getMessage().contains("scope"),
+        "a script with imports documents that it needs an execution scope: " + failure.getMessage());
+
+    // inside an explicit scope, the compiled handle runs
+    ForeignPythonRuntimeContext.inScope(pythonLib, () -> invokeMain(main));
+    assertEquals(5L, moduleContext.getGlobal("result"));
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // imports
+
+  @Test
+  public void dottedImportsBindTheRightModules() {
+    var context = run("""
+        import pkg
+        import pkg.sub as sub
+        import pkg.sub
+
+        a = pkg.PKG_VALUE
+        b = sub.SUB_VALUE
+        c = pkg.sub.SUB_VALUE
+        d = sub.sub_function()
+        """);
+    assertEquals("package", context.getGlobal("a"));
+    assertEquals(1234L, context.getGlobal("b"));
+    assertEquals(1234L, context.getGlobal("c"));
+    assertEquals("sub_function called", context.getGlobal("d"));
+  }
+
+  @Test
+  public void nestedAttributeAccess() {
+    // each execution has its own interpreter, so a script that reaches `pkg.sub` through
+    // an attribute chain must import the submodule itself
+    var context = run("""
+        import pkg
+        import pkg.sub
+        import mymodule
+
+        a = pkg.sub.SUB_VALUE
+        b = mymodule.make_counter().value
+        """);
+    assertEquals(1234L, context.getGlobal("a"));
+    assertEquals(42L, context.getGlobal("b"));
+  }
+
+  @Test
   public void thePlanVerificationProgramWorks() {
     var context = run("""
         import mymodule
@@ -87,77 +401,47 @@ public final class ForeignPythonRuntimeTest {
     assertInstanceOf(PyForeignObject.class, context.getGlobal("values"));
   }
 
-  @Test
-  @Order(4)
-  public void moduleCachingSharesTheModuleState() {
-    // importing the same module twice must go through CPython's sys.modules cache,
-    // so the two module objects share their state
-    run("""
-        import mymodule
-        mymodule.counter.increment()
-        """);
-    var context = run("""
-        import mymodule
-        value = mymodule.counter.value
-        """);
-    assertEquals(43L, context.getGlobal("value"),
-        "the module state is shared, both imports resolved to the same module object");
-  }
+  // ---------------------------------------------------------------------------------------------
+  // foreign object behavior, preserved from the shared runtime
 
   @Test
-  @Order(5)
-  public void dottedImportsBindTheRightModules() {
-    var context = run("""
-        import pkg
-        import pkg.sub as sub
-        import pkg.sub
-
-        a = pkg.PKG_VALUE
-        b = sub.SUB_VALUE
-        c = pkg.sub.SUB_VALUE
-        d = sub.sub_function()
-        """);
-    assertEquals("package", context.getGlobal("a"));
-    assertEquals(1234L, context.getGlobal("b"));
-    assertEquals(1234L, context.getGlobal("c"));
-    assertEquals("sub_function called", context.getGlobal("d"));
-  }
-
-  @Test
-  @Order(6)
-  public void nestedAttributeAccess() {
-    var context = run("""
-        import pkg
-        import mymodule
-
-        a = pkg.sub.SUB_VALUE
-        b = mymodule.make_counter().value
-        """);
-    assertEquals(1234L, context.getGlobal("a"));
-    assertEquals(42L, context.getGlobal("b"));
-  }
-
-  @Test
-  @Order(7)
   public void callableAttributesRemainForeignUntilCalled() {
-    var context = run("""
+    var moduleContext = new ModuleContext();
+    runInScope(moduleContext, """
         import mymodule
         add = mymodule.add
-        """);
-    var add = (PyForeignObject) context.getGlobal("add");
-    assertInstanceOf(PyForeignObject.class, add, "a function attribute stays a foreign object");
-    assertFalse(add.hasFunctionAdapter(), "no adapter is created by the attribute access");
+        """, () -> {
+      var add = (PyForeignObject) moduleContext.getGlobal("add");
+      assertInstanceOf(PyForeignObject.class, add, "a function attribute stays a foreign object");
+      assertFalse(add.hasFunctionAdapter(), "no adapter is created by the attribute access");
 
-    var adapter = add.asFunction();
-    assertInstanceOf(PyFunction.class, adapter);
-    assertTrue(add.hasFunctionAdapter(), "the first call to asFunction creates the adapter");
-    assertSame(adapter, add.asFunction(), "subsequent calls reuse the same adapter");
-    assertEquals(30L, adapter.call(10L, 20L));
-    assertInstanceOf(PyForeignObject.class, context.getGlobal("add"), "the wrapper is not replaced by the adapter");
+      var adapter = add.asFunction();
+      assertInstanceOf(PyFunction.class, adapter);
+      assertTrue(add.hasFunctionAdapter(), "the first call to asFunction creates the adapter");
+      assertSame(adapter, add.asFunction(), "subsequent calls reuse the same adapter");
+      assertEquals(30L, adapter.call(10L, 20L));
+      assertInstanceOf(PyForeignObject.class, moduleContext.getGlobal("add"),
+          "the wrapper is not replaced by the adapter");
+    });
   }
 
   @Test
-  @Order(8)
+  public void nonCallableForeignObjectRaisesPyTypeError() {
+    var moduleContext = new ModuleContext();
+    runInScope(moduleContext, "import mymodule\n", () -> {
+      var module = (PyForeignObject) moduleContext.getGlobal("mymodule");
+      var list = (PyForeignObject) module.getAttribute("SOME_LIST");
+      var exception = assertThrows(PyTypeError.class, list::asFunction);
+      assertEquals("'list' object is not callable", exception.getMessage());
+    });
+
+    // the same through the ordinary call syntax
+    var error = assertThrows(PyTypeError.class, () ->
+        Engine.run(new ModuleContext(), pythonLib, "import mymodule\nresult = mymodule.ANSWER(1)\n"));
+    assertTrue(error.getMessage().contains("not callable"));
+  }
+
+  @Test
   public void keywordArguments() {
     var context = run("""
         import mymodule
@@ -172,7 +456,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(9)
   public void boundMethods() {
     var context = run("""
         import mymodule
@@ -184,7 +467,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(10)
   public void callableInstances() {
     var context = run("""
         import mymodule
@@ -196,7 +478,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(11)
   public void callableInstancesKeepTheirAttributes() {
     var context = run("""
         import mymodule
@@ -210,22 +491,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(12)
-  public void nonCallableForeignObjectRaisesPyTypeError() {
-    var context = run("import mymodule\n");
-    var module2 = (PyForeignObject) context.getGlobal("mymodule");
-    var list = (PyForeignObject) module2.getAttribute("SOME_LIST");
-    var exception = assertThrows(PyTypeError.class, list::asFunction);
-    assertEquals("'list' object is not callable", exception.getMessage());
-
-    // the same through the ordinary call syntax
-    var error = assertThrows(PyTypeError.class, () ->
-        Engine.run(context, "import mymodule\nresult = mymodule.ANSWER(1)\n"));
-    assertTrue(error.getMessage().contains("not callable"));
-  }
-
-  @Test
-  @Order(13)
   public void complexContainersRemainForeignObjects() {
     var context = run("""
         import mymodule
@@ -240,7 +505,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(14)
   public void orvetContainersAreConvertedToPython() {
     var context = run("""
         import mymodule
@@ -258,7 +522,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(15)
   public void bigIntegersRoundTrip() {
     var context = run("""
         import mymodule
@@ -272,7 +535,6 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(16)
   public void pythonExceptionsAreTranslated() {
     var context = run("""
         import mymodule
@@ -281,7 +543,7 @@ public final class ForeignPythonRuntimeTest {
         """);
     // ZeroDivisionError with the Python traceback preserved
     var division = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, """
+        Engine.run(context, pythonLib, """
             import mymodule
             result = mymodule.divide(1, 0)
             """));
@@ -294,99 +556,22 @@ public final class ForeignPythonRuntimeTest {
 
     // ImportError
     var importError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, "import no_such_module_anywhere\n"));
+        Engine.run(context, pythonLib, "import no_such_module_anywhere\n"));
     assertInstanceOf(PyImportError.class, importError);
 
     // AttributeError on a missing module attribute
     var attributeError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, "import mymodule\nresult = mymodule.does_not_exist\n"));
+        Engine.run(context, pythonLib, "import mymodule\nresult = mymodule.does_not_exist\n"));
     assertInstanceOf(PyAttributeError.class, attributeError);
 
     // a TypeError from CPython argument binding
     var typeError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, "import mymodule\nresult = mymodule.add(1)\n"));
+        Engine.run(context, pythonLib, "import mymodule\nresult = mymodule.add(1)\n"));
     assertInstanceOf(PyTypeError.class, typeError);
     assertTrue(typeError.getMessage().contains("missing 1 required positional argument"));
   }
 
   @Test
-  @Order(17)
-  public void foreignAccessFromAnotherThreadFailsImmediately() throws Exception {
-    var context = run("import mymodule\nmodule = mymodule\n");
-    var module = (PyForeignObject) context.getGlobal("module");
-    var failure = new AtomicReference<Throwable>();
-    var other = new Thread(() -> {
-      try {
-        module.getAttribute("ANSWER");
-        module.asFunction();
-        ForeignPythonRuntime.getInstance(null);
-      } catch (Throwable t) {
-        failure.set(t);
-      }
-    });
-    other.start();
-    other.join();
-    assertInstanceOf(PyRuntimeError.class, failure.get(),
-        "attribute access, adaptation and import from another thread fail");
-    assertTrue(failure.get().getMessage().contains("owner thread"));
-
-    // calls from another thread fail too
-    var callFailure = new AtomicReference<Throwable>();
-    var caller = new Thread(() -> {
-      try {
-        ((PyForeignObject) module.getAttribute("add")).asFunction().call(1L, 2L);
-      } catch (Throwable t) {
-        callFailure.set(t);
-      }
-    });
-    caller.start();
-    caller.join();
-    assertInstanceOf(PyRuntimeError.class, callFailure.get(), "a call from another thread fails");
-  }
-
-  @Test
-  @Order(18)
-  public void importFromAnotherThreadFailsImmediately() throws Exception {
-    var failure = new AtomicReference<Throwable>();
-    var other = new Thread(() -> {
-      try {
-        Engine.run(new ModuleContext(pythonLib), "import mymodule\n");
-      } catch (Throwable t) {
-        failure.set(t);
-      }
-    });
-    other.start();
-    other.join();
-    assertInstanceOf(PyRuntimeError.class, failure.get(), "an import from another thread fails");
-  }
-
-  @Test
-  @Order(19)
-  public void foreignReferenceCleanup() {
-    var context = run("import mymodule\n");
-    var before = runtime().trackedReferenceCount();
-    createGarbage(context);
-    var deadline = System.currentTimeMillis() + 10_000;
-    var after = before;
-    while (System.currentTimeMillis() < deadline) {
-      System.gc();
-      after = runtime().trackedReferenceCount();
-      if (after <= before) {
-        break;
-      }
-    }
-    assertTrue(after <= before, "the references of unreachable foreign objects are closed");
-  }
-
-  private static void createGarbage(ModuleContext unused) {
-    for (var i = 0; i < 100; i++) {
-      var ignored = runtime().importModule("mymodule");
-      assert ignored != null;
-    }
-  }
-
-  @Test
-  @Order(20)
   public void jepObjectsNeverEscapeThePublicApi() {
     var context = run("""
         import mymodule
@@ -407,46 +592,11 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
-  @Order(21)
-  public void runtimeShutdownOnTheOwnerThread() throws Exception {
-    // the runtime is closed by the owner thread, then the singleton is reset so another
-    // runtime can be created
-    var runtime = runtime();
-    runtime.close();
-    ForeignPythonRuntime.forgetClosedInstance(runtime);
-    assertFalse(ForeignPythonRuntime.isInitialized(), "the closed runtime is forgotten");
-
-    // a non-owner thread can not close the runtime
-    var fresh = ForeignPythonRuntime.getInstance(pythonLib);
-    var failure = new AtomicReference<Throwable>();
-    var other = new Thread(() -> {
-      try {
-        fresh.close();
-      } catch (Throwable t) {
-        failure.set(t);
-      }
-    });
-    other.start();
-    other.join();
-    assertInstanceOf(PyRuntimeError.class, failure.get());
-    fresh.close();
-    ForeignPythonRuntime.forgetClosedInstance(fresh);
-
-    // leave a runtime initialized with the test library for any remaining test
-    ForeignPythonRuntime.getInstance(pythonLib);
-  }
-
-  @Test
-  @Order(22)
   public void attributeStoreAndDeletionRemainUnsupported() {
     assertThrows(UnsupportedSyntaxException.class, () ->
         run("import mymodule\nmymodule.ANSWER = 1\n"));
     assertThrows(UnsupportedSyntaxException.class, () ->
         run("import mymodule\ndel mymodule.ANSWER\n"));
-  }
-
-  private static ForeignPythonRuntime runtime() {
-    return ForeignPythonRuntime.getInstance(pythonLib);
   }
 
   /// Locates the test Python library, `src/test/resources/foreign`, walking up from the

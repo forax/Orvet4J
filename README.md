@@ -146,7 +146,12 @@ the script can be imported. CPython's native import machinery handles everything
 - Foreign item access (`obj[index]`), iteration, operators, equality and `str()`/`repr()`
   are not wired yet; they are planned as generic foreign operations.
 - Passing an Orvet function to CPython as a callback is not supported.
-- One CPython interpreter per JVM, owned by one thread (one runtime per owner thread may come later).
+- Each execution (`Engine.run()`) gets its own CPython sub-interpreter, created lazily on
+  the first Python import and closed when the execution ends. The interpreter is confined
+  to its owner thread (the thread that runs the script); calling `Engine.run()` from within
+  a running execution is rejected.
+- Foreign Python objects kept in `ModuleContext` globals (for example an imported module)
+  can not be used after the execution ends.
 
 ## Using Orvet
 

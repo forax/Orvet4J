@@ -4,7 +4,6 @@ import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 
-import java.nio.file.Path;
 import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -17,24 +16,10 @@ public final class ModuleContext implements PyFunction.CodeContext {
 
   private final ConcurrentHashMap<String, GlobalSupport.GlobalCell> globals;
 
-  /// The directory of the script being executed, used to configure the Python import
-  /// paths when CPython is initialized; `null` when the script has no directory.
-  private final Path scriptDirectory;
-
   public ModuleContext() {
-    this(null);
-  }
-
-  public ModuleContext(Path scriptDirectory) {
     scopes = new IdentityHashMap<>();
     globals = new ConcurrentHashMap<>();
-    this.scriptDirectory = scriptDirectory;
     super();
-  }
-
-  /// The directory of the script, or `null`; read by the import bootstrap.
-  Path scriptDirectory() {
-    return scriptDirectory;
   }
 
   // ---- globals
