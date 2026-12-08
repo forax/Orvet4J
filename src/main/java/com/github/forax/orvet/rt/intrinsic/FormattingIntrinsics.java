@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PyTuple;
@@ -904,6 +906,9 @@ public final class FormattingIntrinsics {
   /// Known divergence: type `n` behaves like `d`/`g` in the C locale. A width beyond the
   /// JVM string limit raises UnimplementedFeatureError.
   public static String formatValue(Object value, String spec) {
+    if (value instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.format(foreign, spec);
+    }
     if (spec.isEmpty()) {
       return switch (value) {
         case String s -> s;

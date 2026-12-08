@@ -1,5 +1,7 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyOverflowError;
@@ -275,6 +277,7 @@ public final class ArithmeticIntrinsics {
       case Double v -> { return -v; }
       case BigInteger v -> { return normalize(v.negate()); }
       case Boolean v -> { return v ? -1L : 0L; }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.negate(foreign, operand); }
       default -> throw badUnaryOperand("-", operand);
     }
   }
@@ -286,6 +289,7 @@ public final class ArithmeticIntrinsics {
       case Double v -> { return v; }
       case BigInteger v -> { return v; }
       case Boolean v -> { return v ? 1L : 0L; }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.positive(foreign, operand); }
       default -> throw badUnaryOperand("+", operand);
     }
   }
@@ -296,24 +300,32 @@ public final class ArithmeticIntrinsics {
       case Long v -> { return ~v; }
       case BigInteger v -> { return normalize(v.not()); }
       case Boolean v -> { return v ? -2L : -1L; }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.invert(foreign, operand); }
       default -> throw badUnaryOperand("~", operand);
     }
   }
 
   // ------------------------------------------------------------------ augmented assignment
   // Mutable lists have in-place implementations; other supported values are immutable.
+  // A foreign object delegates to the Python `operator.i*`
 
   @Intrinsic
   @SuppressWarnings("unchecked")
   public static Object $iadd$(Object left, Object right) {
     switch (left) {
       case PyList<?> list -> { return ListIntrinsics.$iadd$((PyList<Object>) list, right); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceAdd(foreign, left, right); }
       default -> { return $add$(left, right); }
     }
   }
 
   @Intrinsic
-  public static Object $isub$(Object left, Object right) { return $sub$(left, right); }
+  public static Object $isub$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceSubtract(foreign, left, right); }
+      default -> { return $sub$(left, right); }
+    }
+  }
 
   @Intrinsic
   public static Object $imul$(Object left, Object right) {
@@ -324,36 +336,82 @@ public final class ArithmeticIntrinsics {
         }
         return ListIntrinsics.$imul$(list, repeatCount(right));
       }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceMultiply(foreign, left, right); }
       default -> { return $mul$(left, right); }
     }
   }
 
   @Intrinsic
-  public static Object $idiv$(Object left, Object right) { return $div$(left, right); }
+  public static Object $idiv$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceTrueDivide(foreign, left, right); }
+      default -> { return $div$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $ifloorDiv$(Object left, Object right) { return $floorDiv$(left, right); }
+  public static Object $ifloorDiv$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceFloorDivide(foreign, left, right); }
+      default -> { return $floorDiv$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $imod$(Object left, Object right) { return $mod$(left, right); }
+  public static Object $imod$(Object left, Object right) {
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.inplaceModulo(foreign, left, right);
+    }
+    return $mod$(left, right);
+  }
 
   @Intrinsic
-  public static Object $ipow$(Object left, Object right) { return $pow$(left, right); }
+  public static Object $ipow$(Object left, Object right) {
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.inplacePower(foreign, left, right);
+    }
+    return $pow$(left, right);
+  }
 
   @Intrinsic
-  public static Object $ilshift$(Object left, Object right) { return $lshift$(left, right); }
+  public static Object $ilshift$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceLeftShift(foreign, left, right); }
+      default -> { return $lshift$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $irshift$(Object left, Object right) { return $rshift$(left, right); }
+  public static Object $irshift$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceRightShift(foreign, left, right); }
+      default -> { return $rshift$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $iand$(Object left, Object right) { return $bitAnd$(left, right); }
+  public static Object $iand$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceAnd(foreign, left, right); }
+      default -> { return $bitAnd$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $ior$(Object left, Object right) { return $bitOr$(left, right); }
+  public static Object $ior$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceOr(foreign, left, right); }
+      default -> { return $bitOr$(left, right); }
+    }
+  }
 
   @Intrinsic
-  public static Object $ixor$(Object left, Object right) { return $bitXor$(left, right); }
+  public static Object $ixor$(Object left, Object right) {
+    switch (left) {
+      case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceXor(foreign, left, right); }
+      default -> { return $bitXor$(left, right); }
+    }
+  }
 
   // ------------------------------------------------------------------ + - *
 
@@ -366,6 +424,12 @@ public final class ArithmeticIntrinsics {
     }
     if (left instanceof String l && right instanceof String r) {
       return l.concat(r);
+    }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.add(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.add(foreign, left, right);
     }
     if (left instanceof PyTuple l && right instanceof PyTuple r) {
       return TupleIntrinsics.$concat$(l, r);
@@ -396,6 +460,12 @@ public final class ArithmeticIntrinsics {
     if (isNumber(left) && isNumber(right)) {
       return toDouble(left) - toDouble(right);
     }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.subtract(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.subtract(foreign, left, right);
+    }
     throw unsupportedOperands("-", left, right);
   }
 
@@ -405,6 +475,12 @@ public final class ArithmeticIntrinsics {
     }
     if (isNumber(left) && isNumber(right)) {
       return toDouble(left) * toDouble(right);
+    }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.multiply(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.multiply(foreign, left, right);
     }
     if (isSequence(left)) {
       if (!isInt(right)) {
@@ -495,6 +571,12 @@ public final class ArithmeticIntrinsics {
     if (isNumber(left) && isNumber(right)) {
       return floatDiv(toDouble(left), toDouble(right));
     }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.trueDivide(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.trueDivide(foreign, left, right);
+    }
     throw unsupportedOperands("/", left, right);
   }
 
@@ -566,6 +648,12 @@ public final class ArithmeticIntrinsics {
     if (isNumber(left) && isNumber(right)) {
       return floatFloorDiv(toDouble(left), toDouble(right));
     }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.floorDivide(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.floorDivide(foreign, left, right);
+    }
     throw unsupportedOperands("//", left, right);
   }
 
@@ -586,6 +674,12 @@ public final class ArithmeticIntrinsics {
     }
     if (isNumber(left) && isNumber(right)) {
       return floatMod(toDouble(left), toDouble(right));
+    }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.modulo(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.modulo(foreign, left, right);
     }
     throw unsupportedOperands("%", left, right);
   }
@@ -661,6 +755,12 @@ public final class ArithmeticIntrinsics {
     }
     if (isNumber(left) && isNumber(right)) {
       return floatPow(toDouble(left), toDouble(right));
+    }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.power(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.power(foreign, left, right);
     }
     throw unsupportedOperands("** or pow()", left, right);
   }
@@ -761,18 +861,24 @@ public final class ArithmeticIntrinsics {
   }
 
   private static Object lshiftGeneric(Object left, Object right) {
-    if (!isInt(left) || !isInt(right)) {
-      throw unsupportedOperands("<<", left, right);
+    if (isInt(left) && isInt(right)) {
+      var count = toBigInteger(right);
+      if (count.signum() < 0) {
+        throw new PyValueError("negative shift count");
+      }
+      var value = toBigInteger(left);
+      if (value.signum() == 0) {
+        return 0L;
+      }
+      return shiftLeftBig(value, count);
     }
-    var count = toBigInteger(right);
-    if (count.signum() < 0) {
-      throw new PyValueError("negative shift count");
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.leftShift(foreign, left, right);
     }
-    var value = toBigInteger(left);
-    if (value.signum() == 0) {
-      return 0L;
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.leftShift(foreign, left, right);
     }
-    return shiftLeftBig(value, count);
+    throw unsupportedOperands("<<", left, right);
   }
 
   /// The value is not zero, the count is not negative.
@@ -801,18 +907,24 @@ public final class ArithmeticIntrinsics {
   }
 
   private static Object rshiftGeneric(Object left, Object right) {
-    if (!isInt(left) || !isInt(right)) {
-      throw unsupportedOperands(">>", left, right);
+    if (isInt(left) && isInt(right)) {
+      var count = toBigInteger(right);
+      if (count.signum() < 0) {
+        throw new PyValueError("negative shift count");
+      }
+      var value = toBigInteger(left);
+      if (count.bitLength() > 31) {
+        return value.signum() < 0 ? -1L : 0L;
+      }
+      return normalize(value.shiftRight(count.intValue()));  // arithmetic shift: floor semantics
     }
-    var count = toBigInteger(right);
-    if (count.signum() < 0) {
-      throw new PyValueError("negative shift count");
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.rightShift(foreign, left, right);
     }
-    var value = toBigInteger(left);
-    if (count.bitLength() > 31) {
-      return value.signum() < 0 ? -1L : 0L;
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.rightShift(foreign, left, right);
     }
-    return normalize(value.shiftRight(count.intValue()));  // arithmetic shift: floor semantics
+    throw unsupportedOperands(">>", left, right);
   }
 
   private static Object bitwiseGeneric(String symbol, int op, Object left, Object right) {
@@ -834,6 +946,23 @@ public final class ArithmeticIntrinsics {
         default -> throw new AssertionError(op);
       });
     }
+    if (left instanceof PyForeignObject foreign) {
+      return bitwiseForeign(op, foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return bitwiseForeign(op, foreign, left, right);
+    }
     throw unsupportedOperands(symbol, left, right);
+  }
+
+  /// The bitwise operator applied to a foreign operand through the matching
+  /// `operator.i...`-free function (`&`, `|` or `^`).
+  private static Object bitwiseForeign(int op, PyForeignObject foreign, Object left, Object right) {
+    return switch (op) {
+      case AND -> ForeignIntrinsics.bitAnd(foreign, left, right);
+      case OR -> ForeignIntrinsics.bitOr(foreign, left, right);
+      case XOR -> ForeignIntrinsics.bitXor(foreign, left, right);
+      default -> throw new AssertionError(op);
+    };
   }
 }

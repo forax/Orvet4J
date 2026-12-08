@@ -160,4 +160,27 @@ public sealed interface PyIterator {
       return IntrinsicSupport.normalize(value);
     }
   }
+
+  /// Iterates a foreign Python iterator: each step runs the prelude helper `_orvet_next`
+  /// in the owning runtime, which returns a private stop sentinel when the Python iterator
+  /// is exhausted. The runtime translates the sentinel into the Java null of the Orvet
+  /// iteration protocol, while a Python `None` keeps arriving as [PyNone#INSTANCE]: the
+  /// two remain distinguishable.
+  final class ForeignIterator implements PyIterator {
+    private final PyForeignObject iterator;  // the Python iterator object
+
+    ForeignIterator(PyForeignObject iterator) {
+      this.iterator = iterator;
+      super();
+    }
+
+    /// The foreign object of the Python iterator; the owner of every step.
+    PyForeignObject foreign() {
+      return iterator;
+    }
+
+    public Object next() {
+      return ForeignIntrinsics.next(this);
+    }
+  }
 }

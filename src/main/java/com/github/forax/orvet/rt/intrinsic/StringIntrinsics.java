@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -219,42 +221,44 @@ public final class StringIntrinsics {
 
   @Intrinsic
   public static String $str$(Object value) {
-    return switch (value) {
-      case String s -> s;
-      case Boolean b -> b ? "True" : "False";
-      case Long l -> Long.toString(l);
-      case BigInteger b -> intString(b);
-      case Double d -> floatString(d);
-      case PyNone _ -> "None";
-      case PyTuple t -> tupleRepr(t);
-      case PyList<?> list -> listRepr(list);
-      case PyDict<?,?> dict -> dictRepr(dict);
-      case PyFunction f -> functionRepr(f);
-      case PyRange r -> rangeRepr(r);
-      case PySlice s -> s.toString();
-      case PyType t -> t.toString();
+    switch (value) {
+      case String s -> { return s; }
+      case Boolean b -> { return b ? "True" : "False"; }
+      case Long l -> { return Long.toString(l); }
+      case BigInteger b -> { return intString(b); }
+      case Double d -> { return floatString(d); }
+      case PyNone _ -> { return "None"; }
+      case PyTuple t -> { return tupleRepr(t); }
+      case PyList<?> list -> { return listRepr(list); }
+      case PyDict<?,?> dict -> { return dictRepr(dict); }
+      case PyFunction f -> { return functionRepr(f); }
+      case PyRange r -> { return rangeRepr(r); }
+      case PySlice s -> { return s.toString(); }
+      case PyType t -> { return t.toString(); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.str(foreign); }
       default -> throw notCanonical("str", value);
-    };
+    }
   }
 
   @Intrinsic
   public static String $repr$(Object value) {
-    return switch (value) {
-      case String s -> quoteString(s);
-      case PyTuple t -> tupleRepr(t);
-      case PyList<?> list -> listRepr(list);
-      case PyDict<?,?> dict -> dictRepr(dict);
-      case Boolean b -> b ? "True" : "False";
-      case Long l -> Long.toString(l);
-      case BigInteger b -> intString(b);
-      case Double d -> floatString(d);
-      case PyNone _ -> "None";
-      case PyFunction f -> functionRepr(f);
-      case PyRange r -> rangeRepr(r);
-      case PySlice s -> s.toString();
-      case PyType t -> t.toString();
+    switch (value) {
+      case String s -> { return quoteString(s); }
+      case PyTuple t -> { return tupleRepr(t); }
+      case PyList<?> list -> { return listRepr(list); }
+      case PyDict<?,?> dict -> { return dictRepr(dict); }
+      case Boolean b -> { return b ? "True" : "False"; }
+      case Long l -> { return Long.toString(l); }
+      case BigInteger b -> { return intString(b); }
+      case Double d -> { return floatString(d); }
+      case PyNone _ -> { return "None"; }
+      case PyFunction f -> { return functionRepr(f); }
+      case PyRange r -> { return rangeRepr(r); }
+      case PySlice s -> { return s.toString(); }
+      case PyType t -> { return t.toString(); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.repr(foreign); }
       default -> throw notCanonical("repr", value);
-    };
+    }
   }
 
   /// Python's `ascii()`: the repr with the non-ASCII characters escaped.

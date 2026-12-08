@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.DictIterator;
 import com.github.forax.orvet.rt.PyIterator.ListIterator;
@@ -25,6 +27,7 @@ public final class IteratorIntrinsics {
       case PyList<?> list -> { return new ListIterator(list); }
       case PyDict<?,?> dict -> { return new DictIterator(dict); }
       case PyRange range -> { return RangeIntrinsics.iterator(range); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
       default -> throw new PyTypeError("'" + typeName(iterable) + "' object is not iterable");
     }
   }
@@ -38,6 +41,7 @@ public final class IteratorIntrinsics {
       case DictIterator it -> { return it.next(); }
       case PyIterator.SmallRangeIterator it -> { return it.next(); }
       case PyIterator.BigRangeIterator it -> { return it.next(); }
+      case PyIterator.ForeignIterator it -> { return it.next(); }
       default -> throw new PyTypeError("'" + typeName(iterator) + "' object has no next");
     }
   }

@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
@@ -19,14 +21,15 @@ public final class ItemIntrinsics {
 
   @Intrinsic
   public static long $len$(Object value) {
-    return switch (value) {
-      case String string -> (long) string.codePointCount(0, string.length());
-      case PyTuple tuple -> TupleIntrinsics.$size$(tuple);
-      case PyList<?> list -> (long) list.size();
-      case PyDict<?,?> dictionary -> DictIntrinsics.$size$(dictionary);
-      case PyRange range -> RangeIntrinsics.$size$(range);
+    switch (value) {
+      case String string -> { return (long) string.codePointCount(0, string.length()); }
+      case PyTuple tuple -> { return TupleIntrinsics.$size$(tuple); }
+      case PyList<?> list -> { return (long) list.size(); }
+      case PyDict<?,?> dictionary -> { return DictIntrinsics.$size$(dictionary); }
+      case PyRange range -> { return RangeIntrinsics.$size$(range); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.length(foreign); }
       default -> throw typeError("object of type '" + typeName(value) + "' has no len()");
-    };
+    }
   }
 
   @Intrinsic
@@ -47,8 +50,16 @@ public final class ItemIntrinsics {
       }
       case PyRange range -> { return RangeIntrinsics.$getItem$(range, index); }
       case String string -> { return StringIntrinsics.$getItem$(string, index); }
-      default -> throw new PyTypeError("'" + typeName(container) + "' object is not subscriptable");
+      default -> { return getItemGeneric(container, index); }
     }
+  }
+
+  /// The slow path of item access: a foreign container delegates to `operator.getitem`.
+  private static Object getItemGeneric(Object container, Object index) {
+    if (container instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.getItem(foreign, index);
+    }
+    throw new PyTypeError("'" + typeName(container) + "' object is not subscriptable");
   }
 
   @Intrinsic
@@ -62,8 +73,16 @@ public final class ItemIntrinsics {
         }
       }
       case PyDict<?,?> dict -> { return DictIntrinsics.$set$((PyDict<Object, Object>) dict, index, value); }
-      default -> throw typeError("'" + typeName(container) + "' does not support item assignment");
+      default -> { return setItemGeneric(container, index, value); }
     }
+  }
+
+  /// The slow path of item assignment: a foreign container delegates to `operator.setitem`.
+  private static Object setItemGeneric(Object container, Object index, Object value) {
+    if (container instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.setItem(foreign, index, value);
+    }
+    throw typeError("'" + typeName(container) + "' does not support item assignment");
   }
 
   @Intrinsic
@@ -77,8 +96,16 @@ public final class ItemIntrinsics {
         }
       }
       case PyDict<?,?> dict -> { return DictIntrinsics.$delete$((PyDict<Object, ?>) dict, index); }
-      default -> throw typeError("'" + typeName(container) + "' object doesn't support item deletion");
+      default -> { return deleteItemGeneric(container, index); }
     }
+  }
+
+  /// The slow path of item deletion: a foreign container delegates to `operator.delitem`.
+  private static Object deleteItemGeneric(Object container, Object index) {
+    if (container instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.deleteItem(foreign, index);
+    }
+    throw typeError("'" + typeName(container) + "' object doesn't support item deletion");
   }
 
   /// Converts Long and Boolean to long.

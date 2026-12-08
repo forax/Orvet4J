@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -48,17 +50,17 @@ public final class ComparisonIntrinsics {
       case Long l -> {
         switch (right) {
           case Long r -> { return l.longValue() == r.longValue(); }
-          default -> { return numericEquals(left, right); }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case Double l -> {
         switch (right) {
           case Double r -> { return l.doubleValue() == r.doubleValue(); }
-          default -> { return numericEquals(left, right); }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case BigInteger _,
-           Boolean _ -> { return numericEquals(left, right); }
+           Boolean _ -> { return equalsGeneric(left, right); }
       case String l -> {
         switch (right) {
           case String r -> { return l.equals(r); }
@@ -69,47 +71,71 @@ public final class ComparisonIntrinsics {
       case PyTuple l -> {
         switch (right) {
           case PyTuple r -> { return tupleEquals(l, r); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case PyList<?> l -> {
         switch (right) {
           case PyList<?> r -> { return listEquals(l, r); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case PyDict<?,?> l -> {
         switch (right) {
           case PyDict<?,?> r -> { return DictIntrinsics.equals(l, r); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case PyRange l -> {
         switch (right) {
           case PyRange r -> { return RangeIntrinsics.sameSequence(l, r); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case PySlice l -> {
         switch (right) {
           case PySlice r -> { return tupleEquals(l.asTuple(), r.asTuple()); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
       case PyFunction l -> { return right == l; }
       case PyType t -> { return right == t; }
-      default -> throw notCanonical("==", left);
+      default -> { return equalsGeneric(left, right); }
     }
   }
 
   @Intrinsic
   public static boolean $ne$(Object left, Object right) {
-    return !$eq$(left, right);
+    switch (left) {
+      case PyForeignObject foreign -> {
+        return ForeignIntrinsics.notEqual(foreign, left, right);
+      }
+      default -> {
+        switch (right) {
+          case PyForeignObject foreign -> {
+            return ForeignIntrinsics.notEqual(foreign, left, right);
+          }
+          default -> { return !$eq$(left, right); }
+        }
+      }
+    }
   }
 
   @Intrinsic
   public static boolean $sameOrEq$(Object left, Object right) {
-    return left == right || $eq$(left, right);
+    switch (left) {
+      case PyForeignObject foreign -> {
+        return ForeignIntrinsics.sameOrEqual(foreign, left, right);
+      }
+      default -> {
+        switch (right) {
+          case PyForeignObject foreign -> {
+            return ForeignIntrinsics.sameOrEqual(foreign, left, right);
+          }
+          default -> { return left == right || $eq$(left, right); }
+        }
+      }
+    }
   }
 
   // -- ordering
@@ -216,8 +242,21 @@ public final class ComparisonIntrinsics {
 
   // ------------------------------------------------------------------ generic paths
 
-  private static boolean numericEquals(Object left, Object right) {
-    return isNumber(right) && compareNumbers(left, right) == EQUAL;
+  /// The slow path of `==`: two numbers compare numerically, a foreign operand delegates
+  /// to Python `operator.eq` (its `__eq__` decides), None, functions and types compare by
+  /// identity, and two canonical values of different kinds are never equal.
+  private static boolean equalsGeneric(Object left, Object right) {
+    if (isNumber(left) && isNumber(right)) {
+      return compareNumbers(left, right) == EQUAL;
+    }
+    if (left instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.equal(foreign, left, right);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.equal(foreign, left, right);
+    }
+    IntrinsicSupport.checkCanonical(left);
+    return false;  // two canonical values of different kinds are never equal
   }
 
   private static boolean listEquals(PyList<?> left, PyList<?> right) {
@@ -248,10 +287,28 @@ public final class ComparisonIntrinsics {
     if (left instanceof PyList<?> l && right instanceof PyList<?> r) {
       return listOrder(l, r, op);
     }
+    if (left instanceof PyForeignObject foreign) {
+      return orderForeign(foreign, left, right, op);
+    }
+    if (right instanceof PyForeignObject foreign) {
+      return orderForeign(foreign, left, right, op);
+    }
     IntrinsicSupport.checkCanonical(left);
     IntrinsicSupport.checkCanonical(right);
     throw new PyTypeError("'" + symbol(op) + "' not supported between instances of '"
         + typeName(left) + "' and '" + typeName(right) + "'");
+  }
+
+  /// Applies the ordering operator to a foreign operand: Python rich comparisons may
+  /// return any object, so the result is converted with the truthy operation.
+  private static boolean orderForeign(PyForeignObject foreign, Object left, Object right, int op) {
+    return switch (op) {
+      case LT -> ForeignIntrinsics.lessThan(foreign, left, right);
+      case LE -> ForeignIntrinsics.lessOrEqual(foreign, left, right);
+      case GT -> ForeignIntrinsics.greaterThan(foreign, left, right);
+      case GE -> ForeignIntrinsics.greaterOrEqual(foreign, left, right);
+      default -> throw new AssertionError(op);
+    };
   }
 
 

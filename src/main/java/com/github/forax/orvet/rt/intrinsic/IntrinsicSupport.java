@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -8,7 +10,6 @@ import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
-import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
@@ -67,11 +68,15 @@ public final class IntrinsicSupport {
 
   /// Class check only: whether the value is one of the runtime's representation classes.
   /// (The "BigInteger never fits in a long" invariant is not checked here.)
+  /// A [PyForeignObject] is a valid Orvet runtime value: being canonical does not mean
+  /// that every operation is automatically supported, the unsupported ones still produce
+  /// their Python error or a deliberate unsupported-feature error.
   public static boolean isCanonical(Object v) {
     return v instanceof Long || v instanceof BigInteger || v instanceof Boolean || v instanceof Double
         || v instanceof String || v instanceof PyNone || v instanceof PyTuple || v instanceof PyList<?>
         || v instanceof PyDict<?, ?> || v instanceof PyFunction
-        || v instanceof PyRange || v instanceof PySlice || v instanceof PyType;
+        || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
+        || v instanceof PyForeignObject;
   }
 
   /// For "answer is false" paths that never look at a value's class.
@@ -91,6 +96,9 @@ public final class IntrinsicSupport {
 
   /// The name that type(value).__name__ would report.
   public static String typeName(Object value) {
+    if (value instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.typeName(foreign);
+    }
     try {
       return ((PyType) TypeIntrinsics.$type$(value)).function().name();
     } catch (NotCanonicalException _) {

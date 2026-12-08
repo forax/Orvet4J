@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -145,12 +146,106 @@ final class ForeignPythonRuntime {
     }
   }
 
+  /// The callables the runtime uses: Python builtins retrieved from the interpreter globals
+  /// and helpers installed by the [PRELUDE], resolved lazily on first use and cached per
+  /// runtime so no callable of one sub-interpreter is ever reused by another.
+  enum Callable {
+    IMPORT("__import__"),
+    LIST("list"),
+    DICT("dict"),
+    TUPLE("tuple"),
+    BOOL("bool"),
+    LEN("len"),
+    HASH("hash"),
+    STR("str"),
+    REPR("repr"),
+    FORMAT("format"),
+    INT("int"),
+    FLOAT("float"),
+    TYPE("type"),
+    ITER("iter"),
+    CLASSIFY("_orvet_classify"),
+    NEXT("_orvet_next");
+
+    private final String name;
+
+    Callable(String name) {
+      this.name = name;
+    }
+
+    String pythonName() {
+      return name;
+    }
+  }
+
+  /// The functions of Python's `operator` module that implement the foreign operations,
+  /// resolved lazily on first use and cached per runtime; the `operator` module itself is
+  /// imported through the interpreter's own import machinery on the first operator use.
+  enum Operator {
+    ADD("add"),
+    SUB("sub"),
+    MUL("mul"),
+    TRUE_DIV("truediv"),
+    FLOOR_DIV("floordiv"),
+    MOD("mod"),
+    POW("pow"),
+    LSHIFT("lshift"),
+    RSHIFT("rshift"),
+    AND("and_"),
+    OR("or_"),
+    XOR("xor"),
+
+    NEG("neg"),
+    POS("pos"),
+    INVERT("invert"),
+
+    IADD("iadd"),
+    ISUB("isub"),
+    IMUL("imul"),
+    IDIV("itruediv"),
+    IFLOOR_DIV("ifloordiv"),
+    IMOD("imod"),
+    IPOW("ipow"),
+    ILSHIFT("ilshift"),
+    IRSHIFT("irshift"),
+    IAND("iand"),
+    IOR("ior"),
+    IXOR("ixor"),
+
+    EQ("eq"),
+    NE("ne"),
+    LT("lt"),
+    LE("le"),
+    GT("gt"),
+    GE("ge"),
+
+    IS("is_"),
+    CONTAINS("contains"),
+    GETITEM("getitem"),
+    SETITEM("setitem"),
+    DELITEM("delitem");
+
+    private final String name;
+
+    Operator(String name) {
+      this.name = name;
+    }
+
+    String pythonName() {
+      return name;
+    }
+  }
+
   private final Thread ownerThread;
   private final SubInterpreter interpreter;
-  private final PyCallable importCallable;
-  private final PyCallable listCallable;
-  private final PyCallable dictCallable;
-  private final PyCallable tupleCallable;
+
+  /// Lazy per-runtime caches of the callables the runtime needs: Python builtins and prelude
+  /// helpers, and the functions of Python's `operator` module. A `ForeignPythonRuntime` is
+  /// thread-confined, so no synchronization is needed; a callable or operator function is
+  /// retrieved once per runtime, on first use, and is never shared between sub-interpreters.
+  private final EnumMap<Callable, PyCallable> callables;
+  private final EnumMap<Operator, PyCallable> operators ;
+  private PyObject operatorModule;
 
   /// Deferred reference management: the weak references whose [PyForeignObject] wrapper has
   /// become unreachable are drained (and their Python reference closed) during owner-thread
@@ -158,19 +253,22 @@ final class ForeignPythonRuntime {
   private final ReferenceQueue<PyForeignObject> referenceQueue;
   private final Set<WrapperReference> references;
 
-  private ForeignPythonRuntime(SubInterpreter interpreter, PyCallable importCallable, PyCallable listCallable, PyCallable dictCallable, PyCallable tupleCallable) {
+  private ForeignPythonRuntime(SubInterpreter interpreter) {
     this.interpreter = interpreter;
-    this.importCallable = importCallable;
-    this.listCallable = listCallable;
-    this.dictCallable = dictCallable;
-    this.tupleCallable = tupleCallable;
     this.ownerThread = Thread.currentThread();
+    this.callables = new EnumMap<>(Callable.class);
+    this.operators = new EnumMap<>(Operator.class);
     this.referenceQueue = new ReferenceQueue<>();
-    this.references = Collections.<WrapperReference>newSetFromMap(new IdentityHashMap<>());
+    this.references = Collections.newSetFromMap(new IdentityHashMap<>());
     super();
   }
 
   static final String PRELUDE = """
+      _ORVET_STOP = object()
+
+      def _orvet_next(iterator):
+          return next(iterator, _ORVET_STOP)
+
       def _orvet_classify(o):
           t = type(o)
           if t is bool:
@@ -185,6 +283,8 @@ final class ForeignPythonRuntime {
               return ('s', o)
           if o is None:
               return ('n', None)
+          if o is _ORVET_STOP:
+              return ('x', None)
           return ('o', o)
 
       def _orvet_callable(o):
@@ -194,6 +294,7 @@ final class ForeignPythonRuntime {
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
   /// thread. The process-wide configuration was already done by the static initializer,
   /// so creating a runtime only starts one interpreter.
+  /// Every callable (and every operator function) is resolved lazily, on its first use, and cached per runtime.
   public static ForeignPythonRuntime create(Path scriptDirectory) {
     // 1. Compute the Python import paths: the JEP Python package, the directory of the
     //    script, if any, and the entries of the user-provided `orvet.python.path`.
@@ -213,16 +314,13 @@ final class ForeignPythonRuntime {
 
     // 2. Create the JEP sub-interpreter on the current thread.
     try {
-      var interpreter = new SubInterpreter(new JepConfig().addIncludePaths(includePaths.toArray(String[]::new)));
+      var config = new JepConfig().addIncludePaths(includePaths.toArray(String[]::new));
+      var interpreter = new SubInterpreter(config);
 
-      // 3. Install the conversion prelude and cache the builtins used by the runtime.
+      // 3. Install the conversion prelude
       interpreter.exec(PRELUDE);
-      var importCallable = interpreter.getValue("__import__", PyCallable.class);
-      var listCallable = interpreter.getValue("list", PyCallable.class);
-      var dictCallable = interpreter.getValue("dict", PyCallable.class);
-      var tupleCallable = interpreter.getValue("tuple", PyCallable.class);
 
-      return new ForeignPythonRuntime(interpreter, importCallable, listCallable, dictCallable, tupleCallable);
+      return new ForeignPythonRuntime(interpreter);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -414,8 +512,80 @@ final class ForeignPythonRuntime {
     drainReferences();
     Objects.requireNonNull(moduleName);
     try {
-      var module = importCallable.callAs(PyObject.class, moduleName);
+      var module = callable(Callable.IMPORT).callAs(PyObject.class, moduleName);
       return wrap(module);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // lazy callable and operator resolution
+
+  /// The callable `key`, retrieved from the interpreter globals on its first use and cached
+  /// per runtime; a callable is never shared between sub-interpreters.
+  PyCallable callable(Callable key) {
+    checkOwnerThread();
+    return callables.computeIfAbsent(key, k -> {
+      try {
+        var resolved = interpreter.getValue(k.pythonName(), PyCallable.class);
+        if (resolved == null) {
+          throw new PyRuntimeError("the callable '" + k.pythonName() + "' is not defined in the interpreter");
+        }
+        return resolved;
+      } catch (JepException e) {
+        throw ForeignSupport.translate(e);
+      }
+    });
+  }
+
+  /// The Python `operator` module, imported through the interpreter's own import machinery
+  /// on the first operator use and cached per runtime (never shared between sub-interpreters).
+  private PyObject operatorModule() {
+    checkOwnerThread();
+    var operatorModule = this.operatorModule;
+    if (operatorModule != null) {
+      return operatorModule;
+    }
+    try {
+      var module = callable(Callable.IMPORT).callAs(PyObject.class, "operator");
+      this.operatorModule = module;
+      return module;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// The operator function `key`, retrieved from the `operator` module on its first use and
+  /// cached per runtime; a function is never shared between sub-interpreters.
+  PyCallable operator(Operator key) {
+    checkOwnerThread();
+    return operators.computeIfAbsent(key, k -> {
+      try {
+        return operatorModule().getAttr(k.pythonName(), PyCallable.class);
+      } catch (JepException e) {
+        throw ForeignSupport.translate(e);
+      }
+    });
+  }
+
+  /// Invokes an already-resolved callable with Orvet values and returns the exposed result.
+  ///
+  /// All the arguments of one invocation share the same identity memo, so the same Orvet
+  /// container (or foreign object) appearing at several argument positions — positional or
+  /// keyword — reaches Python as one and the same object. The memo is local to this
+  /// invocation: independent invocations use independent memos. CPython performs the actual
+  /// argument binding and validation.
+  Object invoke(PyCallable callable, Object... arguments) {
+    checkOwnerThread();
+    drainReferences();
+    var memo = new IdentityHashMap<Object, Object>();
+    var pyArguments = new Object[arguments.length];
+    for (var i = 0; i < arguments.length; i++) {
+      pyArguments[i] = toPython(this, arguments[i], memo);
+    }
+    try {
+      return expose(this, callable.callAs(PyObject.class, pyArguments));
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -447,15 +617,20 @@ final class ForeignPythonRuntime {
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.
   /// CPython performs the actual argument binding and validation.
+  ///
+  /// The positional arguments and the keyword argument values share one identity memo, so
+  /// a value appearing both positionally and as a keyword (or several times in either set)
+  /// reaches Python as one and the same object.
   public Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
     Objects.requireNonNull(args);
     checkOwnerThread();
     drainReferences();
     try {
       var pyCallable = callable.pyObject().as(PyCallable.class);
+      var memo = new IdentityHashMap<Object, Object>();
       var pyArgs = new Object[args.length];
       for (var i = 0; i < args.length; i++) {
-        pyArgs[i] = toPython(this, args[i]);
+        pyArgs[i] = toPython(this, args[i], memo);
       }
       if (kwargs == null || kwargs.entryCount() == 0) {
         return expose(this, pyCallable.callAs(PyObject.class, pyArgs));
@@ -470,7 +645,7 @@ final class ForeignPythonRuntime {
           throw new PyTypeError("keyword argument names must be strings, got '" +
               kwargs.keyAt(i) + "'");
         }
-        keywordMap.put(name, toPython(this, kwargs.valueAt(i)));
+        keywordMap.put(name, toPython(this, kwargs.valueAt(i), memo));
       }
       return expose(this, pyCallable.callAs(PyObject.class, pyArgs, keywordMap));
     } catch (JepException e) {
@@ -544,10 +719,11 @@ final class ForeignPythonRuntime {
       // the tuple is NOT used: JEP's default conversions would have materialized
       // containers as Java collections, so the raw `object` received by this method
       // is wrapped instead, preserving the reference identity.
-      var tagged = (java.util.List<?>) runtime.interpreter.invoke("_orvet_classify", object);
+      var tagged = (java.util.List<?>) runtime.callable(Callable.CLASSIFY).callAs(Object.class, object);
       var kind = (String) tagged.get(0);
       var value = tagged.get(1);
       return switch (kind) {
+        case "x" -> null;                            // the private stop sentinel of _orvet_next
         case "b" -> value;                           // Boolean
         case "i" -> value;                           // Long
         case "I" -> new BigInteger((String) value);  // int too large for a long
@@ -611,7 +787,7 @@ final class ForeignPythonRuntime {
     }
     try {
       // create the python list first, so cycles can refer to it while it is being filled
-      var pyObject = runtime.listCallable.callAs(PyObject.class, EMPTY_ARGS);
+      var pyObject = runtime.callable(Callable.LIST).callAs(PyObject.class, EMPTY_ARGS);
       memo.put(list, pyObject);
       var append = pyObject.getAttr("append", PyCallable.class);
       for (var i = 0; i < list.size(); i++) {
@@ -637,7 +813,7 @@ final class ForeignPythonRuntime {
       for (var i = 0; i < tuple.size(); i++) {
         elements.add(toPython(runtime, tuple.get(i), memo));
       }
-      var pyObject = runtime.tupleCallable.callAs(PyObject.class, new Object[] { elements });
+      var pyObject = runtime.callable(Callable.TUPLE).callAs(PyObject.class, new Object[] { elements });
       memo.put(tuple, pyObject);
       return pyObject;
     } catch (JepException e) {
@@ -653,7 +829,7 @@ final class ForeignPythonRuntime {
     }
     try {
       // create the python dict first, so cycles can refer to it while it is being filled
-      var pyObject = runtime.dictCallable.callAs(PyObject.class, EMPTY_ARGS);
+      var pyObject = runtime.callable(Callable.DICT).callAs(PyObject.class, EMPTY_ARGS);
       memo.put(dict, pyObject);
       var setItem = pyObject.getAttr("__setitem__", PyCallable.class);
       for (var i = 0; i < dict.entryCount(); i++) {

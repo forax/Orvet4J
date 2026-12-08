@@ -599,6 +599,67 @@ public final class ForeignPythonRuntimeTest {
         run("import mymodule\ndel mymodule.ANSWER\n"));
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // argument conversion identity
+
+  @Test
+  public void argumentsOfOneCallShareOneIdentityMemo() {
+    var context = run("""
+        import protocol
+        shared = [1, 2]
+        probe = protocol.Probe(21)
+        a = protocol.same_identity(shared, shared, first=shared)
+        b = protocol.same_identity(probe, probe, first=probe)
+        c = protocol.same_identity([1], [1], first=[1])
+        """);
+    assertEquals(Boolean.TRUE, context.getGlobal("a"),
+        "a native container passed positionally twice and as a keyword value reaches Python as one object");
+    assertEquals(Boolean.TRUE, context.getGlobal("b"));
+    assertEquals(Boolean.FALSE, context.getGlobal("c"), "three distinct lists stay distinct");
+  }
+
+  @Test
+  public void cyclicNativeContainersKeepTheirIdentityAcrossArguments() {
+    var context = run("""
+        import protocol
+        shared = []
+        shared.append(shared)
+        a = protocol.same_identity(shared, shared, first=shared)
+        b = protocol.same_elements((shared, shared))
+        """);
+    assertEquals(Boolean.TRUE, context.getGlobal("a"),
+        "the cyclic list converts to a single self-referencing Python list");
+    assertEquals(Boolean.TRUE, context.getGlobal("b"),
+        "the two elements of the pair are the same converted object");
+  }
+
+  @Test
+  public void foreignObjectsNestedInNativeContainersKeepTheirIdentity() {
+    var context = run("""
+        import protocol
+        probe = protocol.Probe(21)
+        other = protocol.Probe(21)
+        a = protocol.same_elements((probe, probe))
+        b = protocol.same_elements((probe, other))
+        """);
+    assertEquals(Boolean.TRUE, context.getGlobal("a"),
+        "the same foreign object appearing twice in one invocation reaches Python once");
+    assertEquals(Boolean.FALSE, context.getGlobal("b"), "two distinct foreign objects stay distinct");
+  }
+
+  @Test
+  public void independentInvocationsUseIndependentIdentityMemos() {
+    var context = run("""
+        import protocol
+        shared = [1, 2]
+        first = protocol.remember(shared)
+        second = protocol.remember(shared)
+        """);
+    assertEquals(Boolean.FALSE, context.getGlobal("first"), "the first call has nothing to compare with");
+    assertEquals(Boolean.FALSE, context.getGlobal("second"),
+        "each invocation converts its arguments again: the memo is local to one invocation");
+  }
+
   /// Locates the test Python library, `src/test/resources/foreign`, walking up from the
   /// working directory so the tests work from the project root or a submodule directory.
   private static Path testPythonLibrary() {

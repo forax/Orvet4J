@@ -61,7 +61,7 @@ final class Builtins {
           fixed("NoneType", 0),
           fixed("function", 0),
           fixed("builtin_function_or_method", 0),
-          specialized("type", 0, TypeIntrinsics.class, PyType.class, "object")
+          specialized("type", 0, TypeIntrinsics.class, Object.class, "object")
       };
       var constructorFunctions = new HashMap<String, PyFunction>();
       for (var constructor : constructors) {

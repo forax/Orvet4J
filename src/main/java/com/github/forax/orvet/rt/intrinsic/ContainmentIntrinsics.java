@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PyTuple;
@@ -26,6 +28,7 @@ public final class ContainmentIntrinsics {
       case PyList<?> list -> { return ListIntrinsics.$in$(list, item); }
       case PyDict<?,?> dict -> { return DictIntrinsics.$in$(dict, item); }
       case PyRange range -> { return RangeIntrinsics.$in$(range, item); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.contains(foreign, item); }
       default -> throw new PyTypeError("argument of type '" + typeName(container) + "' is not iterable");
     }
   }

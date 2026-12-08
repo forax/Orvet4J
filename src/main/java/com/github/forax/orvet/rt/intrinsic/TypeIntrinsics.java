@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -23,8 +25,12 @@ import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.typeName;
 public final class TypeIntrinsics {
   private TypeIntrinsics() { throw new AssertionError(); }
 
+  /// The type of a value: a [PyType] for the native Orvet values, and a foreign Python
+  /// type object for a foreign operand, since arbitrary Python classes can not be
+  /// represented by a PyType. The returned foreign type remains callable and supports
+  /// attribute lookup through the foreign-object mechanisms.
   @Intrinsic
-  public static PyType $type$(Object value) {
+  public static Object $type$(Object value) {
     switch (value) {
       case Long _, BigInteger _ -> { return PyType.INT; }
       case Boolean _ -> { return PyType.BOOL; }
@@ -38,6 +44,7 @@ public final class TypeIntrinsics {
       case PySlice _ -> { return PyType.SLICE; }
       case PyType _ -> { return PyType.TYPE; }
       case PyFunction f -> { return f.isBuiltin() ? PyType.BUILTIN_FUNCTION_OR_METHOD : PyType.FUNCTION; }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.type(foreign); }
       default -> throw new NotCanonicalException("not canonical", value);
     }
   }
@@ -76,9 +83,17 @@ public final class TypeIntrinsics {
       }
       case Double d -> { return d; }
       case String s -> { return parseFloat(s); }
-      default -> throw new PyTypeError("float() argument must be a string or a real number, not '"
-          + typeName(value) + "'");
+      default -> { return floatGeneric(value); }
     }
+  }
+
+  /// The slow path of float(): a foreign object delegates to the Python `float` builtin.
+  private static Object floatGeneric(Object value) {
+    if (value instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.floatValue(foreign);
+    }
+    throw new PyTypeError("float() argument must be a string or a real number, not '"
+        + typeName(value) + "'");
   }
 
   @Intrinsic
@@ -107,9 +122,17 @@ public final class TypeIntrinsics {
         return normalizeInt(new BigDecimal(d).toBigInteger());
       }
       case String string -> { return parseInteger(string, 10); }
-      default -> throw new PyTypeError("int() argument must be a string, a bytes-like object or a real number, not '"
-          + typeName(value) + "'");
+      default -> { return intGeneric(value); }
     }
+  }
+
+  /// The slow path of int(): a foreign object delegates to the Python `int` builtin.
+  private static Object intGeneric(Object value) {
+    if (value instanceof PyForeignObject foreign) {
+      return ForeignIntrinsics.intValue(foreign);
+    }
+    throw new PyTypeError("int() argument must be a string, a bytes-like object or a real number, not '"
+        + typeName(value) + "'");
   }
 
   private static Object int_twoArg(Object value, Object index) {

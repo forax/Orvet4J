@@ -1,6 +1,8 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -47,6 +49,7 @@ public final class HashingIntrinsics {
       case PyRange range -> { return hashTuple(RangeIntrinsics.canonicalTuple(range)); }
       case PySlice slice -> { return hashTuple(slice.asTuple()); }
       case PyNone _, PyType _, PyFunction _ -> { return hashIdentity(value); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.hash(foreign); }
       default -> throw notCanonical(value);
     }
   }
