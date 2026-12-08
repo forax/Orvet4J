@@ -150,6 +150,34 @@ final class ASTPrinter {
       case Expr.DictDisplay e -> node("dict", l, c, e.entries().stream()
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());
+      case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
+    };
+  }
+
+  private String fstringParts(List<Expr.FStringPart> parts) {
+    return parts.stream().map(this::fstringPart).collect(Collectors.joining(" ", "[", "]"));
+  }
+
+  private String fstringPart(Expr.FStringPart part) {
+    return switch (part) {
+      case Expr.FStringPart.Text t -> quote(t.text());
+      case Expr.FStringPart.Field f -> {
+        var parts = new ArrayList<String>();
+        if (f.debugPrefix() != null) {
+          parts.add(quote(f.debugPrefix()));
+        }
+        parts.add(expr(f.expression()));
+        switch (f.conversion()) {
+          case NONE -> { }
+          case STR -> parts.add("!s");
+          case REPR -> parts.add("!r");
+          case ASCII -> parts.add("!a");
+        }
+        if (f.hasFormatSpec()) {
+          parts.add(node(":", f.line(), f.column(), fstringParts(f.formatSpec())));
+        }
+        yield node("field", f.line(), f.column(), parts);
+      }
     };
   }
 

@@ -71,6 +71,15 @@ final class Literals {
     return unescape(body, line, column);
   }
 
+  /// Decodes the text of one FSTRING_MIDDLE token (escapes only: no prefix, no quotes).
+  /// Raw f-strings keep the text verbatim.
+  static String decodeMiddle(String text, boolean raw, int line, int column) {
+    if (raw || text.indexOf('\\') < 0) {
+      return text;
+    }
+    return unescape(text, line, column);
+  }
+
   private static String unescape(String body, int line, int column) {
     if (body.indexOf('\\') < 0) {
       return body;
@@ -84,7 +93,13 @@ final class Literals {
         sb.append(c);
         continue;
       }
-      var e = body.charAt(i++);  // the lexer guarantees a character after the backslash
+      if (i == n) {
+        // a lone trailing backslash, left by the lexer when it splits '\{' into
+        // a middle text and a replacement field
+        sb.append('\\');
+        break;
+      }
+      var e = body.charAt(i++);  // otherwise the token grammar guarantees a character after the backslash
       switch (e) {
         case '\n' -> { }  // line continuation
         case '\\' -> sb.append('\\');

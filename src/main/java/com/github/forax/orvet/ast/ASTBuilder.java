@@ -45,6 +45,11 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.FactorContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.File_inputContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.For_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.FstringContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_conversionContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_format_specContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_full_format_specContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_middleContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_replacement_fieldContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Function_defContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Function_def_rawContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.GenexpContext;
@@ -149,13 +154,16 @@ import java.util.Optional;
  * be silently accepted.
  */
 public final class ASTBuilder {
+  private final String source;
   private boolean inFunction;
   private int loopDepth;
 
-  private ASTBuilder() {}
+  private ASTBuilder(String source) {
+    this.source = source;
+  }
 
-  public static Script createScript(String code) {
-    var lexer = new PythonLexer(CharStreams.fromString(code));
+  public static Script createScript(String source) {
+    var lexer = new PythonLexer(CharStreams.fromString(source));
     lexer.removeErrorListeners();
     var throwingErrorListener = new ThrowingErrorListener();
     lexer.addErrorListener(throwingErrorListener);
@@ -163,7 +171,7 @@ public final class ASTBuilder {
     parser.removeErrorListeners();
     parser.addErrorListener(throwingErrorListener);
     var tree = parser.file_input();
-    return new Script(new ASTBuilder().fileInput(tree));
+    return new Script(new ASTBuilder(source).fileInput(tree));
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -1029,16 +1037,147 @@ public final class ASTBuilder {
   }
 
   private Expr strings(StringsContext ctx) {
-    var sb = new StringBuilder();
+    var parts = new ArrayList<Expr.FStringPart>();
     for (var child : ctx.children) {
       switch (child) {
-        case StringContext s -> sb.append(Literals.decodeString(s.getText(), line(s), column(s)));
-        case FstringContext f -> throw unsupported("f-string", f);
+        case StringContext s -> addText(parts, Literals.decodeString(s.getText(), line(s), column(s)));
+        case FstringContext f -> fstring(f, parts);
         case TstringContext t -> throw unsupported("t-string", t);
         default -> throw new AssertionError(child.getText());
       }
     }
-    return new Expr.Literal(sb.toString(), line(ctx), column(ctx));  // adjacent literals are concatenated
+    if (!hasField(parts)) {
+      var sb = new StringBuilder();
+      for (var part : parts) {
+        if (part instanceof Expr.FStringPart.Text(String text)) {
+          sb.append(text);
+        }
+      }
+      return new Expr.Literal(sb.toString(), line(ctx), column(ctx));  // adjacent literals are concatenated
+    }
+    return new Expr.JoinedString(parts, line(ctx), column(ctx));
+  }
+
+  // -- f-strings (PEP 498 and PEP 701)
+
+  private void fstring(FstringContext ctx, List<Expr.FStringPart> out) {
+    var raw = false;
+    for (var child : ctx.children) {
+      switch (child) {
+        case TerminalNode terminal when terminal.getSymbol().getType() == PythonLexer.FSTRING_START ->
+            raw = isRaw(terminal.getText());
+        case TerminalNode _ -> { }  // FSTRING_END
+        case Fstring_middleContext middle -> fstringMiddle(middle, out, raw);
+        default -> throw new AssertionError(ctx.getText());
+      }
+    }
+  }
+
+  private void fstringMiddle(Fstring_middleContext ctx, List<Expr.FStringPart> out, boolean raw) {
+    switch (ctx.getChild(0)) {
+      case Fstring_replacement_fieldContext field -> out.add(replacementField(field, raw));
+      case TerminalNode terminal ->
+          addText(out, Literals.decodeMiddle(terminal.getText(), raw, line(ctx), column(ctx)));
+      default -> throw new AssertionError(ctx.getText());
+    }
+  }
+
+  private Expr.FStringPart.Field replacementField(Fstring_replacement_fieldContext ctx, boolean raw) {
+    var expression = annotatedRhs(one(ctx, Annotated_rhsContext.class));
+
+    // debug syntax: the exact source text between '{' and the '=', both included, extended
+    // with the whitespace following the '=' (CPython keeps it in the debug text, but stops at
+    // the conversion, the ':' or the '}')
+    var debugPrefix = (String) null;
+    for (var child : ctx.children) {
+      if (child instanceof TerminalNode terminal && terminal.getText().equals("=")) {
+        var start = ctx.getStart().getStopIndex() + 1;
+        var end = terminal.getSymbol().getStopIndex() + 1;
+        while (end < source.length() && isSpace(source.charAt(end))) {
+          end++;
+        }
+        debugPrefix = source.substring(start, end);
+        break;
+      }
+    }
+
+    var conversion = switch (one(ctx, Fstring_conversionContext.class)) {
+      case null -> Expr.FStringPart.Field.Conversion.NONE;
+      case Fstring_conversionContext c -> conversion(c);
+    };
+
+    var specCtx = one(ctx, Fstring_full_format_specContext.class);
+    var formatSpec = specCtx == null ? List.<Expr.FStringPart>of() : formatSpec(specCtx, raw);
+
+    // a debug field without explicit conversion formats with repr, unless a format
+    // specification is present, then it formats like str
+    if (debugPrefix != null && conversion == Expr.FStringPart.Field.Conversion.NONE && specCtx == null) {
+      conversion = Expr.FStringPart.Field.Conversion.REPR;
+    }
+    return new Expr.FStringPart.Field(expression, conversion, specCtx != null, formatSpec,
+        debugPrefix, line(ctx), column(ctx));
+  }
+
+  private Expr.FStringPart.Field.Conversion conversion(Fstring_conversionContext ctx) {
+    var name = identifier(one(ctx, NameContext.class));
+    return switch (name) {
+      case "s" -> Expr.FStringPart.Field.Conversion.STR;
+      case "r" -> Expr.FStringPart.Field.Conversion.REPR;
+      case "a" -> Expr.FStringPart.Field.Conversion.ASCII;
+      default -> throw syntaxError("f-string: invalid conversion character: expected 's', 'r', or 'a'", ctx);
+    };
+  }
+
+  /// A format specification: literal text interleaved with replacement fields.
+  private List<Expr.FStringPart> formatSpec(Fstring_full_format_specContext ctx, boolean raw) {
+    var parts = new ArrayList<Expr.FStringPart>();
+    for (var spec : all(ctx, Fstring_format_specContext.class)) {
+      switch (spec.getChild(0)) {
+        case Fstring_replacement_fieldContext field -> parts.add(replacementField(field, raw));
+        case TerminalNode terminal ->
+            addText(parts, Literals.decodeMiddle(terminal.getText(), raw, line(spec), column(spec)));
+        default -> throw new AssertionError(ctx.getText());
+      }
+    }
+    return parts;
+  }
+
+  private static boolean isRaw(String fstringStart) {
+    for (var i = 0; i < fstringStart.length(); i++) {
+      var c = fstringStart.charAt(i);
+      if (c == 'r' || c == 'R') {
+        return true;
+      }
+      if (c == '\'' || c == '"') {
+        return false;  // the quotes terminate the prefix
+      }
+    }
+    return false;
+  }
+
+  private static boolean isSpace(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+  }
+
+  /// Appends a text part, merging it with the previous one; empty text is dropped.
+  private static void addText(List<Expr.FStringPart> parts, String text) {
+    if (text.isEmpty()) {
+      return;
+    }
+    if (!parts.isEmpty() && parts.getLast() instanceof Expr.FStringPart.Text(String previousText)) {
+      parts.set(parts.size() - 1, new Expr.FStringPart.Text(previousText + text));
+      return;
+    }
+    parts.add(new Expr.FStringPart.Text(text));
+  }
+
+  private static boolean hasField(List<Expr.FStringPart> parts) {
+    for (var part : parts) {
+      if (part instanceof Expr.FStringPart.Field) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private Expr group(GroupContext ctx) {

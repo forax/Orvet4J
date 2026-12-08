@@ -26,6 +26,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import static org.objectweb.asm.Opcodes.*;
@@ -42,6 +43,7 @@ public final class BytecodeGenerator {
   private static final int MAX_PARAMETERS = 253;           // JVM and MethodHandle limit
   private static final int MAX_CALL_ARGUMENTS = MAX_PARAMETERS - 1;
   private static final int LDC_CHUNK = 20_000;             // 3 bytes per char at most, 65535 bytes per constant
+  private static final int MAX_CONCAT_DYNAMIC_ARGUMENTS = 200;  // max dynamic String arguments per concatenation
 
   private static final String GEN_PACKAGE = "com/github/forax/orvet/gen/";
   private static final String RT = "com/github/forax/orvet/rt/RT";
@@ -60,6 +62,8 @@ public final class BytecodeGenerator {
   private static final String LIST = INTRINSICS + "ListIntrinsics";
   private static final String TUPLE = INTRINSICS + "TupleIntrinsics";
   private static final String ITEM = INTRINSICS + "ItemIntrinsics";
+  private static final String STRING = INTRINSICS + "StringIntrinsics";
+  private static final String FORMATTING = INTRINSICS + "FormattingIntrinsics";
 
   private static final String O = "Ljava/lang/Object;";
   private static final String UNARY = "(" + O + ")" + O;
@@ -67,6 +71,7 @@ public final class BytecodeGenerator {
   private static final String TRINARY = "(" + O + O + O + ")" + O;
   private static final String UNARY_BOOL = "(" + O + ")Z";
   private static final String BINARY_BOOL = "(" + O + O + ")Z";
+  private static final String UNARY_STRING = "(" + O + ")Ljava/lang/String;";
 
   private static final String BSM_PREFIX =
       "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;";
@@ -87,6 +92,12 @@ public final class BytecodeGenerator {
   private static final Handle BSM_GET_ATTRIBUTE = bsm("bsmGetAttribute", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_CONST = bsm("bsmConst", CONDY_PREFIX + O + ")" + O);
   private static final Handle BSM_BIG_INT = bsm("bsmBigInt", CONDY_PREFIX + "Ljava/lang/String;)" + O);
+
+  /// Assembles the f-string concatenations; the recipe and the constant placeholders are the
+  /// last bootstrap arguments. Every dynamic argument is already a Java String.
+  private static final Handle BSM_STRING_CONCAT = new Handle(H_INVOKESTATIC,
+      "java/lang/invoke/StringConcatFactory", "makeConcatWithConstants",
+      BSM_PREFIX + "Ljava/lang/String;[Ljava/lang/Object;" + CALL_SITE, false);
 
   // ---------------------------------------------------------------------------------------------
   // naming and types, shared with the runtime
@@ -760,6 +771,7 @@ public final class BytecodeGenerator {
         case Expr.ListDisplay d -> listDisplay(d);
         case Expr.TupleDisplay d -> tupleDisplay(d);
         case Expr.DictDisplay d -> dictDisplay(d);
+        case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
       }
     }
 
@@ -842,6 +854,138 @@ public final class BytecodeGenerator {
               "([Ljava/lang/Object;)L" + PY_TUPLE + ";", false);
         }
       }
+    }
+
+    // --  f-strings
+
+    /// A StringConcatFactory recipe and the String constants referenced by its
+    /// constant tags, in the order the tags occur in the recipe.
+    private record Recipe(String recipe, List<String> constants) {
+      /// The tags of a StringConcatFactory recipe: one stands for a dynamic String argument,
+      /// the other for a String constant passed as a bootstrap argument.
+      private static final char RECIPE_ARGUMENT = '\u0001';
+      private static final char RECIPE_CONSTANT = '\u0002';
+
+      Recipe {
+        Objects.requireNonNull(recipe);
+        constants = List.copyOf(constants);
+      }
+
+      /// Builds the concatenation recipe of a sequence of parts: the text of the [Expr.FStringPart.Text] parts and
+      /// of the debug prefixes becomes literal recipe text, every [Expr.FStringPart.Field] contributes an argument
+      /// tag. A literal occurrence of a recipe tag in the text is represented by a constant tag
+      /// whose value is returned in the recipe constants.
+      ///
+      /// Shared by the front-end validation and the bytecode generation, so both agree on the
+      /// same recipe.
+      static Recipe concatRecipe(List<Expr.FStringPart> parts) {
+        var sb = new StringBuilder();
+        var constants = new ArrayList<String>();
+        for (var part : parts) {
+          switch (part) {
+            case Expr.FStringPart.Text(var text) -> appendRecipeText(sb, constants, text);
+            case Expr.FStringPart.Field(var _, var _, var _, var _, var debugPrefix, var _, var _) -> {
+              if (debugPrefix != null) {
+                appendRecipeText(sb, constants, debugPrefix);
+              }
+              sb.append(Recipe.RECIPE_ARGUMENT);
+            }
+          }
+        }
+        return new Recipe(sb.toString(), constants);
+      }
+
+      private static void appendRecipeText(StringBuilder sb, List<String> constants, String text) {
+        for (var i = 0; i < text.length(); i++) {
+          var c = text.charAt(i);
+          if (c == Recipe.RECIPE_ARGUMENT || c == Recipe.RECIPE_CONSTANT) {
+            sb.append(Recipe.RECIPE_CONSTANT);
+            constants.add(String.valueOf(c));
+          } else {
+            sb.append(c);
+          }
+        }
+      }
+    }
+
+    /// Emits one concatenation call site for a sequence of parts with at least one
+    /// replacement field; the parts are evaluated from left to right.
+    private void concat(List<Expr.FStringPart> parts, int line, int column) {
+      var recipe = Recipe.concatRecipe(parts);
+      var argumentCount = 0;
+      for (var part : parts) {
+        switch (part) {
+          case Expr.FStringPart.Field field -> {
+            emitField(field);
+            argumentCount++;
+          }
+          case Expr.FStringPart.Text _ -> { }  // the text is in the recipe
+        }
+      }
+      if (argumentCount > MAX_CONCAT_DYNAMIC_ARGUMENTS) {
+        throw new SemanticErrorException(
+            "f-string has more than " + MAX_CONCAT_DYNAMIC_ARGUMENTS + " replacement fields",
+            line, column);
+      }
+      mv.visitInvokeDynamicInsn("makeConcatWithConstants",
+          "(" + "Ljava/lang/String;".repeat(argumentCount) + ")Ljava/lang/String;",
+          BSM_STRING_CONCAT, bootstrapArguments(recipe));
+    }
+
+    /// Emits one replacement field: the expression, then the optional conversion, then the
+    /// optional format specification, leaving one Java String on the stack.
+    private void emitField(Expr.FStringPart.Field field) {
+      expr(field.expression());
+      switch (field.conversion()) {
+        case NONE -> {
+          if (!field.hasFormatSpec()) {
+            intrinsic(STRING, "$str$", UNARY_STRING);  // the default conversion of a field
+          }
+        }
+        case STR -> intrinsic(STRING, "$str$", UNARY_STRING);
+        case REPR -> intrinsic(STRING, "$repr$", UNARY_STRING);
+        case ASCII -> mv.visitMethodInsn(INVOKESTATIC, STRING, "ascii", UNARY_STRING, false);
+      }
+      if (field.hasFormatSpec()) {
+        formatSpec(field.formatSpec(), field.line(), field.column());
+        mv.visitMethodInsn(INVOKESTATIC, FORMATTING, "formatValue",
+            "(" + O + "Ljava/lang/String;)Ljava/lang/String;", false);
+      }
+    }
+
+    /// A format specification is a String: a constant when it has no replacement field,
+    /// otherwise its own concatenation call site.
+    private void formatSpec(List<Expr.FStringPart> parts, int line, int column) {
+      if (!hasField(parts)) {
+        var sb = new StringBuilder();
+        for (var part : parts) {
+          if (part instanceof Expr.FStringPart.Text(String text)) {
+            sb.append(text);
+          }
+        }
+        pushString(sb.toString());
+        return;
+      }
+      concat(parts, line, column);
+    }
+
+    private static boolean hasField(List<Expr.FStringPart> parts) {
+      for (var part : parts) {
+        if (part instanceof Expr.FStringPart.Field) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static Object[] bootstrapArguments(Recipe recipe) {
+      var constants = recipe.constants();
+      var arguments = new Object[1 + constants.size()];
+      arguments[0] = recipe.recipe();
+      for (var i = 0; i < constants.size(); i++) {
+        arguments[i + 1] = constants.get(i);
+      }
+      return arguments;
     }
 
     private void literal(Object value) {

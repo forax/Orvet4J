@@ -58,6 +58,7 @@ and successful parsing does not necessarily mean that a construct is executable.
 | Comparisons | Equality, ordering, chained comparisons and membership |
 | Boolean expressions | `and`, `or`, `not`, conditional expressions and truth-value testing |
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
+| F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
 | Collections | Lists, dictionaries and tuples |
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `range` and `slice` |
@@ -94,7 +95,7 @@ The following Python features are currently outside the supported subset:
 - List, dictionary and set comprehensions.
 - `from ... import ...`, relative imports and import alias stores.
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
-- F-strings and bytes literals.
+- Bytes literals and t-strings.
 - Tuple unpacking.
 - `is` and `is not` comparisons.
 

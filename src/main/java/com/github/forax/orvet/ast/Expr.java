@@ -2,6 +2,7 @@ package com.github.forax.orvet.ast;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.Objects;
 
 import static java.util.Objects.requireNonNull;
 
@@ -194,6 +195,62 @@ public sealed interface Expr {
   record DictDisplay(List<DictEntry> entries, int line, int column) implements Expr {
     public DictDisplay {
       entries = List.copyOf(entries);
+    }
+  }
+
+  /// An f-string (PEP 498 and PEP 701), possibly the concatenation of adjacent string and
+  /// f-string literals, as a sequence of literal text and replacement fields. A sequence
+  /// without replacement field is a [Literal] instead.
+  record JoinedString(
+      List<FStringPart> parts,
+      int line,
+      int column
+  ) implements Expr {
+    public JoinedString {
+      parts = List.copyOf(parts);
+    }
+  }
+
+  /// One part of an f-string: either literal text or a replacement field.
+  ///
+  /// A format specification is itself a sequence of [FStringPart], so replacement fields can be
+  /// nested inside a format specification ({@code f"{value:{width}.{precision}f}"}).
+  sealed interface FStringPart permits FStringPart.Text, FStringPart.Field {
+    /// A piece of literal text, already escape-decoded.
+    record Text(String text) implements FStringPart {
+      public Text {
+        Objects.requireNonNull(text);
+      }
+    }
+
+    /// A replacement field; every field is one dynamic String argument of the concatenation
+    /// call site of the sequence that contains it.
+    ///
+    /// {@code hasFormatSpec} distinguishes an absent format specification from an explicitly
+    /// empty one ({@code f"{value}"} versus {@code f"{value:}"}).
+    ///
+    /// {@code debugPrefix} is null when the field does not use the debug syntax ({@code =});
+    /// otherwise it is the exact source text between the opening brace and the {@code =},
+    /// both included, with the whitespace preserved ({@code f"{ value = }"} gives {@code " value = "}).
+    record Field(
+        Expr expression,
+        Conversion conversion,
+        boolean hasFormatSpec,
+        List<FStringPart> formatSpec,
+        String debugPrefix,  // maybe null
+        int line,
+        int column
+    ) implements FStringPart {
+      /// The conversion of a replacement field, {@code !s}, {@code !r}, {@code !a}, or none.
+      public enum Conversion {
+        NONE, STR, REPR, ASCII
+      }
+
+      public Field {
+        Objects.requireNonNull(expression);
+        Objects.requireNonNull(conversion);
+        formatSpec = List.copyOf(formatSpec);
+      }
     }
   }
 }

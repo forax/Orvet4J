@@ -383,6 +383,16 @@ public final class ScopeAnalyzer {
           resolveExpr(entry.value(), scope);
         }
       }
+      case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
+    }
+  }
+
+  private static void resolveFStringParts(List<Expr.FStringPart> parts, FunctionScope scope) {
+    for (var part : parts) {
+      if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
+        resolveExpr(expression, scope);
+        resolveFStringParts(formatSpec, scope);
+      }
     }
   }
 
@@ -740,6 +750,16 @@ public final class ScopeAnalyzer {
           checkExpr(entry.key(), scope, assigned);
           checkExpr(entry.value(), scope, assigned);
         }
+      }
+      case Expr.JoinedString(var parts, _, _) -> checkFStringParts(parts, scope, assigned);
+    }
+  }
+
+  private static void checkFStringParts(List<Expr.FStringPart> parts, FunctionScope scope, Set<String> assigned) {
+    for (var part : parts) {
+      if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
+        checkExpr(expression, scope, assigned);
+        checkFStringParts(formatSpec, scope, assigned);
       }
     }
   }

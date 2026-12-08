@@ -1,9 +1,14 @@
 package com.github.forax.orvet.ast;
 
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.stream.IntStream;
+
+import static java.util.stream.Collectors.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ASTBuilderTest {
   private static void assertAst(String source, String expected) {
@@ -82,7 +87,6 @@ public final class ASTBuilderTest {
     assertUnsupported("x = ...\n", "ellipsis", 1, 4);
     assertUnsupported("x = 1j\n", "imaginary literal", 1, 4);
     assertUnsupported("x = b'a'\n", "bytes literal", 1, 4);
-    assertUnsupported("x = f'a'\n", "f-string", 1, 4);
     assertUnsupported("x = t'a'\n", "t-string", 1, 4);
     assertUnsupported("x = '\\ud83d'\n", "lone surrogate escape", 1, 4);
   }
@@ -502,5 +506,156 @@ public final class ASTBuilderTest {
     assertSyntaxError("while a:\n    def f():\n        break\n", 3, 8);
     assertSyntaxError("while x:\n    pass\nelse:\n    break\n", 4, 4);
     assertSyntaxError("def f(a, a):\n    pass\n", 1, 9);
+  }
+
+  @Nested
+  public final class FString {
+    /// A concatenation call site has at most 200 dynamic String arguments; since every
+    /// replacement field is one String argument, this is the replacement-field count per
+    /// concatenation. Below the JVM parameter-slot limit, with room for the runtime linkage.
+    private static final int MAX_CONCAT_DYNAMIC_ARGUMENTS = 200;
+
+    /// A CONSTANT_Utf8_info entry cannot exceed 65535 bytes.
+    private static final int MAX_UTF8_CONSTANT = 65_535;
+
+    @Test
+    public void fStrings() {
+      assertAst("x = f'a'\n", "(block (assign [x] 'a'))");  // no replacement field: a literal
+      assertAst("x = f''\n", "(block (assign [x] ''))");
+      assertAst("x = f\"\"\n", "(block (assign [x] ''))");
+      assertAst("x = f'{name}'\n", "(block (assign [x] (fstring [(field name)])))");
+      assertAst("x = f'a{name}b'\n", "(block (assign [x] (fstring ['a' (field name) 'b'])))");
+      assertAst("x = f'{a}{b}'\n", "(block (assign [x] (fstring [(field a) (field b)])))");
+      assertAst("x = f'{a + b}'\n", "(block (assign [x] (fstring [(field (+ a b))])))");
+      assertAst("x = f'{f(b)}'\n", "(block (assign [x] (fstring [(field (call f b))])))");
+      assertAst("x = f'{a if b else c}'\n",
+          "(block (assign [x] (fstring [(field (conditional b a c))])))");
+    }
+
+    @Test
+    public void fStringQuoteVariants() {
+      assertAst("x = f'name'\n", "(block (assign [x] 'name'))");
+      assertAst("x = f\"{name}\"\n", "(block (assign [x] (fstring [(field name)])))");
+      assertAst("x = f'''{name}'''\n", "(block (assign [x] (fstring [(field name)])))");
+      assertAst("x = f\"\"\"{name}\"\"\"\n", "(block (assign [x] (fstring [(field name)])))");
+      assertAst("x = f'''a\nb{name}'''\n", "(block (assign [x] (fstring ['a\\nb' (field name)])))");
+    }
+
+    @Test
+    public void fStringEscapes() {
+      assertAst("x = f'a\\t{name}\\n'\n",
+          "(block (assign [x] (fstring ['a\\t' (field name) '\\n'])))");
+      assertAst("x = fr'a\\t{name}'\n", "(block (assign [x] (fstring ['a\\\\t' (field name)])))");
+      assertAst("x = fR'a\\t{name}'\n", "(block (assign [x] (fstring ['a\\\\t' (field name)])))");
+      assertAst("x = rf'a\\t{name}'\n", "(block (assign [x] (fstring ['a\\\\t' (field name)])))");
+      assertAst("x = f'{{a}} {name} {{}}'\n",
+          "(block (assign [x] (fstring ['{a} ' (field name) ' {}'])))");
+      assertAst("x = f'a\\N{BULLET}{name}'\n", "(block (assign [x] (fstring ['a•' (field name)])))");
+      assertAst("x = f'\\'{name}\\''\n", "(block (assign [x] (fstring ['\\'' (field name) '\\''])))");
+      assertAst("x = f'\\N{BULLET}'\n", "(block (assign [x] '•'))");  // text-only: a literal
+    }
+
+    @Test
+    public void adjacentStringAndFStringConcatenation() {
+      assertAst("x = 'a' f'{name}' 'b'\n", "(block (assign [x] (fstring ['a' (field name) 'b'])))");
+      assertAst("x = f'Hello ' 'there ' f'{name}'\n",
+          "(block (assign [x] (fstring ['Hello there ' (field name)])))");
+      assertAst("x = f'a' f'\\n{b}'\n", "(block (assign [x] (fstring ['a\\n' (field b)])))");
+      assertAst("x = f'a' 'b'\n", "(block (assign [x] 'ab'))");  // no replacement field: a literal
+      assertAst("x = f'' ''\n", "(block (assign [x] ''))");
+    }
+
+    @Test
+    public void fStringConversions() {
+      assertAst("x = f'{v!s}'\n", "(block (assign [x] (fstring [(field v !s)])))");
+      assertAst("x = f'{v!r}'\n", "(block (assign [x] (fstring [(field v !r)])))");
+      assertAst("x = f'{v!a}'\n", "(block (assign [x] (fstring [(field v !a)])))");
+      assertAst("x = f'{v!s:>5}'\n", "(block (assign [x] (fstring [(field v !s (: ['>5']))])))");
+    }
+
+    @Test
+    public void fStringFormatSpecifications() {
+      assertAst("x = f'{v:>10}'\n", "(block (assign [x] (fstring [(field v (: ['>10']))])))");
+      assertAst("x = f'{v:}'\n", "(block (assign [x] (fstring [(field v (: []))])))");  // explicit empty spec
+      assertAst("x = f'{v}'\n", "(block (assign [x] (fstring [(field v)])))");  // absent spec
+      assertAst("x = f'{v:>{w}}'\n", "(block (assign [x] (fstring [(field v (: ['>' (field w)]))])))");
+      assertAst("x = f'{v:{w}.{p}f}'\n",
+          "(block (assign [x] (fstring [(field v (: [(field w) '.' (field p) 'f']))])))");
+      assertAst("x = f'{v:{w:>{p}}}'\n",
+          "(block (assign [x] (fstring [(field v (: [(field w (: ['>' (field p)]))]))])))");
+    }
+
+    @Test
+    public void fStringDebugFields() {
+      assertAst("x = f'{v=}'\n", "(block (assign [x] (fstring [(field 'v=' v !r)])))");
+      assertAst("x = f'{ v = }'\n", "(block (assign [x] (fstring [(field ' v = ' v !r)])))");
+      assertAst("x = f'{v =  }'\n", "(block (assign [x] (fstring [(field 'v =  ' v !r)])))");
+      assertAst("x = f'{v=!r}'\n", "(block (assign [x] (fstring [(field 'v=' v !r)])))");
+      assertAst("x = f'{v=!s}'\n", "(block (assign [x] (fstring [(field 'v=' v !s)])))");
+      assertAst("x = f'{v=!a}'\n", "(block (assign [x] (fstring [(field 'v=' v !a)])))");
+      assertAst("x = f'{v=:}'\n", "(block (assign [x] (fstring [(field 'v=' v (: []))])))");
+      assertAst("x = f'{v=:>8}'\n", "(block (assign [x] (fstring [(field 'v=' v (: ['>8']))])))");
+      assertAst("x = f'{v + 1=}'\n", "(block (assign [x] (fstring [(field 'v + 1=' (+ v 1) !r)])))");
+      assertAst("x = f'{d[\"k\"]=}'\n",
+          "(block (assign [x] (fstring [(field 'd[\"k\"]=' (subscript d 'k') !r)])))");
+      assertAst("x = f'{ (v) = }'\n", "(block (assign [x] (fstring [(field ' (v) = ' v !r)])))");
+    }
+
+    @Test
+    public void fStringPositions() {
+      assertAstAt("x = f'a{b}c'\n",
+          "(block@1:0 (assign@1:0 [x@1:0] (fstring@1:4 ['a' (field@1:7 b@1:8) 'c'])))");
+      assertAstAt("x = f'{v=}'\n",
+          "(block@1:0 (assign@1:0 [x@1:0] (fstring@1:4 [(field@1:6 'v=' v@1:7 !r)])))");
+    }
+
+    @Test
+    public void fStringSyntaxErrors() {
+      assertSyntaxError("x = f'{v!q}'\n");  // invalid conversion character
+      assertSyntaxError("x = f'{v!}'\n");
+      assertSyntaxError("x = f'{v'\n");
+      assertSyntaxError("x = 'a' t'{w}'\n");  // t-strings can not be concatenated
+    }
+
+    @Test
+    public void fStringDynamicArgumentLimit() {
+      var accepted = "x = f\"" + IntStream.rangeClosed(1, MAX_CONCAT_DYNAMIC_ARGUMENTS)
+          .mapToObj(i -> "{" + i + "}")
+          .collect(joining()) + "\"\n";
+      assertAst(accepted, "(block (assign [x] (fstring [" +
+          IntStream.rangeClosed(1, MAX_CONCAT_DYNAMIC_ARGUMENTS)
+              .mapToObj(i -> "(field " + i + ")")
+              .collect(joining(" ")) + "])))");
+    }
+
+    @Test
+    public void fStringNestedSpecificationDynamicArgumentLimit() {
+      // the limit is per concatenation call site: a nested specification has its own budget
+      var accepted = "x = f\"{'a':" + IntStream.rangeClosed(1, MAX_CONCAT_DYNAMIC_ARGUMENTS)
+          .mapToObj(i -> "{" + i + "}")
+          .collect(joining()) + "}\"\n";
+      assertAst(accepted, "(block (assign [x] (fstring [(field 'a' (: [" +
+          IntStream.rangeClosed(1, MAX_CONCAT_DYNAMIC_ARGUMENTS)
+              .mapToObj(i -> "(field " + i + ")")
+              .collect(joining(" ")) + "]))])))");
+    }
+
+    @Test
+    public void fStringUtf8ConstantLimit() {
+      // the recipe is encoded in modified UTF-8: 'a' is 1 byte, 'é' 2 bytes, '\u0800' 3 bytes
+      var accepted = "x = f\"" + "a".repeat(MAX_UTF8_CONSTANT - 1) + "{1}\"\n";
+      ASTBuilder.createScript(accepted);
+      var accepted2 = "x = f\"" + "é".repeat((MAX_UTF8_CONSTANT - 1) / 2) + "{1}\"\n";
+      ASTBuilder.createScript(accepted2);
+      var accepted3 = "x = f\"" + "\u0800".repeat((MAX_UTF8_CONSTANT - 2) / 3) + "{1}\"\n";
+      ASTBuilder.createScript(accepted3);
+    }
+
+    @Test
+    public void fStringNestedSpecificationUtf8ConstantLimit() {
+      // an oversized nested specification is rejected as its own concatenation
+      var accepted = "x = f\"{1:" + "a".repeat(MAX_UTF8_CONSTANT - 1) + "{1}}\"\n";
+      ASTBuilder.createScript(accepted);
+    }
   }
 }
