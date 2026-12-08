@@ -29,14 +29,12 @@ public final class ScopeAnalyzer {
   // FunctionScope: result of passes 1-3 for one function
   // ---------------------------------------------------------------------
 
-  /**
-   * The result of passes 1, 2 and 3 for one function. It can only be obtained from
-   * {@link #resolveTopLevel(Stmt.FunctionDef)} or from {@link #inner(Stmt.FunctionDef)},
-   * so holding one guarantees that the resolution has been done.
-   * <p>
-   * The module scope (only used by {@link #analyze(Script)}) is a FunctionScope
-   * with a null function.
-   */
+  /// The result of passes 1, 2 and 3 for one function. It can only be obtained from
+  /// [#resolveTopLevel(Stmt.FunctionDef)] or from [#inner(Stmt.FunctionDef)],
+  /// so holding one guarantees that the resolution has been done.
+  ///
+  /// The module scope (only used by [#analyze(Script)]) is a FunctionScope
+  /// with a null function.
   public static final class FunctionScope {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
@@ -109,13 +107,11 @@ public final class ScopeAnalyzer {
   // Entry points
   // ---------------------------------------------------------------------
 
-  /**
-   * Passes 1, 2 and 3 on a top-level function (a function whose enclosing scope is the module)
-   * and on all the functions nested in it.
-   * <p>
-   * The scopes are mutated by the passes, so this method should be called only once per
-   * {@code FunctionDef} node; calling it again builds a new, unrelated tree of scopes.
-   */
+  /// Passes 1, 2 and 3 on a top-level function (a function whose enclosing scope is the module)
+  /// and on all the functions nested in it.
+  ///
+  /// The scopes are mutated by the passes, so this method should be called only once per
+  /// `FunctionDef` node; calling it again builds a new, unrelated tree of scopes.
   public static FunctionScope resolveTopLevel(Stmt.FunctionDef function) {
     Objects.requireNonNull(function);
     var scope = collectFunction(function, /*parent=*/null);   // pass 1
@@ -124,20 +120,16 @@ public final class ScopeAnalyzer {
     return scope;
   }
 
-  /**
-   * Pass 4 (definite assignment and capture-at-def) on this function only,
-   * the nested functions are checked when they are themselves checked.
-   * Works for top-level and inner functions, only reads the scope.
-   */
+  /// Pass 4 (definite assignment and capture-at-def) on this function only,
+  /// the nested functions are checked when they are themselves checked.
+  /// Works for top-level and inner functions, only reads the scope.
   public static void checkDefiniteAssignment(FunctionScope scope) {
     Objects.requireNonNull(scope);
     checkDefiniteAssignment(scope.function.body().stmts(), scope);
   }
 
-  /**
-   * Eager analysis of a whole script, all four passes on everything, module level included.
-   * Meant for tests; the interpreter should use the lazy entry points.
-   */
+  /// Eager analysis of a whole script, all four passes on everything, module level included.
+  /// Meant for tests; the interpreter should use the lazy entry points.
   public static Map<Stmt.FunctionDef, FunctionAnalysis> analyze(Script script) {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
@@ -597,12 +589,9 @@ public final class ScopeAnalyzer {
     }
   }
 
-  /**
-   * Post-state of a loop: {@code elseResult ∩ (∩ break-states)}.
-   * A break skips the else clause, so its state is a separate exit path.
-   */
-  private static Optional<Set<String>> loopExit(
-      Optional<Set<String>> elseResult, FlowContext bodyLoop) {
+  /// Post-state of a loop: `elseResult ∩ (∩ break-states)`.
+  /// A break skips the else clause, so its state is a separate exit path.
+  private static Optional<Set<String>> loopExit(Optional<Set<String>> elseResult, FlowContext bodyLoop) {
     Set<String> normalExit = elseResult.orElse(null);
     Set<String> breakExit = null;
     for (var bs : bodyLoop.breakStates) {
@@ -626,11 +615,9 @@ public final class ScopeAnalyzer {
     return Optional.of(out);
   }
 
-  /**
-   * Assignment semantics for one target: check any expressions the target reads
-   * (against the current state), then bind the name(s) it introduces. Processing
-   * targets left-to-right makes {@code x = x[0] = []} valid.
-   */
+  /// Assignment semantics for one target: check any expressions the target reads
+  /// (against the current state), then bind the name(s) it introduces. Processing
+  /// targets left-to-right makes `x = x[0] = []` valid.
   private static void checkAndBindTarget(Target target, FunctionScope scope, Set<String> assigned) {
     switch (target) {
       case Target.NameTarget(var id, _, _) -> assigned.add(id);
