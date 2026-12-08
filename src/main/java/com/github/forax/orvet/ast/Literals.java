@@ -64,7 +64,7 @@ final class Literals {
     var quoteLength = text.startsWith("'''", start) || text.startsWith("\"\"\"", start) ? 3 : 1;
     var body = text.substring(start + quoteLength, text.length() - quoteLength);
     // CPython normalizes source newlines to '\n'
-    body = body.replace("\r\n", "\n").replace('\r', '\n');
+    body = normalizeNewlines(body);
     if (raw) {
       return body;
     }
@@ -74,10 +74,16 @@ final class Literals {
   /// Decodes the text of one FSTRING_MIDDLE token (escapes only: no prefix, no quotes).
   /// Raw f-strings keep the text verbatim.
   static String decodeMiddle(String text, boolean raw, int line, int column) {
+    // CPython normalizes source newlines to '\n'
+    text = normalizeNewlines(text);
     if (raw || text.indexOf('\\') < 0) {
       return text;
     }
     return unescape(text, line, column);
+  }
+
+  private static String normalizeNewlines(String text) {
+    return text.replace("\r\n", "\n").replace('\r', '\n');
   }
 
   private static String unescape(String body, int line, int column) {

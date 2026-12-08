@@ -93,6 +93,23 @@ public final class FStringTest {
     }
 
     @Test
+    public void newlinesAreNormalizedInFStringText() {
+      assertEquals("first\n1\nlast",
+          evalString("result = f'''first\r\n{1}\r\nlast'''"));
+      assertEquals("first\n1\nlast",
+          evalString("result = fr'''first\r\n{1}\r\nlast'''"));
+      assertEquals("first\n1\nlast",
+          evalString("result = f'''first\r{1}\rlast'''"));
+      assertEquals("first\n1\nlast",
+          evalString("result = fr'''first\r{1}\rlast'''"));
+
+      assertEquals("ab1",
+          evalString("result = f'a\\\r\nb{1}'"));
+      assertEquals("a\\\nb1",
+          evalString("result = fr'a\\\r\nb{1}'"));
+    }
+
+    @Test
     public void quoteVariants() {
       assertEquals("42", evalString("result = f'{42}'"));
       assertEquals("42", evalString("result = f\"{42}\""));
