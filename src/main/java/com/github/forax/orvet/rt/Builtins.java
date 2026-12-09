@@ -286,7 +286,7 @@ final class Builtins {
         default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for print()");
       }
     }
-    var flushRequested = flush == null ? false : TruthinessIntrinsics.$truthy$(flush);
+    var flushRequested = flush != null && TruthinessIntrinsics.$truthy$(flush);
     var sepString = extractStringOption("sep", sep, " ");
     var endString = extractStringOption("end", end, "\n");
     if (hasFileObject) {
@@ -759,7 +759,7 @@ final class Builtins {
         default -> {
           return sumGenericFrom(iterator, compensatedSumValue(hi, lo), item);
         }
-      };
+      }
       var t = hi + value;
       lo += Math.abs(hi) >= Math.abs(value)
           ? (hi - t) + value
@@ -821,23 +821,6 @@ final class Builtins {
         value instanceof Double;
   }
 
-  /// Mirrors IntrinsicSupport.toDouble (not reachable from this package).
-  private static double toDouble(Object value) {
-    return switch (value) {
-      case Double d -> d;
-      case Long l -> (double) l;
-      case Boolean b -> b ? 1.0 : 0.0;
-      case BigInteger b -> {
-        var d = b.doubleValue();  // correctly rounded, infinite if out of range
-        if (Double.isInfinite(d)) {
-          throw new PyOverflowError("int too large to convert to float");
-        }
-        yield d;
-      }
-      default -> throw new AssertionError("not a number: " + value);
-    };
-  }
-
   private static boolean isZero(Object value) {
     return switch (value) {
       case Boolean b -> !b;
@@ -891,14 +874,6 @@ final class Builtins {
 
   private static Object normalizeInt(BigInteger value) {
     return value.bitLength() < 64 ? value.longValue() : value;
-  }
-
-  private static PyList<Long> bytesToList(byte[] bytes) {
-    var result = new PyList<Long>(bytes.length);
-    for (var value : bytes) {
-      result.append((long) Byte.toUnsignedInt(value));
-    }
-    return result;
   }
 
   private static Object roundWithoutNdigits(Object value) {
@@ -989,11 +964,6 @@ final class Builtins {
   /// A CPython C function declared with Argument Clinic whose error messages differ
   /// from the ones used for Python functions calls.
   static final class ArgumentClinic {
-
-    /// True if `code` has the shape of a CPython C function declared with Argument Clinic
-    static boolean isClinicSignature(PyFunction.Code code) {
-      return !code.isVariadic() && !code.hasKeywordRest() && code.keywordOnlyStart() == code.arity();
-    }
 
     /// Validates a call to a fixed builtin with the calling conventions of the CPython C functions
     static void validateClinicCall(Code code, int positionalCount, String[] keywordNames) {

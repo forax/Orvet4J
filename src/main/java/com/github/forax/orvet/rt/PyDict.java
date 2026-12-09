@@ -9,7 +9,6 @@ import java.util.AbstractMap;
 import java.util.AbstractSet;
 import java.util.Arrays;
 import java.util.ConcurrentModificationException;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -197,7 +196,7 @@ public final class PyDict<K,V> {
   // --- Java interop
 
   public Map<K,V> asJavaMap() {
-    return new AbstractMap<K, V>() {
+    return new AbstractMap<>() {
       record Cache<K>(LinkedHashMap<K,Integer> indexMap, long keysVersion) {}
 
       private Cache<K> cache;

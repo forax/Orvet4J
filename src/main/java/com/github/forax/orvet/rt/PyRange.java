@@ -1,7 +1,5 @@
 package com.github.forax.orvet.rt;
 
-import com.github.forax.orvet.rt.error.PyValueError;
-
 import java.math.BigInteger;
 
 import static java.util.Objects.requireNonNull;

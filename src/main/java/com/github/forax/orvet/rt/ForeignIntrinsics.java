@@ -249,6 +249,7 @@ public final class ForeignIntrinsics {
   }
 
   /// The logical negation (`not x`), distinct from the arithmetic negation of [negate].
+  /// TODO implement is/is not
   public static boolean logicalNot(PyForeignObject foreign, Object value) {
     return !truthy(foreign, value);
   }

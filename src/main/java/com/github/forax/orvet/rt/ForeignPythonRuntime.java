@@ -582,7 +582,7 @@ final class ForeignPythonRuntime {
   Object invoke(PyCallable callable, Object... arguments) {
     checkOwnerThread();
     drainReferences();
-    var memo = new IdentityHashMap<Object, Object>();
+    var memo = new IdentityHashMap<>();
     var pyArguments = new Object[arguments.length];
     for (var i = 0; i < arguments.length; i++) {
       pyArguments[i] = toPython(this, arguments[i], memo);
@@ -630,7 +630,7 @@ final class ForeignPythonRuntime {
     drainReferences();
     try {
       var pyCallable = callable.pyObject().as(PyCallable.class);
-      var memo = new IdentityHashMap<Object, Object>();
+      var memo = new IdentityHashMap<>();
       var pyArgs = new Object[args.length];
       for (var i = 0; i < args.length; i++) {
         pyArgs[i] = toPython(this, args[i], memo);
@@ -750,10 +750,6 @@ final class ForeignPythonRuntime {
   /// recursively and a [PyForeignObject] is passed back as the original Python object,
   /// without copying.
   /// A value with no Python representation raises a [PyUnconvertibleError].
-  private static Object toPython(ForeignPythonRuntime runtime, Object value) {
-    return toPython(runtime, value, new IdentityHashMap<>());
-  }
-
   private static Object toPython(ForeignPythonRuntime runtime, Object value,
                                  IdentityHashMap<Object, Object> memo) {
     Objects.requireNonNull(value);
@@ -795,7 +791,7 @@ final class ForeignPythonRuntime {
       memo.put(list, pyObject);
       var append = pyObject.getAttr("append", PyCallable.class);
       for (var i = 0; i < list.size(); i++) {
-        append.callAs(PyObject.class, new Object[] { toPython(runtime, list.get(i), memo) });
+        append.callAs(PyObject.class, toPython(runtime, list.get(i), memo));
       }
       return pyObject;
     } catch (JepException e) {
@@ -813,11 +809,11 @@ final class ForeignPythonRuntime {
       return pyObject;
     }
     try {
-      var elements = new ArrayList<Object>(tuple.size());
+      var elements = new ArrayList<>(tuple.size());
       for (var i = 0; i < tuple.size(); i++) {
         elements.add(toPython(runtime, tuple.get(i), memo));
       }
-      var pyObject = runtime.callable(Callable.TUPLE).callAs(PyObject.class, new Object[] { elements });
+      var pyObject = runtime.callable(Callable.TUPLE).callAs(PyObject.class, elements );
       memo.put(tuple, pyObject);
       return pyObject;
     } catch (JepException e) {
@@ -840,9 +836,9 @@ final class ForeignPythonRuntime {
         if (!dict.isLive(i)) {
           continue;
         }
-        setItem.callAs(PyObject.class, new Object[] {
+        setItem.callAs(PyObject.class,
             toPython(runtime, dict.keyAt(i), memo),
-            toPython(runtime, dict.valueAt(i), memo) });
+            toPython(runtime, dict.valueAt(i), memo));
       }
       return pyObject;
     } catch (JepException e) {
@@ -884,10 +880,10 @@ final class ForeignPythonRuntime {
       return pyObject;
     }
     try {
-      var pyObject = runtime.callable(Callable.SLICE).callAs(PyObject.class, new Object[] {
+      var pyObject = runtime.callable(Callable.SLICE).callAs(PyObject.class,
           toPython(runtime, slice.start(), memo),
           toPython(runtime, slice.stop(), memo),
-          toPython(runtime, slice.step(), memo) });
+          toPython(runtime, slice.step(), memo));
       memo.put(slice, pyObject);
       return pyObject;
     } catch (JepException e) {

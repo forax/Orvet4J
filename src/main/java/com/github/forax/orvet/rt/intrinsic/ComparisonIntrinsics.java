@@ -340,8 +340,8 @@ public final class ComparisonIntrinsics {
       return false;
     }
     for (var i = 0; i < size; i++) {
-      Object a = TupleIntrinsics.$get$(left, (long) i);
-      Object b = TupleIntrinsics.$get$(right, (long) i);
+      Object a = TupleIntrinsics.$get$(left, i);
+      Object b = TupleIntrinsics.$get$(right, i);
       if (!$sameOrEq$(a, b)) {  // reference shortcut
         return false;
       }
@@ -356,8 +356,8 @@ public final class ComparisonIntrinsics {
     var rightSize = TupleIntrinsics.$size$(right);
     var common = Math.min(leftSize, rightSize);
     for (var i = 0; i < common; i++) {
-      Object a = TupleIntrinsics.$get$(left, (long) i);
-      Object b = TupleIntrinsics.$get$(right, (long) i);
+      Object a = TupleIntrinsics.$get$(left, i);
+      Object b = TupleIntrinsics.$get$(right, i);
       if (!$sameOrEq$(a, b)) {
         return orderItems(a, b, op);
       }

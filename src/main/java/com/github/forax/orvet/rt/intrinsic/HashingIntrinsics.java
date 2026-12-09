@@ -137,7 +137,7 @@ public final class HashingIntrinsics {
     var size = TupleIntrinsics.$size$(tuple);
     var accumulator = XXPRIME_5;
     for (var i = 0; i < size; i++) {
-      var itemHash = $hash$(TupleIntrinsics.$get$(tuple, (long) i));
+      var itemHash = $hash$(TupleIntrinsics.$get$(tuple, i));
       accumulator += itemHash * XXPRIME_2;
       accumulator = Long.rotateLeft(accumulator, 31);
       accumulator *= XXPRIME_1;

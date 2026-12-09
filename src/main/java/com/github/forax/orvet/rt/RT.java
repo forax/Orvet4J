@@ -45,6 +45,7 @@ public final class RT {
   /// @throws IllegalStateException if no execution scope is active, which happens when a
   ///         script compiled with `Engine.compile()` is invoked outside `Engine.run()` or
   ///         outside `ForeignPythonRuntimeContext.inScope()`
+  @SuppressWarnings("unused")
   public static Object importModule(String moduleName, String alias) {
     var runtime = ForeignPythonRuntimeContext.getRuntime();
     return ImportSupport.importModule(runtime, moduleName, alias == null || alias.isEmpty() ? null : alias);
@@ -60,37 +61,45 @@ public final class RT {
     return SpecializationSupport.typeSwitch(lookup, bsmArgs);
   }
 
+  @SuppressWarnings("unused")
   public static Object bsmConst(MethodHandles.Lookup lookup, String name, Class<?> type, Object value) {
     return value;
   }
 
+  @SuppressWarnings("unused")
   public static Object bsmBigInt(MethodHandles.Lookup lookup, String name, Class<?> type, String digits) {
     return new BigInteger(digits);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmDef(MethodHandles.Lookup lookup, String name, MethodType type, int astIndex) {
     var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
     return FunctionSupport.DefCallSite.def(loader.context, loader.dictionary, type, astIndex);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmCall(MethodHandles.Lookup lookup, String name, MethodType type, int positionalCount, String... keywordNames) {
     return FunctionSupport.FunctionCallSite.call(type, positionalCount, keywordNames);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmMethodCall(MethodHandles.Lookup lookup, String name, MethodType type, int positionalCount, String... keywordNames) {
     return MethodSupport.MethodCallSite.methodCall(name, type, positionalCount, keywordNames);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmGetGlobal(MethodHandles.Lookup lookup, String name, MethodType type, String globalName) {
     var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
     return GlobalSupport.getGlobal(loader.context, globalName);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmSetGlobal(MethodHandles.Lookup lookup, String name, MethodType type, String globalName) {
     var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
     return GlobalSupport.setGlobal(loader.context, globalName);
   }
 
+  @SuppressWarnings("unused")
   public static CallSite bsmGetAttribute(MethodHandles.Lookup lookup, String name, MethodType type, String attributeName) {
     return AttributeSupport.attributeCallSite(attributeName);
   }

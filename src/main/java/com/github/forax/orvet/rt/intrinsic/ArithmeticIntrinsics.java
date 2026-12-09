@@ -269,7 +269,7 @@ public final class ArithmeticIntrinsics {
   public static Object $neg$(Object operand) {
     switch (operand) {
       case Long v -> {
-        if (v.longValue() == Long.MIN_VALUE) {
+        if (v == Long.MIN_VALUE) {
           return BigInteger.valueOf(Long.MIN_VALUE).negate();
         }
         return -v;

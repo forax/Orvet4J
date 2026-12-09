@@ -509,7 +509,7 @@ public final class TypeIntrinsics {
     // The optional sign is preserved at the beginning.
     var write = signEnd;
     var previousWasDigit = false;
-    for (; index < length;) {
+    while (index < length) {
       var cp = text.codePointAt(index);
       index += Character.charCount(cp);
       if (cp == '_') {

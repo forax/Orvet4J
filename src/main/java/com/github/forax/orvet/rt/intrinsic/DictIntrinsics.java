@@ -2,7 +2,6 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
-import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.RT;
@@ -300,6 +299,6 @@ public final class DictIntrinsics {
   }
 
   private static PyKeyError missingKey(Object key) {
-    return new PyKeyError((String) StringIntrinsics.$repr$(key));
+    return new PyKeyError(StringIntrinsics.$repr$(key));
   }
 }

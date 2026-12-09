@@ -238,7 +238,6 @@ public final class TupleIntrinsics {
   }
 
   private static OutOfMemoryError tooLarge() {
-    // CPython raises MemoryError here
     return new OutOfMemoryError("tuple larger than the maximum Java array size");
   }
 }
