@@ -455,3 +455,97 @@ def remember(value):
     same = previous is value
     previous = value
     return same
+
+
+class PermissiveComparison:
+    """Rich comparisons that accept operands of any type."""
+
+    def __eq__(self, other):
+        return BoolResult(True)
+
+    def __ne__(self, other):
+        return BoolResult(False)
+
+
+class AsymmetricEq:
+    """The result of equality depends on which object is the left operand."""
+
+    def __init__(self, result):
+        self.result = result
+
+    def __eq__(self, other):
+        if isinstance(other, AsymmetricEq):
+            return self.result
+        return NotImplemented
+
+
+class Index:
+    """An object accepted as an integer index through __index__."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class SliceSequence:
+    """A foreign sequence that delegates scalar and slice indexing to a list."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+
+class StringSubclass(str):
+    pass
+
+
+class ReprWithStringSubclass:
+    def __repr__(self):
+        return StringSubclass("<repr from str subclass>")
+
+
+# These objects cannot be represented as native Orvet values and deliberately
+# remain PyForeignObjects when they cross the CPython/Orvet boundary.
+opaque_range = range(0, 10, 2)
+equivalent_range = range(0, 9, 2)
+different_range = range(0, 10, 3)
+
+
+def opaque_function():
+    return 1
+
+
+opaque_function_alias = opaque_function
+
+
+def other_opaque_function():
+    return 1
+
+
+class OpaqueType:
+    pass
+
+
+OpaqueTypeAlias = OpaqueType
+
+
+class OtherOpaqueType:
+    pass
+
+
+opaque_values = [opaque_range, opaque_function, OpaqueType]
+
+
+class NativeKindsContainer:
+    """Membership distinguishes the native value kinds passed from Orvet."""
+
+    def __contains__(self, value):
+        if isinstance(value, range):
+            return value == range(0, 3)
+        if callable(value):
+            return value.__name__ == "native_function"
+        return value is int
