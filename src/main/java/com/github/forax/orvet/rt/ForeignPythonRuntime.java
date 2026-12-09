@@ -282,7 +282,7 @@ final class ForeignPythonRuntime {
               return ('I', str(o))
           if t is float:
               return ('d', o)
-          if t is str:
+          if isinstance(o, str):
               return ('s', o)
           if o is None:
               return ('n', None)
