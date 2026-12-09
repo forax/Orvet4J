@@ -1,6 +1,7 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 
 import java.math.BigInteger;
 
@@ -176,17 +177,27 @@ public final class ForeignIntrinsics {
   // ---------------------------------------------------------------------------------------------
   // comparisons: Python rich comparisons may return any object, so every result is
   // converted with the explicit truthy operation; `ne` uses `operator.ne` directly,
-  // because `__ne__` can be implemented independently of `__eq__`
+  // because `__ne__` can be implemented independently of `__eq__`.
+  //
+  // The other operand (or on of its item) may have no Python representation,
+  // the invocation then raises a PyUnconvertibleError before reaching CPython.
 
-  // FIXME
   public static boolean equal(PyForeignObject foreign, Object left, Object right) {
-    var result =  invokeOperator(foreign, Operator.EQ, left, right);
-    return truthy(foreign, result);
+    try {
+      var result =  invokeOperator(foreign, Operator.EQ, left, right);
+      return truthy(foreign, result);
+    } catch (PyUnconvertibleError _) {
+      return false;  // the other operand has no Python representation
+    }
   }
 
   public static boolean notEqual(PyForeignObject foreign, Object left, Object right) {
-    var result = invokeOperator(foreign, Operator.NE, left, right);
-    return truthy(foreign, result);
+    try {
+      var result = invokeOperator(foreign, Operator.NE, left, right);
+      return truthy(foreign, result);
+    } catch (PyUnconvertibleError _) {
+      return true;  // the other operand has no Python representation
+    }
   }
 
   public static boolean lessThan(PyForeignObject foreign, Object left, Object right) {
@@ -217,10 +228,14 @@ public final class ForeignIntrinsics {
     if (left == right) {
       return true;
     }
-    if ((Boolean) invokeOperator(foreign, Operator.IS, left, right)) {
-      return true;
+    try {
+      if ((Boolean) invokeOperator(foreign, Operator.IS, left, right)) {
+        return true;
+      }
+      return truthy(foreign, invokeOperator(foreign, Operator.EQ, left, right));
+    } catch (PyUnconvertibleError _) {
+      return false;  // the other operand has no Python representation
     }
-    return truthy(foreign, invokeOperator(foreign, Operator.EQ, left, right));
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -288,9 +303,15 @@ public final class ForeignIntrinsics {
   // other operations
 
   /// Python membership: `operator.contains(container, item)` is `item in container`.
+  /// An item with no Python representation is never contained in a foreign container,
+  /// so the membership is answered locally with false instead of raising.
   public static boolean contains(PyForeignObject foreign, Object item) {
-    var result = invokeOperator(foreign, Operator.CONTAINS, foreign, item);
-    return truthy(foreign, result);
+    try {
+      var result = invokeOperator(foreign, Operator.CONTAINS, foreign, item);
+      return truthy(foreign, result);
+    } catch (PyUnconvertibleError _) {
+      return false;
+    }
   }
 
   public static long hash(PyForeignObject foreign) {

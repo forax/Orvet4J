@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 
 import java.io.IOException;
 import java.lang.ref.ReferenceQueue;
@@ -154,6 +155,8 @@ final class ForeignPythonRuntime {
     LIST("list"),
     DICT("dict"),
     TUPLE("tuple"),
+    RANGE("range"),
+    SLICE("slice"),
     BOOL("bool"),
     LEN("len"),
     HASH("hash"),
@@ -743,8 +746,10 @@ final class ForeignPythonRuntime {
   /// Converts an Orvet value into a value passable to CPython through JEP.
   ///
   /// Primitives map to their Python equivalents, [PyNone#INSTANCE] maps to Java `null`
-  /// (which JEP converts to Python `None`), containers are converted recursively and a
-  /// [PyForeignObject] is passed back as the original Python object, without copying.
+  /// (which JEP converts to Python `None`), containers, ranges and slices are converted
+  /// recursively and a [PyForeignObject] is passed back as the original Python object,
+  /// without copying.
+  /// A value with no Python representation raises a [PyUnconvertibleError].
   private static Object toPython(ForeignPythonRuntime runtime, Object value) {
     return toPython(runtime, value, new IdentityHashMap<>());
   }
@@ -768,10 +773,9 @@ final class ForeignPythonRuntime {
       case PyList<?> list -> convertList(runtime, list, memo);
       case PyTuple tuple -> convertTuple(runtime, tuple, memo);
       case PyDict<?, ?> dict -> convertDict(runtime, dict, memo);
-      case PyFunction _, PyType _, PyRange _, PySlice _, PyIterator _ ->
-          throw new PyTypeError("passing an Orvet '" + value.getClass().getSimpleName()
-              + "' to Python is not supported yet");
-      default -> throw new PyTypeError("a value of type '" + IntrinsicSupport.typeName(value)
+      case PyRange range -> convertRange(runtime, range, memo);
+      case PySlice slice -> convertSlice(runtime, slice, memo);
+      default -> throw new PyUnconvertibleError("a value of type '" + IntrinsicSupport.typeName(value)
           + "' can not be passed to Python");
     };
   }
@@ -840,6 +844,51 @@ final class ForeignPythonRuntime {
             toPython(runtime, dict.keyAt(i), memo),
             toPython(runtime, dict.valueAt(i), memo) });
       }
+      return pyObject;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// Conversion of a range: a [PyRange] becomes the Python `range(start, stop, step)`
+  /// builtin object, its bounds being a long or a BigInteger depending on the
+  /// representation. A range can not participate in a cycle through itself, so it is
+  /// built in one call; the memo keeps the identity of ranges appearing several times.
+  private static PyObject convertRange(ForeignPythonRuntime runtime, PyRange range,
+                                       IdentityHashMap<Object, Object> memo) {
+    var cached = memo.get(range);
+    if (cached instanceof PyObject pyObject) {
+      return pyObject;
+    }
+    var bounds = switch (range) {
+      case PyRange.PyRangeSmall small -> new Object[] { small.start(), small.stop(), small.step() };
+      case PyRange.PyRangeBig big -> new Object[] { big.start(), big.stop(), big.step() };
+    };
+    try {
+      var pyObject = runtime.callable(Callable.RANGE).callAs(PyObject.class, bounds);
+      memo.put(range, pyObject);
+      return pyObject;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// Conversion of a slice: a [PySlice] becomes the Python `slice(start, stop, step)`
+  /// builtin object, its components being canonical values (integers or `None`)
+  /// converted with [#toPython]. The memo keeps the identity of slices appearing
+  /// several times in the same invocation.
+  private static PyObject convertSlice(ForeignPythonRuntime runtime, PySlice slice,
+                                       IdentityHashMap<Object, Object> memo) {
+    var cached = memo.get(slice);
+    if (cached instanceof PyObject pyObject) {
+      return pyObject;
+    }
+    try {
+      var pyObject = runtime.callable(Callable.SLICE).callAs(PyObject.class, new Object[] {
+          toPython(runtime, slice.start(), memo),
+          toPython(runtime, slice.stop(), memo),
+          toPython(runtime, slice.step(), memo) });
+      memo.put(slice, pyObject);
       return pyObject;
     } catch (JepException e) {
       throw ForeignSupport.translate(e);

@@ -379,6 +379,17 @@ class DivergentEq:
         return NotImplemented
 
 
+class EqRaises:
+    """__eq__ raises a TypeError when compared with any object; used to check that a
+    TypeError raised by CPython itself still propagates (it is not an unconvertible
+    value error)."""
+
+    def __eq__(self, other):
+        raise TypeError("comparison is not implemented")
+
+    __hash__ = None
+
+
 class NoIadd:
     """No __iadd__: the in-place add falls back to __add__."""
 
@@ -406,6 +417,9 @@ shared_a = ["shared"]
 shared_b = shared_a
 
 pair_of_shared = (shared_a, shared_b)
+
+# a native list sliced through a foreign object in the conversion tests
+shared_list = [10, 20, 30, 40]
 
 
 def same_identity(*args, **kwargs):

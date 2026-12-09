@@ -6,20 +6,24 @@ import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.intrinsic.ArithmeticIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ComparisonIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ContainmentIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.FormattingIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.HashingIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ItemIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.ListIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TruthinessIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TypeIntrinsics;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.lang.invoke.MethodHandle;
@@ -313,6 +317,130 @@ public final class ForeignIntrinsicsTest {
       assertTrue(ComparisonIntrinsics.$sameOrEq$(probe, other));
       assertFalse(ComparisonIntrinsics.$sameOrEq$(probe, sharedA));
     });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // unconvertible operands: a value with no Python representation
+
+  @Nested
+  public final class UnconvertibleOperandTest {
+
+    @Test
+    public void equalityWithAnUnconvertibleOperandIsFalse() {
+      runInScope("""
+          import protocol
+          probe = protocol.Probe(21)
+          """, context -> {
+        var probe = foreignOf(context, "probe");
+        var function = Builtins.CodeInitialization.CONSTRUCTOR_FUNCTIONS.get("range");
+        var iterator = (PyIterator) IteratorIntrinsics.$iterator$(new PyList<>(1L, 2L, 3L));
+
+        // ==, != and the identity-or-equality check with an unconvertible operand
+        assertFalse(ComparisonIntrinsics.$eq$(probe, PyType.INT));
+        assertTrue(ComparisonIntrinsics.$ne$(probe, PyType.INT));
+        assertFalse(ComparisonIntrinsics.$sameOrEq$(probe, PyType.INT));
+        assertFalse(ComparisonIntrinsics.$eq$(probe, function));
+        assertTrue(ComparisonIntrinsics.$ne$(probe, function));
+        assertFalse(ComparisonIntrinsics.$sameOrEq$(probe, function));
+        assertFalse(ComparisonIntrinsics.$eq$(probe, iterator));
+        assertTrue(ComparisonIntrinsics.$ne$(probe, iterator));
+        assertFalse(ComparisonIntrinsics.$sameOrEq$(probe, iterator));
+
+        // an unconvertible value as the LEFT operand
+        assertFalse(ComparisonIntrinsics.$eq$(iterator, probe));
+        assertTrue(ComparisonIntrinsics.$ne$(iterator, probe));
+        assertFalse(ComparisonIntrinsics.$sameOrEq$(iterator, probe));
+      });
+    }
+
+    @Test
+    public void membershipWithAnUnconvertibleOperandIsFalse() {
+      runInScope("""
+          import protocol
+          probe = protocol.Probe(21)
+          """, context -> {
+        var probe = foreignOf(context, "probe");
+        var function = Builtins.CodeInitialization.CONSTRUCTOR_FUNCTIONS.get("range");
+        var iterator = (PyIterator) IteratorIntrinsics.$iterator$(new PyList<>(1L, 2L, 3L));
+
+        // a native list containing a foreign object, searched with an unconvertible value
+        var withForeign = new PyList<Object>(probe);
+        assertFalse(ListIntrinsics.$in$(withForeign, PyType.INT));
+        assertFalse(ListIntrinsics.$in$(withForeign, function));
+        assertFalse(ListIntrinsics.$in$(withForeign, iterator));
+        assertFalse(ListIntrinsics.$in$(withForeign, PyRange.of(0L, 3L, 1L)));
+
+        // a foreign item searched in a native list containing an unconvertible element
+        var withFunction = new PyList<Object>(function);
+        assertFalse(ListIntrinsics.$in$(withFunction, probe));
+
+        // count/index/remove answer "not found" instead of raising
+        assertEquals(0L, ListIntrinsics._count_(withForeign, function));
+        assertThrows(PyValueError.class, () -> ListIntrinsics._index_(withForeign, function));
+        assertThrows(PyValueError.class, () -> ListIntrinsics._remove_(withForeign, PyType.INT));
+
+        // a dict whose value is a foreign object compared with an unconvertible value
+        var foreignDict = new PyDict<Object, Object>();
+        foreignDict.put("a", probe);
+        var functionDict = new PyDict<Object, Object>();
+        functionDict.put("a", function);
+        assertFalse(DictIntrinsics.equals(foreignDict, functionDict));
+
+        // membership of an unconvertible item in a foreign container
+        assertFalse(ContainmentIntrinsics.$in$(PyType.INT, probe));
+        assertFalse(ContainmentIntrinsics.$in$(function, probe));
+      });
+    }
+
+    @Test
+    public void typeErrorRaisedByPythonStillPropagates() {
+      runInScope("""
+          import protocol
+          probe = protocol.Probe(21)
+          eq_raises = protocol.EqRaises()
+          """, context -> {
+        var probe = foreignOf(context, "probe");
+        var eqRaises = foreignOf(context, "eq_raises");
+
+        // a TypeError raised by CPython itself (here `EqRaises.__eq__`) is not an
+        // unconvertible value error and still propagates
+        assertThrows(PyTypeError.class, () -> ComparisonIntrinsics.$eq$(probe, eqRaises));
+        assertThrows(PyTypeError.class, () -> ComparisonIntrinsics.$sameOrEq$(probe, eqRaises));
+      });
+    }
+
+    @Test
+    public void nativeRangeAndSliceAreConvertedToPython() {
+      runInScope("""
+          import protocol
+          probe = protocol.Probe(21)
+          shared_list = protocol.shared_list
+          """, context -> {
+        var probe = foreignOf(context, "probe");
+        var sharedList = foreignOf(context, "shared_list");
+        var runtime = probe.runtime();
+
+        // a PyRange argument is converted to the Python range builtin
+        var list = runtime.invoke(runtime.callable(ForeignPythonRuntime.Callable.LIST),
+            PyRange.of(0L, 3L, 1L));
+        assertInstanceOf(PyForeignObject.class, list);
+        assertEquals(3L, ItemIntrinsics.$len$(list), "list(range(0, 3)) has 3 elements");
+
+        // the same PyRange at two argument positions is converted to one Python object
+        var range = PyRange.of(0L, 3L, 1L);
+        assertEquals(Boolean.TRUE,
+            runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.IS), range, range));
+
+        // foreign[1:3] is delegated with a Python slice object
+        var sliced = ItemIntrinsics.$getItem$(sharedList, PySlice.of(1L, 3L, PyNone.INSTANCE));
+        assertInstanceOf(PyForeignObject.class, sliced);
+        assertEquals(2L, ItemIntrinsics.$len$(sliced), "shared_list[1:3] has 2 elements");
+
+        // a comparison with a PyRange or a PySlice is now delegated to CPython
+        assertFalse(ComparisonIntrinsics.$eq$(probe, PyRange.of(0L, 3L, 1L)));
+        assertFalse(ComparisonIntrinsics.$eq$(probe, PySlice.of(1L, 3L, PyNone.INSTANCE)));
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------------------------

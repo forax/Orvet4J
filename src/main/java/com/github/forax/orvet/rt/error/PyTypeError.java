@@ -3,7 +3,7 @@ package com.github.forax.orvet.rt.error;
 import java.io.Serial;
 
 /// Runtime representation of the Python TypeError exception.
-public final class PyTypeError extends PyException {
+public sealed class PyTypeError extends PyException permits PyUnconvertibleError {
   @Serial
   private static final long serialVersionUID = 1L;
 
