@@ -1,4 +1,5 @@
 # Orvet4J
+![Orvet4J logo](logo/orvet-small.png)
 
 Orvet4J (orvet for short) is an experimental implementation of a subset of Python that
 runs on the Java Virtual Machine (JVM).
@@ -32,6 +33,8 @@ JVM bytecode
     |
     v
 Execution on the JVM
+    |
+    --> Libraries on CPython
 ```
 
 Orvet uses JVM objects to represent Python values. Dynamic operations such as arithmetic, comparisons,
@@ -128,18 +131,6 @@ Currently, orvet comes with a bundled CPython native library only for Linux x86_
 
 Otherwise, you have to run `mvn -Pbuild-jep-native package` to download and compile the JEP native library.
 You can then run the foreign runtime tests `ForeignPythonRuntimeTest` to confirm that the foreign runtime works.
-
-### Configuring the foreign runtime
-
-| System property (or environment variable) | Meaning |
-|---|---|
-| `orvet.python.home` / `ORVET_PYTHON_HOME` | Directory of a CPython distribution that contains a shared libpython library; when unset, a python-build-standalone distribution is downloaded and extracted into the cache |
-| `orvet.jep.library.path` / `ORVET_JEP_LIBRARY` | Path of the `libjep.so`/`libjep.dylib` native library; when unset, the ones bundled in the application jar is used (only linux-x86_64 or macos-aarch64)|
-| `orvet.python.path` | Extra entries appended to `sys.path`, separated by the path separator |
-| `orvet.cache.dir` | Base directory of the runtime cache (default `~/.cache/orvet4j`) |
-
-The directory of the running script is appended to `sys.path`, so modules placed next to
-the script can be imported. CPython's native import machinery handles everything.
 
 ### Current limitations
 
