@@ -13,6 +13,7 @@ import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.math.BigInteger;
 
@@ -2690,6 +2691,7 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
     public void maximumSupportedNumberOfCapturedVariables() {
       // Sum of 0 through 199.
       assertEquals(19_701L, eval(closureWithCaptures(199), "result"));
