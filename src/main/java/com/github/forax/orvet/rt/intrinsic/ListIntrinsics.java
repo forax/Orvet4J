@@ -115,7 +115,7 @@ public final class ListIntrinsics {
     var index = 0;
     // Do not snapshot size: the list may grow while membership is being evaluated.
     while (index < list.size()) {
-      if (ComparisonIntrinsics.$sameOrEq$(list.get(index), item)) {
+      if (ComparisonIntrinsics.$sameOrEq$(item, list.get(index))) {
         return true;
       }
       index++;

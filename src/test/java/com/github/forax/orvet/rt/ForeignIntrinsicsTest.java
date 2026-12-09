@@ -321,7 +321,6 @@ public final class ForeignIntrinsicsTest {
     }
 
     @Test
-    @Disabled
     public void nativeStringAndNoneOnTheLeftDelegateToForeignEqAndNe() {
       runInScope("""
         import protocol
@@ -345,7 +344,6 @@ public final class ForeignIntrinsicsTest {
   @Nested
   public final class Repr {
     @Test
-    @Disabled
     public void reprAcceptsAStringSubclassReturnedByTheForeignObject() {
       runInScope("import protocol\nvalue = protocol.ReprWithStringSubclass()\n", context -> {
         var value = foreignOf(context, "value");
@@ -535,7 +533,6 @@ public final class ForeignIntrinsicsTest {
     }
 
     @Test
-    @Disabled
     public void nativeListMembershipComparesTheSearchValueToItsForeignElements() {
       runInScope("""
         import protocol
