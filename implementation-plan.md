@@ -36,8 +36,9 @@ Python source
                            └─ RT.defineClass / FunctionClassLoader
                                 └─ invokedynamic bootstraps in RT
                                      ├─ globals: GlobalSupport
-                                     ├─ imports / attributes: ImportSupport / AttributeSupport
+                                     ├─ imports: ImportSupport
                                      ├─ function calls: FunctionSupport
+                                     ├─ attributes: AttributeSupport
                                      ├─ method calls: MethodSupport
                                      ├─ foreign operations: ForeignIntrinsics
                                      │    └─ ForeignPythonRuntime (JEP) -> CPython SubInterpreter
