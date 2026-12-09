@@ -64,10 +64,10 @@ public final class ComparisonIntrinsics {
       case String l -> {
         switch (right) {
           case String r -> { return l.equals(r); }
-          default -> { return false; }
+          default -> { return equalsGeneric(left, right); }
         }
       }
-      case PyNone _ -> { return right == PyNone.INSTANCE; }
+      case PyNone _ -> { return right == PyNone.INSTANCE || equalsGeneric(left, right); }
       case PyTuple l -> {
         switch (right) {
           case PyTuple r -> { return tupleEquals(l, r); }
