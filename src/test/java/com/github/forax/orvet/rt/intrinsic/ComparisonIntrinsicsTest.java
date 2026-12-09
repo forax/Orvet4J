@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyTuple;
@@ -7,6 +8,7 @@ import com.github.forax.orvet.rt.PyTuple.PyTuple1;
 import com.github.forax.orvet.rt.PyTuple.PyTuple2;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -175,18 +177,53 @@ public final class ComparisonIntrinsicsTest {
     }
 
     @Test
-    public void equalityWithUnsupportedTypeThrows() {
-      // Equality is only defined for supported runtime types for now.
-      assertThrows(NotCanonicalException.class,
-          () -> ComparisonIntrinsics.$eq$(new Object(), new Object()));
-      assertThrows(NotCanonicalException.class,
-          () -> ComparisonIntrinsics.$ne$(new Object(), new Object()));
-      // The dispatcher is driven by the *left* operand.
-      assertThrows(NotCanonicalException.class,
-          () -> ComparisonIntrinsics.$eq$(new Object(), PyNone.INSTANCE));
-      // but a supported left operand returns false
+    public void equalityWithUnsupportedTypeReturnsFalse() {
+      var value = new Object();
+
+      assertFalse(ComparisonIntrinsics.$eq$(value, value));
+      assertTrue(ComparisonIntrinsics.$ne$(value, value));
+
+      assertFalse(ComparisonIntrinsics.$eq$(new Object(), new Object()));
+      assertTrue(ComparisonIntrinsics.$ne$(new Object(), new Object()));
+
+      // Equality must be symmetrical.
+      assertFalse(ComparisonIntrinsics.$eq$(new Object(), PyNone.INSTANCE));
       assertFalse(ComparisonIntrinsics.$eq$(PyNone.INSTANCE, new Object()));
+
       assertFalse(ComparisonIntrinsics.$eq$(1L, new Object()));
+    }
+
+    @Test
+    public void containerEqualityPreservesIdentityForUnconvertibleElements() {
+      var value = new Object();
+
+      // Top-level equality does not use Java identity.
+      assertFalse(ComparisonIntrinsics.$eq$(value, value));
+
+      // But sameOrEq does.
+      assertTrue(ComparisonIntrinsics.$sameOrEq$(value, value));
+
+      // Container equality uses sameOrEq for its elements.
+      assertTrue(ComparisonIntrinsics.$eq$(
+          pyList(value), pyList(value)));
+
+      assertTrue(ComparisonIntrinsics.$eq$(
+          pyTuple(value), pyTuple(value)));
+
+      var left = new PyDict<String, Object>();
+      var right = new PyDict<String, Object>();
+      left.put("key", value);
+      right.put("key", value);
+
+      assertTrue(ComparisonIntrinsics.$eq$(left, right));
+    }
+
+    @Test
+    public void orderingWithUnconvertibleTypeThrows() {
+      assertThrows(PyUnconvertibleError.class,
+          () -> ComparisonIntrinsics.$lt$(new Object(), 1L));
+      assertThrows(PyUnconvertibleError.class,
+          () -> ComparisonIntrinsics.$lt$(1L, new Object()));
     }
 
     @Test

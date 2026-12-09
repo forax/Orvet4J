@@ -11,6 +11,7 @@ import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 
 import java.math.BigInteger;
 
@@ -50,7 +51,7 @@ public final class HashingIntrinsics {
       case PySlice slice -> { return hashTuple(slice.asTuple()); }
       case PyNone _, PyType _, PyFunction _ -> { return hashIdentity(value); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.hash(foreign); }
-      default -> throw notCanonical(value);
+      default -> throw unconvertible(value);
     }
   }
 
@@ -154,7 +155,7 @@ public final class HashingIntrinsics {
     return new PyTypeError("unhashable type: '" + typeName + "'");
   }
 
-  private static NotCanonicalException notCanonical(Object value) {
-    return new NotCanonicalException("can not hash a non canonical value", value);
+  private static PyUnconvertibleError unconvertible(Object value) {
+    return new PyUnconvertibleError("can not hash a non canonical value" + ": " + value.getClass().getName());
   }
 }

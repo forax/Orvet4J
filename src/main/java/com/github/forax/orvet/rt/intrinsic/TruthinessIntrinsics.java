@@ -10,6 +10,7 @@ import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 
 import java.math.BigInteger;
 
@@ -32,7 +33,7 @@ public final class TruthinessIntrinsics {
       case PyRange range -> { return !RangeIntrinsics.$isEmpty$(range); }
       case PySlice _, PyFunction _, PyType _ -> { return true; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.truthy(foreign, foreign); }
-      default -> throw notCanonical(value);
+      default -> throw unconvertible(value);
     }
   }
 
@@ -41,7 +42,7 @@ public final class TruthinessIntrinsics {
     return !$truthy$(value);
   }
 
-  private static NotCanonicalException notCanonical(Object value) {
-    return new NotCanonicalException("no truthiness for a non canonical value", value);
+  private static PyUnconvertibleError unconvertible(Object value) {
+    return new PyUnconvertibleError("not a non canonical value" + ": " + value.getClass().getName());
   }
 }

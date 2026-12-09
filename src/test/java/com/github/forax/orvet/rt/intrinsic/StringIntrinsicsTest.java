@@ -16,6 +16,7 @@ import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import org.junit.jupiter.api.Nested;
@@ -209,14 +210,14 @@ public final class StringIntrinsicsTest {
 
     @Test
     public void strObjectNonCanonical() {
-      var ex = assertThrows(NotCanonicalException.class,
+      var ex = assertThrows(PyUnconvertibleError.class,
           () -> $str$(new Object()));
       assertEquals("str of a non canonical value: java.lang.Object", ex.getMessage());
     }
 
     @Test
     public void strCharacterNonCanonical() {
-      var ex = assertThrows(NotCanonicalException.class,
+      var ex = assertThrows(PyUnconvertibleError.class,
           () -> $str$('a'));
       assertEquals("str of a non canonical value: java.lang.Character", ex.getMessage());
     }
@@ -377,32 +378,32 @@ public final class StringIntrinsicsTest {
     @Test
     public void nonCanonicalStrMessages() {
       assertEquals("str of a non canonical value: java.lang.Object",
-          assertThrows(NotCanonicalException.class,
+          assertThrows(PyUnconvertibleError.class,
               () -> $str$(new Object())).getMessage());
       assertEquals("str of a non canonical value: java.lang.Character",
-          assertThrows(NotCanonicalException.class,
+          assertThrows(PyUnconvertibleError.class,
               () -> $str$('c')).getMessage());
     }
 
     @Test
     public void nonCanonicalReprMessages() {
       assertEquals("repr of a non canonical value: java.lang.Object",
-          assertThrows(NotCanonicalException.class,
+          assertThrows(PyUnconvertibleError.class,
               () -> $repr$(new Object())).getMessage());
       assertEquals("repr of a non canonical value: java.lang.Character",
-          assertThrows(NotCanonicalException.class,
+          assertThrows(PyUnconvertibleError.class,
               () -> $repr$('c')).getMessage());
     }
 
     @Test
     public void nonCanonicalInsideContainers() {
-      assertThrows(NotCanonicalException.class,
+      assertThrows(PyUnconvertibleError.class,
           () -> $repr$(new PyList<>(1L, new Object())));
-      assertThrows(NotCanonicalException.class,
+      assertThrows(PyUnconvertibleError.class,
           () -> $repr$(new PyTuple1(new Object())));
       var dict = new PyDict<>();
       dict.put("k", new Object());
-      assertThrows(NotCanonicalException.class, () -> $repr$(dict));
+      assertThrows(PyUnconvertibleError.class, () -> $repr$(dict));
     }
 
     @Test
@@ -625,7 +626,7 @@ public final class StringIntrinsicsTest {
       list.append(list);
       list.append(new Object());  // Not a canonical Python value
 
-      assertThrows(NotCanonicalException.class, () -> $repr$(list));
+      assertThrows(PyUnconvertibleError.class, () -> $repr$(list));
 
       list.set(1, 42L);
 
@@ -638,7 +639,7 @@ public final class StringIntrinsicsTest {
       dict.put("self", dict);
       dict.put("bad", new Object());
 
-      assertThrows(NotCanonicalException.class, () -> $repr$(dict));
+      assertThrows(PyUnconvertibleError.class, () -> $repr$(dict));
 
       dict.put("bad", 1L);
 

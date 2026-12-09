@@ -12,9 +12,9 @@ import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
-import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
@@ -23,7 +23,6 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -236,7 +235,7 @@ public final class StringIntrinsics {
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.str(foreign); }
-      default -> throw notCanonical("str", value);
+      default -> throw unconvertible("str", value);
     }
   }
 
@@ -257,7 +256,7 @@ public final class StringIntrinsics {
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.repr(foreign); }
-      default -> throw notCanonical("repr", value);
+      default -> throw unconvertible("repr", value);
     }
   }
 
@@ -1968,7 +1967,7 @@ public final class StringIntrinsics {
     };
   }
 
-  private static NotCanonicalException notCanonical(String name, Object value) {
-    return new NotCanonicalException(name + " of a non canonical value", value);
+  private static PyUnconvertibleError unconvertible(String name, Object value) {
+    return new PyUnconvertibleError(name + " of a non canonical value" + ": " + value.getClass().getName());
   }
 }

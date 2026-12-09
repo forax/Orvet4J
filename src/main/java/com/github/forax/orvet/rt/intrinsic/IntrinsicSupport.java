@@ -12,6 +12,7 @@ import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 
 import java.math.BigInteger;
 
@@ -79,10 +80,10 @@ public final class IntrinsicSupport {
         || v instanceof PyForeignObject;
   }
 
-  /// For "answer is false" paths that never look at a value's class.
+  /// Ensures the value has a representation in the Orvet runtime.
   public static void checkCanonical(Object value) {
     if (!isCanonical(value)) {
-      throw new NotCanonicalException("not canonical", value);
+      throw new PyUnconvertibleError("not canonical" + ": " + value.getClass().getName());
     }
   }
 
@@ -101,7 +102,7 @@ public final class IntrinsicSupport {
     }
     try {
       return ((PyType) TypeIntrinsics.$type$(value)).function().name();
-    } catch (NotCanonicalException _) {
+    } catch (PyUnconvertibleError _) {
       return "java_type(" + value.getClass().getName() + ')';
     }
   }

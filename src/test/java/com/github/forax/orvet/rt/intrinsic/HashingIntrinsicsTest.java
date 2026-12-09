@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -339,7 +340,7 @@ public final class HashingIntrinsicsTest {
     @Test
     public void boxedIntegerIsRejected() {
       // The runtime uses Long, not Integer; anything else falls through to the default case.
-      var ex = assertThrows(NotCanonicalException.class, () -> hash(1));
+      var ex = assertThrows(PyUnconvertibleError.class, () -> hash(1));
       assertTrue(ex.getMessage().contains("java.lang.Integer"), "was: " + ex.getMessage());
       assertTrue(ex.getMessage().contains("a non canonical value:"),
           "was: " + ex.getMessage());
@@ -347,7 +348,7 @@ public final class HashingIntrinsicsTest {
 
     @Test
     public void arbitraryObjectIsRejected() {
-      var ex = assertThrows(NotCanonicalException.class, () -> hash(new Object()));
+      var ex = assertThrows(PyUnconvertibleError.class, () -> hash(new Object()));
       assertTrue(ex.getMessage().contains("java.lang.Object"), "was: " + ex.getMessage());
     }
 

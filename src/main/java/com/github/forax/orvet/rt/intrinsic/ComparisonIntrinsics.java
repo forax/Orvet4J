@@ -255,8 +255,7 @@ public final class ComparisonIntrinsics {
     if (right instanceof PyForeignObject foreign) {
       return ForeignIntrinsics.equal(foreign, left, right);
     }
-    IntrinsicSupport.checkCanonical(left);
-    return false;  // two canonical values of different kinds are never equal
+    return false;  // different or unsupported values are never equal
   }
 
   private static boolean listEquals(PyList<?> left, PyList<?> right) {
@@ -331,10 +330,6 @@ public final class ComparisonIntrinsics {
       case GE -> ">=";
       default -> throw new AssertionError(op);
     };
-  }
-
-  private static NotCanonicalException notCanonical(String operator, Object value) {
-    return new NotCanonicalException("'" + operator + "' on a non canonical value ", value);
   }
 
   // ------------------------------------------------------------------ tuples

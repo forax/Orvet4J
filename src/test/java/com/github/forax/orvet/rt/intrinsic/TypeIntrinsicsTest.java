@@ -11,6 +11,7 @@ import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,7 @@ public final class TypeIntrinsicsTest {
 
     @Test
     public void typeRejectsAnObjectOutsideTheRuntimeRepresentation() {
-      assertThrows(NotCanonicalException.class, () -> $type$(new Object()));
+      assertThrows(PyUnconvertibleError.class, () -> $type$(new Object()));
     }
   }
 

@@ -12,13 +12,13 @@ import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.error.PyValueError;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.util.NoSuchElementException;
 
 import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.typeName;
 
@@ -45,7 +45,7 @@ public final class TypeIntrinsics {
       case PyType _ -> { return PyType.TYPE; }
       case PyFunction f -> { return f.isBuiltin() ? PyType.BUILTIN_FUNCTION_OR_METHOD : PyType.FUNCTION; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.type(foreign); }
-      default -> throw new NotCanonicalException("not canonical", value);
+      default -> throw new PyUnconvertibleError("not canonical" + ": " + value.getClass().getName());
     }
   }
 

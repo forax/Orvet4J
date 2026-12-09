@@ -2,12 +2,12 @@ package com.github.forax.orvet.rt.error;
 
 import java.io.Serial;
 
-/// Raised when an Orvet value has no Python representation and
-/// can not be passed to CPython.
+/// Raised when a Java value has no representation in the Orvet runtime.
 ///
-/// It is a [PyTypeError]: for a script, passing such a value to a foreign call is a Python
-/// `TypeError`. The dedicated subtype lets the runtime distinguish a value that can not
-/// cross the boundary at all, see [com.github.forax.orvet.rt.ForeignIntrinsics].
+/// It is a [PyTypeError]: the script sees a Python `TypeError` when an operation
+/// requires a value that cannot be represented. The dedicated subtype lets the
+/// runtime distinguish this situation from ordinary Python type errors, notably
+/// when crossing the CPython boundary.
 public final class PyUnconvertibleError extends PyTypeError {
   @Serial
   private static final long serialVersionUID = 1L;

@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyType;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
@@ -48,9 +49,9 @@ public final class TruthinessIntrinsicsTest {
 
   @Test
   public void nonCanonicalObjectsAreRejected() {
-    assertThrows(NotCanonicalException.class, () -> truthy(new Object()));
-    assertThrows(NotCanonicalException.class, () -> truthy(1));      // Integer is not Long
-    assertThrows(NotCanonicalException.class, () -> truthy('c'));
+    assertThrows(PyUnconvertibleError.class, () -> truthy(new Object()));
+    assertThrows(PyUnconvertibleError.class, () -> truthy(1));      // Integer is not Long
+    assertThrows(PyUnconvertibleError.class, () -> truthy('c'));
     assertThrows(NullPointerException.class, () -> truthy(null));
   }
 

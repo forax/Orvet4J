@@ -1,9 +1,8 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyTypeError;
-import com.github.forax.orvet.rt.intrinsic.NotCanonicalException;
+import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.intrinsic.TypeIntrinsics;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +20,7 @@ public final class PyDictTest {
 
   @Test
   public void newDictIsEmpty() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     assertEquals(0, dict.size());
     assertTrue(dict.isEmpty());
@@ -31,7 +30,7 @@ public final class PyDictTest {
 
   @Test
   public void putReturnsNullForNewKeyAndPreviousValueForReplacement() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     assertNull(dict.put("a", "one"));
     assertEquals("one", dict.put("a", "two"));
@@ -42,7 +41,7 @@ public final class PyDictTest {
 
   @Test
   public void replacingAnEqualKeyKeepsTheOriginalKeyObject() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
     var firstKey = new String("hello");
     var equalKey = new String("hello");
 
@@ -56,7 +55,7 @@ public final class PyDictTest {
 
   @Test
   public void noneCanBeUsedAsKeyAndValue() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     dict.put(PyNone.INSTANCE, PyNone.INSTANCE);
 
@@ -67,7 +66,7 @@ public final class PyDictTest {
 
   @Test
   public void missingKeyReturnsNullAndRemoveReturnsNull() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     assertNull(dict.get("missing"));
     assertFalse(dict.containsKey("missing"));
@@ -85,7 +84,7 @@ public final class PyDictTest {
 
   @Test
   public void booleanIntegerAndFloatKeysAreEquivalent() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     dict.put(Boolean.TRUE, "boolean");
 
@@ -102,7 +101,7 @@ public final class PyDictTest {
 
   @Test
   public void positiveAndNegativeZeroAreEquivalentKeys() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     dict.put(-0.0d, "negative zero");
 
@@ -114,7 +113,7 @@ public final class PyDictTest {
 
   @Test
   public void tupleKeysUsePythonEqualityAndHashing() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     var first = new PyTuple.PyTuple2(1L, "hello");
     var equivalent = new PyTuple.PyTupleN(new Object[]{1.0d, "hello"});
@@ -148,7 +147,7 @@ public final class PyDictTest {
 
   @Test
   public void listAndDictKeysAreRejectedAsUnhashable() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     assertThrows(PyTypeError.class,
         () -> dict.put(new PyList<>(), "value"));
@@ -159,12 +158,12 @@ public final class PyDictTest {
 
   @Test
   public void nonCanonicalRuntimeValuesAreRejectedAsKeys() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
-    assertThrows(NotCanonicalException.class,
+    assertThrows(PyUnconvertibleError.class,
         () -> dict.put(new Object(), "value"));
 
-    assertThrows(NotCanonicalException.class,
+    assertThrows(PyUnconvertibleError.class,
         () -> dict.containsKey(new Object()));
   }
 
@@ -172,7 +171,7 @@ public final class PyDictTest {
 
   @Test
   public void hashCollisionsDoNotLoseEntries() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     // These strings have the same Java hashCode, and therefore
     // the same hash in HashingIntrinsics.
@@ -200,7 +199,7 @@ public final class PyDictTest {
 
   @Test
   public void resizePreservesAllEntriesAndInsertionOrder() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
     var count = 1_000;
 
     for (long key = 0; key < count; key++) {
@@ -221,7 +220,7 @@ public final class PyDictTest {
 
   @Test
   public void deletedEntriesAreMarkedAsDead() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     dict.put("a", 1L);
     dict.put("b", 2L);
@@ -244,7 +243,7 @@ public final class PyDictTest {
 
   @Test
   public void sparseDeletionCompactsInsertionOrderEntries() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     for (long i = 0; i < 12; i++) {
       dict.put(i, i * 10);
@@ -270,7 +269,7 @@ public final class PyDictTest {
 
   @Test
   public void layoutVersionChangesOnlyForKeySetChanges() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     var initialVersion = dict.layoutVersion();
 
@@ -291,7 +290,7 @@ public final class PyDictTest {
 
   @Test
   public void insertionOrderAccessorsRejectInvalidIndexes() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
     dict.put("a", "value");
 
     assertThrows(IndexOutOfBoundsException.class,
@@ -312,7 +311,7 @@ public final class PyDictTest {
 
   @Test
   public void clearRemovesAllEntriesAndResetsEntryCount() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
 
     dict.put("a", 1L);
     dict.put("b", 2L);
@@ -366,16 +365,16 @@ public final class PyDictTest {
 
   @Test
   public void dictionariesWithDifferentContentAreNotEqual() {
-    var left = new PyDict<Object, Object>();
+    var left = new PyDict<>();
     left.put("a", 1L);
 
-    var differentValue = new PyDict<Object, Object>();
+    var differentValue = new PyDict<>();
     differentValue.put("a", 2L);
 
-    var differentKey = new PyDict<Object, Object>();
+    var differentKey = new PyDict<>();
     differentKey.put("b", 1L);
 
-    var differentSize = new PyDict<Object, Object>();
+    var differentSize = new PyDict<>();
 
     assertNotEquals(left, differentValue);
     assertNotEquals(left, differentKey);
@@ -385,7 +384,7 @@ public final class PyDictTest {
 
   @Test
   public void javaNullIsRejectedEverywhereItIsNotAllowed() {
-    var dict = new PyDict<Object, Object>();
+    var dict = new PyDict<>();
     dict.put("a", "value");
 
     assertThrows(NullPointerException.class, () -> dict.put(null, "value"));
