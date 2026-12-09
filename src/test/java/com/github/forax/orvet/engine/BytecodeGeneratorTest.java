@@ -2782,6 +2782,7 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
     public void oversizedGeneratedMethodHasUsefulDiagnostic() {
       var error = assertThrows(
           SemanticErrorException.class,
