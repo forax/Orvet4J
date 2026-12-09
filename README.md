@@ -44,8 +44,7 @@ Function bodies are compiled lazily, when they are first called.
 
 ## Python language support
 
-Orvet targets the semantics of CPython 3.14 for its supported subset. It is not a complete Python implementation,
-and successful parsing does not necessarily mean that a construct is executable.
+Orvet targets the semantics of CPython 3.14 for its supported subset. It is not a complete Python implementation.
 
 
 ### Supported features
@@ -78,16 +77,6 @@ Some implementation details are worth noting:
   and global bindings have volatile semantics.
 
 
-### Implemented builtins
-
-The current implementation includes the following builtins:
-
-`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `hash`,
-`hex`, `id`, `int`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
-`slice`, `str`, `sum`, `tuple` and `type`.
-
-This does not mean that every CPython constructor or builtin behavior is fully implemented.
-
 ### Not yet supported, but maybe in the future
 
 The following Python features are currently outside the supported subset:
@@ -102,8 +91,16 @@ The following Python features are currently outside the supported subset:
 - Tuple unpacking.
 - `is` and `is not` comparisons.
 
-Imports of Python modules are supported through the CPython foreign object
-integration described below.
+Imports of Python modules are supported through the CPython foreign object integration described below.
+
+### Implemented builtins
+
+The current implementation includes the following builtins:
+
+`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `hash`,
+`hex`, `id`, `int`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
+`slice`, `str`, `sum`, `tuple` and `type`.
+
 
 ### Supported method calls
 
@@ -140,8 +137,7 @@ You can then run the foreign runtime tests `ForeignPythonRuntimeTest` to confirm
 - Passing an Orvet function to CPython as a callback is not supported.
 - Each execution (`Engine.run()`) gets its own CPython sub-interpreter, created lazily on
   the first Python import and closed when the execution ends. The interpreter is confined
-  to its owner thread (the thread that runs the script); calling `Engine.run()` from within
-  a running execution is rejected.
+  to its owner thread (the thread that runs the script).
 - Foreign Python objects kept in `ModuleContext` globals (for example an imported module)
   can not be used after the execution ends.
 
