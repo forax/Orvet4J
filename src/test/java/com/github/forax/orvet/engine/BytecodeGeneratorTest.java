@@ -483,7 +483,7 @@ public final class BytecodeGeneratorTest {
   }
 
   @Nested
-  public final class BooleanOperator {
+  public final class BooleanOpKind {
 
     @Test
     public void truthinessOfCommonValues() {

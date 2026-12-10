@@ -152,7 +152,7 @@ final class ForeignPythonRuntime {
   /// The callables the runtime uses: Python builtins retrieved from the interpreter globals
   /// and helpers installed by the [PRELUDE], resolved lazily on first use and cached per
   /// runtime so no callable of one sub-interpreter is ever reused by another.
-  enum Callable {
+  enum CallableKind {
     IMPORT("__import__"),
     LIST("list"),
     DICT("dict"),
@@ -176,7 +176,7 @@ final class ForeignPythonRuntime {
 
     private final String name;
 
-    Callable(String name) {
+    CallableKind(String name) {
       this.name = name;
     }
   }
@@ -184,7 +184,7 @@ final class ForeignPythonRuntime {
   /// The functions of Python's `operator` module that implement the foreign operations,
   /// resolved lazily on first use and cached per runtime; the `operator` module itself is
   /// imported through the interpreter's own import machinery on the first operator use.
-  enum Operator {
+  enum OpKind {
     ADD("add"),
     SUB("sub"),
     MUL("mul"),
@@ -230,7 +230,7 @@ final class ForeignPythonRuntime {
 
     private final String name;
 
-    Operator(String name) {
+    OpKind(String name) {
       this.name = name;
     }
   }
@@ -245,8 +245,8 @@ final class ForeignPythonRuntime {
   /// helpers, and the functions of Python's `operator` module. A `ForeignPythonRuntime` is
   /// thread-confined, so no synchronization is needed; a callable or operator function is
   /// retrieved once per runtime, on first use, and is never shared between sub-interpreters.
-  private final EnumMap<Callable, PyCallable> callables;
-  private final EnumMap<Operator, PyCallable> operators ;
+  private final EnumMap<CallableKind, PyCallable> callables;
+  private final EnumMap<OpKind, PyCallable> operators ;
   private PyObject operatorModule;
 
   /// Deferred reference management: the weak references whose [PyForeignObject] wrapper has
@@ -258,8 +258,8 @@ final class ForeignPythonRuntime {
   private ForeignPythonRuntime(Interpreter interpreter) {
     this.interpreter = interpreter;
     this.ownerThread = Thread.currentThread();
-    this.callables = new EnumMap<>(Callable.class);
-    this.operators = new EnumMap<>(Operator.class);
+    this.callables = new EnumMap<>(CallableKind.class);
+    this.operators = new EnumMap<>(OpKind.class);
     this.referenceQueue = new ReferenceQueue<>();
     this.references = Collections.newSetFromMap(new IdentityHashMap<>());
     super();
@@ -270,9 +270,6 @@ final class ForeignPythonRuntime {
 
       def _orvet_next(iterator):
           return next(iterator, _ORVET_STOP)
-
-      def _orvet_callable(o):
-          return callable(o)
 
       class _OrvetEnvelope:
           __slots__ = ('value',)
@@ -538,7 +535,7 @@ final class ForeignPythonRuntime {
     drainReferences();
     Objects.requireNonNull(moduleName);
     try {
-      var module = callable(Callable.IMPORT).callAs(PyObject.class, moduleName);
+      var module = callable(CallableKind.IMPORT).callAs(PyObject.class, moduleName);
       return wrap(module);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -550,7 +547,7 @@ final class ForeignPythonRuntime {
 
   /// The callable `key`, retrieved from the interpreter globals on its first use and cached
   /// per runtime; a callable is never shared between sub-interpreters.
-  PyCallable callable(Callable key) {
+  PyCallable callable(CallableKind key) {
     checkOwnerThread();
     return callables.computeIfAbsent(key, k -> {
       try {
@@ -574,7 +571,7 @@ final class ForeignPythonRuntime {
       return operatorModule;
     }
     try {
-      var module = callable(Callable.IMPORT).callAs(PyObject.class, "operator");
+      var module = callable(CallableKind.IMPORT).callAs(PyObject.class, "operator");
       this.operatorModule = module;
       return module;
     } catch (JepException e) {
@@ -584,7 +581,7 @@ final class ForeignPythonRuntime {
 
   /// The operator function `key`, retrieved from the `operator` module on its first use and
   /// cached per runtime; a function is never shared between sub-interpreters.
-  PyCallable operator(Operator key) {
+  PyCallable operator(OpKind key) {
     checkOwnerThread();
     return operators.computeIfAbsent(key, k -> {
       try {
@@ -595,7 +592,7 @@ final class ForeignPythonRuntime {
     });
   }
 
-  /// Invokes an already-resolved callable with Orvet values and returns the exposed result.
+  /// Invokes an already-resolved callable with Orvet values and returns the result.
   ///
   /// All the arguments of one invocation share the same identity memo, so the same Orvet
   /// container (or foreign object) appearing at several argument positions — positional or
@@ -613,31 +610,31 @@ final class ForeignPythonRuntime {
     return dispatch(this, callable, pyArguments);
   }
 
-  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target) {
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable) {
     try {
-      var dispatcher = runtime.callable(Callable.INVOKE);
-      var result = dispatcher.callAs(Object.class, target);
+      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var result = dispatcher.callAs(Object.class, callable);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
-  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target, Object pyArgument) {
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
-      var dispatcher = runtime.callable(Callable.INVOKE);
-      var result = dispatcher.callAs(Object.class, target, pyArgument);
+      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var result = dispatcher.callAs(Object.class, callable, pyArgument);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
-  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target, Object[] pyArguments) {
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object[] pyArguments) {
     try {
-      var dispatcher = runtime.callable(Callable.INVOKE);
+      var dispatcher = runtime.callable(CallableKind.INVOKE);
       var positional = new Object[pyArguments.length + 1];
-      positional[0] = target;
+      positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
       var result = dispatcher.callAs(Object.class, positional);
       return fromDispatched(runtime, result);
@@ -646,12 +643,12 @@ final class ForeignPythonRuntime {
     }
   }
 
-  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target,
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable,
                                  Object[] pyArguments, LinkedHashMap<String, Object> pyKwargs) {
     try {
-      var dispatcher = runtime.callable(Callable.INVOKE);
+      var dispatcher = runtime.callable(CallableKind.INVOKE);
       var positional = new Object[pyArguments.length + 1];
-      positional[0] = target;
+      positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
       var result = dispatcher.callAs(Object.class, positional, pyKwargs);
       return fromDispatched(runtime, result);
@@ -666,7 +663,7 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     drainReferences();
     try {
-      var dispatcher = callable(Callable.INVOKE_BOOL);
+      var dispatcher = callable(CallableKind.INVOKE_BOOL);
       var memo = new IdentityHashMap<>();
       var pyArguments = new Object[arguments.length + 1];
       pyArguments[0] = callable;
@@ -684,11 +681,11 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(name);
-    return invoke(callable(Callable.GETATTR), receiver, name);
+    return invoke(callable(CallableKind.GETATTR), receiver, name);
   }
 
   /// True if the underlying Python object is callable; the check itself is a Python `callable()`.
-  public boolean isCallable(PyForeignObject object) {
+  /*public boolean isCallable(PyForeignObject object) {
     checkOwnerThread();
     drainReferences();
     try {
@@ -696,18 +693,19 @@ final class ForeignPythonRuntime {
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
-  }
+  }*/
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.
   /// CPython performs the actual argument binding and validation.
-  public Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
+  public Object call(PyCallable callable, Object[] args, PyDict<?,?> kwargs) {
     Objects.requireNonNull(args);
     Objects.requireNonNull(kwargs);
     checkOwnerThread();
     if (kwargs.entryCount() == 0) {
       var length = args.length;
       if (length == 0) {
-        return fastCall(callable);
+        // no drain references, they will be released later
+        return dispatch(this, callable);
       }
       if (length == 1) {
         return fastCall(callable, args[0]);
@@ -716,33 +714,16 @@ final class ForeignPythonRuntime {
     return callWithArguments(callable, args, kwargs);
   }
 
-  private Object fastCall(PyForeignObject callable) {
-    // no drain references, they will be released later
-    PyCallable target;
-    try {
-      target = callable.pyObject().as(PyCallable.class);
-    } catch (JepException e) {
-      throw ForeignSupport.translate(e);
-    }
-    return dispatch(this, target);
-  }
-
-  private Object fastCall(PyForeignObject callable, Object arg) {
+  private Object fastCall(PyCallable callable, Object arg) {
     // no drain references, they will be released later
     // fast path on common argument
     if (arg instanceof Long || arg instanceof Double || arg instanceof String) {
-      PyCallable target;
-      try {
-        target = callable.pyObject().as(PyCallable.class);
-      } catch (JepException e) {
-        throw ForeignSupport.translate(e);
-      }
-      return dispatch(this, target, arg);
+      return dispatch(this, callable, arg);
     }
     return callWithArguments(callable, new Object[] { arg }, new PyDict<>());
   }
 
-  private Object callWithArguments(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
+  private Object callWithArguments(PyCallable callable, Object[] args, PyDict<?,?> kwargs) {
     drainReferences();
     try {
       var memo = new IdentityHashMap<>();
@@ -750,17 +731,16 @@ final class ForeignPythonRuntime {
       for (var i = 0; i < args.length; i++) {
         pyArgs[i] = toPython(this, args[i], memo);
       }
-      var target = callable.pyObject().as(PyCallable.class);
       if (kwargs.entryCount() == 0) {
-        return dispatch(this, target, pyArgs);
+        return dispatch(this, callable, pyArgs);
       }
-      return callWithKeywordMap(target, pyArgs, kwargs, memo);
+      return callWithKeywordMap(callable, pyArgs, kwargs, memo);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
-  private Object callWithKeywordMap(PyCallable target, Object[] pyArgs, PyDict<?,?> kwargs,
+  private Object callWithKeywordMap(PyCallable callable, Object[] pyArgs, PyDict<?,?> kwargs,
                                     IdentityHashMap<Object, Object> memo) {
     var keywordMap = new LinkedHashMap<String, Object>();
     for (var i = 0; i < kwargs.entryCount(); i++) {
@@ -774,7 +754,7 @@ final class ForeignPythonRuntime {
       }
       keywordMap.put(name, toPython(this, kwargs.valueAt(i), memo));
     }
-    return dispatch(this, target, pyArgs, keywordMap);
+    return dispatch(this, callable, pyArgs, keywordMap);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -910,7 +890,7 @@ final class ForeignPythonRuntime {
     }
     try {
       // create the python list first, so cycles can refer to it while it is being filled
-      var pyObject = runtime.callable(Callable.LIST).callAs(PyObject.class, EMPTY_ARGS);
+      var pyObject = runtime.callable(CallableKind.LIST).callAs(PyObject.class, EMPTY_ARGS);
       memo.put(list, pyObject);
       var append = pyObject.getAttr("append", PyCallable.class);
       for (var i = 0; i < list.size(); i++) {
@@ -936,7 +916,7 @@ final class ForeignPythonRuntime {
       for (var i = 0; i < tuple.size(); i++) {
         elements.add(toPython(runtime, tuple.get(i), memo));
       }
-      var pyObject = runtime.callable(Callable.TUPLE).callAs(PyObject.class, elements );
+      var pyObject = runtime.callable(CallableKind.TUPLE).callAs(PyObject.class, elements );
       memo.put(tuple, pyObject);
       return pyObject;
     } catch (JepException e) {
@@ -952,7 +932,7 @@ final class ForeignPythonRuntime {
     }
     try {
       // create the python dict first, so cycles can refer to it while it is being filled
-      var pyObject = runtime.callable(Callable.DICT).callAs(PyObject.class, EMPTY_ARGS);
+      var pyObject = runtime.callable(CallableKind.DICT).callAs(PyObject.class, EMPTY_ARGS);
       memo.put(dict, pyObject);
       var setItem = pyObject.getAttr("__setitem__", PyCallable.class);
       for (var i = 0; i < dict.entryCount(); i++) {
@@ -984,7 +964,7 @@ final class ForeignPythonRuntime {
       case PyRange.PyRangeBig big -> new Object[] { big.start(), big.stop(), big.step() };
     };
     try {
-      var pyObject = runtime.callable(Callable.RANGE).callAs(PyObject.class, bounds);
+      var pyObject = runtime.callable(CallableKind.RANGE).callAs(PyObject.class, bounds);
       memo.put(range, pyObject);
       return pyObject;
     } catch (JepException e) {
@@ -1003,7 +983,7 @@ final class ForeignPythonRuntime {
       return pyObject;
     }
     try {
-      var pyObject = runtime.callable(Callable.SLICE).callAs(PyObject.class,
+      var pyObject = runtime.callable(CallableKind.SLICE).callAs(PyObject.class,
           toPython(runtime, slice.start(), memo),
           toPython(runtime, slice.stop(), memo),
           toPython(runtime, slice.step(), memo));

@@ -273,7 +273,7 @@ public final class BuiltinsTest {
 
 
   @Nested
-  public final class Callable {
+  public final class CallableKind {
     @Test
     public void recognizesBuiltinsAndTypes() throws IOException {
       assertEquals("True", strOf("callable(abs)"));

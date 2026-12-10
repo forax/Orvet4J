@@ -4,6 +4,7 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 
 import java.util.List;
 
+import jep.python.PyCallable;
 import jep.python.PyObject;
 
 /// A reference to a complex Python object owned by CPython.
@@ -66,14 +67,14 @@ public final class PyForeignObject {
       if (cached != null) {
         return cached;
       }
-      if (!runtime.isCallable(this)) {
+      if (!(object instanceof PyCallable callable)) {
         throw new PyTypeError("'" + runtime.typeName(this) + "' object is not callable");
       }
       // a variadic function with a keyword-rest parameter: CPython itself performs the
       // argument binding (positional, keywords, defaults, validation)
       var code = PyFunction.Code.builtin("<foreign>", List.of(), PyFunction.VARARGS | PyFunction.KWARGS,
           0, 0, 0,
-          new PyFunction.ForeignContext(this));
+          new PyFunction.ForeignContext(runtime, callable));
       cached = new PyFunction(code, new Object[0], new Object[0]);
 
       function = cached;  // volatile write

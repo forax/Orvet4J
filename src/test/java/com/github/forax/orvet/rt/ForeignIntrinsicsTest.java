@@ -452,7 +452,7 @@ public final class ForeignIntrinsicsTest {
         var runtime = probe.runtime();
 
         // a PyRange argument is converted to the Python range builtin
-        var list = runtime.invoke(runtime.callable(ForeignPythonRuntime.Callable.LIST),
+        var list = runtime.invoke(runtime.callable(ForeignPythonRuntime.CallableKind.LIST),
             PyRange.of(0L, 3L, 1L));
         assertInstanceOf(PyForeignObject.class, list);
         assertEquals(3L, ItemIntrinsics.$len$(list), "list(range(0, 3)) has 3 elements");
@@ -460,7 +460,7 @@ public final class ForeignIntrinsicsTest {
         // the same PyRange at two argument positions is converted to one Python object
         var range = PyRange.of(0L, 3L, 1L);
         assertEquals(Boolean.TRUE,
-            runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.IS), range, range));
+            runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.IS), range, range));
 
         // foreign[1:3] is delegated with a Python slice object
         var sliced = ItemIntrinsics.$getItem$(sharedList, PySlice.of(1L, 3L, PyNone.INSTANCE));
@@ -1011,10 +1011,10 @@ public final class ForeignIntrinsicsTest {
         // the raw result of an operation between natives is classified by the dispatcher:
         // an int fitting in a long arrives as a Long, a float as a Double, a bool as a
         // Boolean and a str as a String, without a second Python invocation
-        assertEquals(42L, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.ADD), 20L, 22L));
-        assertEquals(3.5d, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.TRUE_DIV), 7L, 2L));
-        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.EQ), 1L, 1L));
-        assertEquals("ab", runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.ADD), "a", "b"));
+        assertEquals(42L, runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.ADD), 20L, 22L));
+        assertEquals(3.5d, runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.TRUE_DIV), 7L, 2L));
+        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.EQ), 1L, 1L));
+        assertEquals("ab", runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.ADD), "a", "b"));
       });
     }
   }

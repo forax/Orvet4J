@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.error.PyBaseException;
+import jep.python.PyCallable;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -19,7 +20,7 @@ public final class PyFunction {
   sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext, ForeignContext { }
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
   record MethodContext(Class<?> intrinsicClass, Class<?> receiverClass) implements CodeContext { }
-  record ForeignContext(PyForeignObject receiver) implements PyFunction.CodeContext { }
+  record ForeignContext(ForeignPythonRuntime runtime, PyCallable receiver) implements PyFunction.CodeContext { }
 
   public static final int VARARGS = 0x1;
   public static final int KWARGS = 0x2;

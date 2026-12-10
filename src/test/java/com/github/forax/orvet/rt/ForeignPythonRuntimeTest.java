@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import jep.python.PyCallable;
 
-import static com.github.forax.orvet.rt.ForeignPythonRuntime.Callable;
-import static com.github.forax.orvet.rt.ForeignPythonRuntime.Operator;
+import static com.github.forax.orvet.rt.ForeignPythonRuntime.CallableKind;
+import static com.github.forax.orvet.rt.ForeignPythonRuntime.OpKind;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -711,10 +711,10 @@ public final class ForeignPythonRuntimeTest {
         var nativeList = new PyList<>(1L, 2L);
         var returned = runtime.invoke(identity, nativeList);
         assertInstanceOf(PyForeignObject.class, returned, "the converted list stays foreign");
-        assertEquals(2L, runtime.invoke(runtime.callable(Callable.LEN), returned));
+        assertEquals(2L, runtime.invoke(runtime.callable(CallableKind.LEN), returned));
 
         // the same foreign object appearing twice in an invocation is the same Python object
-        assertTrue(runtime.invokeBool(runtime.operator(Operator.IS), returned, returned),
+        assertTrue(runtime.invokeBool(runtime.operator(OpKind.IS), returned, returned),
             "the same wrapper converts to the same Python object");
       });
     }
@@ -730,10 +730,10 @@ public final class ForeignPythonRuntimeTest {
 
         // the same native container at two argument positions converts to ONE Python list
         var shared = new PyList<>(1L, 2L);
-        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(Operator.IS), shared, shared),
+        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(ForeignPythonRuntime.OpKind.IS), shared, shared),
             "one memo for the whole invocation: the same object reaches Python once");
         var other = new PyList<>(1L, 2L);
-        assertEquals(Boolean.FALSE, runtime.invoke(runtime.operator(Operator.IS), shared, other),
+        assertEquals(Boolean.FALSE, runtime.invoke(runtime.operator(OpKind.IS), shared, other),
             "distinct native containers stay distinct");
       });
     }
@@ -754,10 +754,10 @@ public final class ForeignPythonRuntimeTest {
 
         // WeirdEq.__eq__ returns a BoolResult decided by __bool__, WeirdEq.__lt__ a
         // LenResult decided by __len__: the truthiness is applied inside the dispatcher
-        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.operator(Operator.EQ), weirdA, weirdB));
-        assertEquals(Boolean.TRUE, runtime.invokeBool(runtime.operator(Operator.LT), weirdA, weirdB));
+        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.operator(OpKind.EQ), weirdA, weirdB));
+        assertEquals(Boolean.TRUE, runtime.invokeBool(runtime.operator(OpKind.LT), weirdA, weirdB));
         // the bool builtin itself through the boolean dispatcher
-        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.callable(Callable.BOOL), zero));
+        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.callable(CallableKind.BOOL), zero));
       });
     }
 
@@ -791,7 +791,7 @@ public final class ForeignPythonRuntimeTest {
             Thread.currentThread().interrupt();
             throw new AssertionError(e);
           }
-          runtime.invoke(runtime.operator(Operator.IS), 1L, 1L);
+          runtime.invoke(runtime.operator(OpKind.IS), 1L, 1L);
           try {
             pyObject.getAttr("value", Object.class);
           } catch (Exception e) {
