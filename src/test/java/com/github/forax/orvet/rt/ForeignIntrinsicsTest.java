@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.lang.invoke.MethodHandle;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -963,6 +964,57 @@ public final class ForeignIntrinsicsTest {
         // a native item inside a foreign container
         assertTrue(ComparisonIntrinsics.$eq$(probe, 21L));
         assertFalse(ContainmentIntrinsics.$in$(21L, probe), "Probe.__contains__ looks into its store");
+      });
+    }
+  }
+
+
+  @Nested
+  public final class DispatcherResults {
+    @Test
+    public void itemOperationsReturnPyNoneForTheNonePythonResult() {
+      runInScope("import protocol\nprobe = protocol.Probe(3)\n", context -> {
+        var probe = foreignOf(context, "probe");
+
+        // __setitem__ and __delitem__ return Python None: the dispatcher classifies it
+        // without a second Python invocation, and the exposure returns PyNone.INSTANCE
+        assertSame(PyNone.INSTANCE, ItemIntrinsics.$setItem$(probe, "a", 1L));
+        assertEquals(1L, ItemIntrinsics.$getItem$(probe, "a"));
+        assertSame(PyNone.INSTANCE, ItemIntrinsics.$deleteItem$(probe, "a"));
+        var missing = assertThrows(PyKeyError.class, () -> ItemIntrinsics.$getItem$(probe, "a"));
+        assertTrue(missing.getMessage().contains("a"));
+      });
+    }
+
+    @Test
+    public void anIntResultTooLargeForALongIsExposedAsABigInteger() {
+      runInScope("""
+          import protocol
+          big = protocol.Probe(1267650600228229401496703205376)
+          """, context -> {
+        var big = foreignOf(context, "big");
+
+        // Probe.__int__ returns a Python int too large for a long: the dispatcher
+        // transports it as a ('I', str) tuple and the runtime parses the BigInteger
+        var converted = TypeIntrinsics.$int_oneArg$(big);
+        assertInstanceOf(BigInteger.class, converted);
+        assertEquals(new BigInteger("1267650600228229401496703205376"), converted);
+      });
+    }
+
+    @Test
+    public void arithmeticResultsKeepTheirPrimitiveKinds() {
+      runInScope("import protocol\nprobe = protocol.Probe(21)\n", context -> {
+        var probe = foreignOf(context, "probe");
+        var runtime = probe.runtime();
+
+        // the raw result of an operation between natives is classified by the dispatcher:
+        // an int fitting in a long arrives as a Long, a float as a Double, a bool as a
+        // Boolean and a str as a String, without a second Python invocation
+        assertEquals(42L, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.ADD), 20L, 22L));
+        assertEquals(3.5d, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.TRUE_DIV), 7L, 2L));
+        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.EQ), 1L, 1L));
+        assertEquals("ab", runtime.invoke(runtime.operator(ForeignPythonRuntime.Operator.ADD), "a", "b"));
       });
     }
   }

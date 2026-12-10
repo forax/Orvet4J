@@ -12,6 +12,29 @@ class BoolResult:
         return self.truthy
 
 
+class IntBox:
+    """A foreign object whose arithmetic returns raw Python integers, for the
+    primitive-result benchmark scenario."""
+
+    def __init__(self, value=0):
+        self.value = value
+
+    def _coerce(self, other):
+        if isinstance(other, IntBox):
+            return other.value
+        if isinstance(other, int) and not isinstance(other, bool):
+            return other
+        return None
+
+    def __add__(self, other):
+        v = self._coerce(other)
+        return self.value + v if v is not None else NotImplemented
+
+    def __radd__(self, other):
+        v = self._coerce(other)
+        return v + self.value if v is not None else NotImplemented
+
+
 class LenResult:
     """A comparison result whose truthiness comes from __len__."""
 
@@ -437,6 +460,11 @@ def same_identity(*args, **kwargs):
 def same_elements(pair):
     """True when the two elements of the pair are the same object."""
     return pair[0] is pair[1]
+
+
+def identity(value):
+    """Returns its argument unchanged, for the conversion round-trip tests."""
+    return value
 
 
 def none_iterator():

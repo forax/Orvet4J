@@ -9,9 +9,10 @@ import com.github.forax.orvet.rt.error.PyImportError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
-
+import jep.python.PyObject;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,8 +25,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
+import jep.python.PyCallable;
+
+import static com.github.forax.orvet.rt.ForeignPythonRuntime.Callable;
+import static com.github.forax.orvet.rt.ForeignPythonRuntime.Operator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -252,7 +256,7 @@ public final class ForeignPythonRuntimeTest {
   // foreign object lifetime
 
   @Test
-  public void foreignAccessFromAnotherThreadFailsImmediately() throws Exception {
+  public void foreignAccessFromAnotherThreadFailsImmediately() {
     var moduleContext = new ModuleContext();
     runInScope(moduleContext, """
         import mymodule
@@ -581,10 +585,9 @@ public final class ForeignPythonRuntimeTest {
         """);
     for (var name : List.of("module", "string_value", "int_value", "none_value")) {
       var value = context.getGlobal(name);
-      assertFalse(value instanceof jep.python.PyObject, name + " leaks a JEP object");
-      assertFalse(value instanceof jep.python.PyCallable, name + " leaks a JEP object");
+      assertFalse(value instanceof PyObject, name + " leaks a JEP object");
     }
-    assertTrue(context.getGlobal("string_value") instanceof String);
+    assertInstanceOf(String.class, context.getGlobal("string_value"));
     assertEquals(42L, context.getGlobal("int_value"));
     assertEquals("no_args called", context.getGlobal("none_value"));
   }
@@ -657,6 +660,149 @@ public final class ForeignPythonRuntimeTest {
     assertEquals(Boolean.FALSE, context.getGlobal("second"),
         "each invocation converts its arguments again: the memo is local to one invocation");
   }
+
+
+  @Nested
+  public final class DispatcherConversions {
+    @Test
+    public void invokeExposesEveryClassifiedKind() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          probe = protocol.Probe(21)
+          """, () -> {
+        var probe = (PyForeignObject) moduleContext.getGlobal("probe");
+        var runtime = probe.runtime();
+        var module = (PyForeignObject) moduleContext.getGlobal("protocol");
+        var identity = ((PyForeignObject) module.getAttribute("identity")).pyObject().as(PyCallable.class);
+
+        // Python None
+        assertSame(PyNone.INSTANCE, runtime.invoke(identity, PyNone.INSTANCE));
+        // Boolean
+        assertEquals(Boolean.TRUE, runtime.invoke(identity, Boolean.TRUE));
+        // a small int and an int larger than a long
+        assertEquals(42L, runtime.invoke(identity, 42L));
+        var big = new BigInteger("1267650600228229401496703205376");
+        assertEquals(big, runtime.invoke(identity, big));
+        // a float
+        assertEquals(2.5d, runtime.invoke(identity, 2.5d));
+        // a String argument; a Python str SUBCLASS result is covered by the repr test of
+        // ForeignIntrinsicsTest, which goes through the same dispatcher raw-str path
+        assertEquals("hello", runtime.invoke(identity, "hello"));
+        // an opaque object stays foreign, its identity preserved through the envelope
+        var returned = runtime.invoke(identity, probe);
+        assertInstanceOf(PyForeignObject.class, returned, "a foreign object stays foreign");
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, returned, probe),
+            "the envelope returns the same Python object");
+      });
+    }
+
+    @Test
+    public void invokeExposesNativeContainersAsForeignObjectsWithTheirIdentity() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          """, () -> {
+        var module = (PyForeignObject) moduleContext.getGlobal("protocol");
+        var runtime = module.runtime();
+        var identity = ((PyForeignObject) module.getAttribute("identity")).pyObject().as(PyCallable.class);
+
+        // a native list converted as an argument comes back as a foreign object
+        var nativeList = new PyList<>(1L, 2L);
+        var returned = runtime.invoke(identity, nativeList);
+        assertInstanceOf(PyForeignObject.class, returned, "the converted list stays foreign");
+        assertEquals(2L, runtime.invoke(runtime.callable(Callable.LEN), returned));
+
+        // the same foreign object appearing twice in an invocation is the same Python object
+        assertTrue(runtime.invokeBool(runtime.operator(Operator.IS), returned, returned),
+            "the same wrapper converts to the same Python object");
+      });
+    }
+
+    @Test
+    public void invokeSharesOneIdentityMemoAcrossItsArguments() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          """, () -> {
+        var module = (PyForeignObject) moduleContext.getGlobal("protocol");
+        var runtime = module.runtime();
+
+        // the same native container at two argument positions converts to ONE Python list
+        var shared = new PyList<>(1L, 2L);
+        assertEquals(Boolean.TRUE, runtime.invoke(runtime.operator(Operator.IS), shared, shared),
+            "one memo for the whole invocation: the same object reaches Python once");
+        var other = new PyList<>(1L, 2L);
+        assertEquals(Boolean.FALSE, runtime.invoke(runtime.operator(Operator.IS), shared, other),
+            "distinct native containers stay distinct");
+      });
+    }
+
+    @Test
+    public void invokeBoolAppliesPythonTruthinessInsideTheDispatcher() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          weird_a = protocol.WeirdEq(1)
+          weird_b = protocol.WeirdEq(2)
+          zero = protocol.Probe(0)
+          """, () -> {
+        var weirdA = (PyForeignObject) moduleContext.getGlobal("weird_a");
+        var weirdB = (PyForeignObject) moduleContext.getGlobal("weird_b");
+        var zero = (PyForeignObject) moduleContext.getGlobal("zero");
+        var runtime = weirdA.runtime();
+
+        // WeirdEq.__eq__ returns a BoolResult decided by __bool__, WeirdEq.__lt__ a
+        // LenResult decided by __len__: the truthiness is applied inside the dispatcher
+        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.operator(Operator.EQ), weirdA, weirdB));
+        assertEquals(Boolean.TRUE, runtime.invokeBool(runtime.operator(Operator.LT), weirdA, weirdB));
+        // the bool builtin itself through the boolean dispatcher
+        assertEquals(Boolean.FALSE, runtime.invokeBool(runtime.callable(Callable.BOOL), zero));
+      });
+    }
+
+    @Test
+    public void foreignReferencesOfUnreachableWrappersAreClosedDuringInvocations() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          probe = protocol.Probe(21)
+          """, () -> {
+        var probe = (PyForeignObject) moduleContext.getGlobal("probe");
+        var runtime = probe.runtime();
+        var module = (PyForeignObject) moduleContext.getGlobal("protocol");
+        var identity = ((PyForeignObject) module.getAttribute("identity")).pyObject().as(PyCallable.class);
+
+        // a fresh wrapper around the same Python object, then the only strong reference
+        // to the wrapper is dropped
+        var holder = new AtomicReference<PyForeignObject>();
+        holder.set((PyForeignObject) runtime.invoke(identity, probe));
+        var pyObject = holder.get().pyObject();
+        holder.set(null);
+
+        // the next owner-thread invocation drains the reference queue and closes the
+        // Python reference of the unreachable wrapper
+        var closed = false;
+        for (var attempt = 0; attempt < 10 && !closed; attempt++) {
+          System.gc();
+          try {
+            Thread.sleep(20);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+          }
+          runtime.invoke(runtime.operator(Operator.IS), 1L, 1L);
+          try {
+            pyObject.getAttr("value", Object.class);
+          } catch (Exception e) {
+            closed = true;  // a closed JEP object can not be used anymore
+          }
+        }
+        assertTrue(closed, "the reference of the unreachable wrapper was closed");
+      });
+    }
+  }
+
 
   /// Locates the test Python library, `src/test/resources/foreign`, walking up from the
   /// working directory so the tests work from the project root or a submodule directory.

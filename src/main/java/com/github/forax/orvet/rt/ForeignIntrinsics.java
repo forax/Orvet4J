@@ -17,15 +17,19 @@ import static com.github.forax.orvet.rt.ForeignPythonRuntime.Operator;
 /// the first argument: its runtime is the owner of the operation (its runtime is non-null by
 /// construction) and supplies the thread ownership check, the interpreter and the reference
 /// lifetime management. Each method resolves the matching `operator` function or builtin
-/// lazily in that runtime, invokes it with the [ForeignPythonRuntime#invoke] method and
-/// converts the result back through the exposure path.
+/// lazily in that runtime, and invokes it with the [ForeignPythonRuntime#invoke] method:
+/// the Python operation and the classification of its result happen in one Python
+/// invocation, through the `_orvet_invoke` dispatcher.
 ///
 /// Two result disciplines coexist, following Python's protocols:
 /// - the arithmetic, bitwise, shift, in-place, item and conversion operations return the
-///   Python result unchanged after exposure (an Orvet primitive or a [PyForeignObject]);
-/// - the comparison, membership and boolean operations return a Java boolean, converting
-///   their Python result with the explicit [truthy] operation, because a rich comparison
-///   may return an arbitrary object whose truthiness decides the outcome.
+///   Python result unchanged after classification (an Orvet primitive or a [PyForeignObject]);
+/// - the comparison and membership operations return a Java boolean, using the
+///   [ForeignPythonRuntime#invokeBool] boolean dispatcher, which applies Python truthiness
+///   to the result of the operation inside the same Python invocation, because a rich
+///   comparison may return an arbitrary object whose truthiness decides the outcome.
+///   The explicit [truthy] operation is still used by [logicalNot] and by the identity-aware
+///   equality [sameOrEqual].
 public final class ForeignIntrinsics {
   private ForeignIntrinsics() {
     throw new AssertionError();
@@ -39,6 +43,15 @@ public final class ForeignIntrinsics {
   private static Object invokeOperator(PyForeignObject foreign, Operator operator, Object... operands) {
     var runtime = foreign.runtime();
     return runtime.invoke(runtime.operator(operator), operands);
+  }
+
+  /// Resolves the operator function `operator` in the runtime of `foreign` and invokes it
+  /// through the boolean dispatcher, which applies Python truthiness to the result of the
+  /// operation inside the same Python invocation; used by the comparisons and the
+  /// membership test, whose results may be arbitrary objects.
+  private static boolean invokeBoolOperator(PyForeignObject foreign, Operator operator, Object... operands) {
+    var runtime = foreign.runtime();
+    return runtime.invokeBool(runtime.operator(operator), operands);
   }
 
   /// Resolves the callable `callable` in the runtime of `foreign` and invokes it with the
@@ -175,20 +188,18 @@ public final class ForeignIntrinsics {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // comparisons: Python rich comparisons may return any object, so every result is
-  // converted with the explicit truthy operation; `ne` uses `operator.ne` directly,
-  // because `__ne__` can be implemented independently of `__eq__`.
+  // comparisons: Python rich comparisons may return any object, so every result is decided
+  // by Python truthiness inside the boolean dispatcher (`_orvet_invoke_bool` applies the
+  // Python `bool` builtin to the result of the operation in the same Python invocation);
+  // `ne` uses `operator.ne` directly, because `__ne__` can be implemented independently
+  // of `__eq__`.
   //
   // The other operand (or on of its item) may have no Python representation,
   // the invocation then raises a PyUnconvertibleError before reaching CPython.
 
   public static boolean equal(PyForeignObject foreign, Object left, Object right) {
     try {
-      var result =  invokeOperator(foreign, Operator.EQ, left, right);
-      if (result instanceof Boolean b) {
-        return b;
-      }
-      return truthy(foreign, result);
+      return invokeBoolOperator(foreign, Operator.EQ, left, right);
     } catch (PyUnconvertibleError _) {
       return false;  // the other operand has no Python representation
     }
@@ -196,46 +207,26 @@ public final class ForeignIntrinsics {
 
   public static boolean notEqual(PyForeignObject foreign, Object left, Object right) {
     try {
-      var result = invokeOperator(foreign, Operator.NE, left, right);
-      if (result instanceof Boolean b) {
-        return b;
-      }
-      return truthy(foreign, result);
+      return invokeBoolOperator(foreign, Operator.NE, left, right);
     } catch (PyUnconvertibleError _) {
       return true;  // the other operand has no Python representation
     }
   }
 
   public static boolean lessThan(PyForeignObject foreign, Object left, Object right) {
-    var result = invokeOperator(foreign, Operator.LT, left, right);
-    if (result instanceof Boolean b) {
-      return b;
-    }
-    return truthy(foreign, result);
+    return invokeBoolOperator(foreign, Operator.LT, left, right);
   }
 
   public static boolean lessOrEqual(PyForeignObject foreign, Object left, Object right) {
-    var result = invokeOperator(foreign, Operator.LE, left, right);
-    if (result instanceof Boolean b) {
-      return b;
-    }
-    return truthy(foreign, result);
+    return invokeBoolOperator(foreign, Operator.LE, left, right);
   }
 
   public static boolean greaterThan(PyForeignObject foreign, Object left, Object right) {
-    var result = invokeOperator(foreign, Operator.GT, left, right);
-    if (result instanceof Boolean b) {
-      return b;
-    }
-    return truthy(foreign, result);
+    return invokeBoolOperator(foreign, Operator.GT, left, right);
   }
 
   public static boolean greaterOrEqual(PyForeignObject foreign, Object left, Object right) {
-    var result = invokeOperator(foreign, Operator.GE, left, right);
-    if (result instanceof Boolean b) {
-      return b;
-    }
-    return truthy(foreign, result);
+    return invokeBoolOperator(foreign, Operator.GE, left, right);
   }
 
   /// Identity-aware equality: Java reference identity first (two references to the same
@@ -312,8 +303,8 @@ public final class ForeignIntrinsics {
 
   /// One step of a foreign iteration: the prelude helper `_orvet_next` returns the next
   /// Python value, or the private stop sentinel when the Python iterator is exhausted,
-  /// which the exposure path translates into the Java null of the Orvet protocol. A
-  /// Python `None` is never confused with the end of the iteration.
+  /// which the dispatcher classification translates into the Java null of the Orvet
+  /// protocol. A Python `None` is never confused with the end of the iteration.
   public static Object next(PyIterator.ForeignIterator iterator) {
     return invokeCallable(iterator.foreign(), Callable.NEXT, iterator.foreign());
   }
@@ -326,11 +317,7 @@ public final class ForeignIntrinsics {
   /// so the membership is answered locally with false instead of raising.
   public static boolean contains(PyForeignObject foreign, Object item) {
     try {
-      var result = invokeOperator(foreign, Operator.CONTAINS, foreign, item);
-      if (result instanceof Boolean b) {
-        return b;
-      }
-      return truthy(foreign, result);
+      return invokeBoolOperator(foreign, Operator.CONTAINS, foreign, item);
     } catch (PyUnconvertibleError _) {
       return false;
     }

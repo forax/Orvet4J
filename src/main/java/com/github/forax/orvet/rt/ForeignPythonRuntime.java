@@ -169,8 +169,10 @@ final class ForeignPythonRuntime {
     FLOAT("float"),
     TYPE("type"),
     ITER("iter"),
-    CLASSIFY("_orvet_classify"),
-    NEXT("_orvet_next");
+    GETATTR("getattr"),
+    NEXT("_orvet_next"),
+    INVOKE("_orvet_invoke"),
+    INVOKE_BOOL("_orvet_invoke_bool");
 
     private final String name;
 
@@ -269,26 +271,33 @@ final class ForeignPythonRuntime {
       def _orvet_next(iterator):
           return next(iterator, _ORVET_STOP)
 
-      def _orvet_classify(o):
-          t = type(o)
-          if t is bool:
-              return ('b', o)
-          if t is int:
-              if -9223372036854775808 <= o < 9223372036854775808:
-                  return ('i', o)
-              return ('I', str(o))
-          if t is float:
-              return ('d', o)
-          if isinstance(o, str):
-              return ('s', o)
-          if o is None:
-              return ('n', None)
-          if o is _ORVET_STOP:
-              return ('x', None)
-          return ('o', o)
-
       def _orvet_callable(o):
           return callable(o)
+
+      class _OrvetEnvelope:
+          __slots__ = ('value',)
+          def __init__(self, value):
+              self.value = value
+
+      def _orvet_invoke(callable, /, *args, **kwargs):
+          result = callable(*args, **kwargs)
+          t = type(result)
+          if t is bool:
+              return result
+          if t is int:
+              return result
+          if t is float:
+              return result
+          if isinstance(result, str):
+              return result
+          if result is None:
+              return None
+          if result is _ORVET_STOP:
+              return ('x',)
+          return _OrvetEnvelope(result)
+
+      def _orvet_invoke_bool(callable, /, *args):
+          return bool(callable(*args))
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
@@ -601,24 +610,61 @@ final class ForeignPythonRuntime {
     for (var i = 0; i < arguments.length; i++) {
       pyArguments[i] = toPython(this, arguments[i], memo);
     }
+    return dispatch(this, callable, pyArguments);
+  }
+
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target, Object[] pyArguments) {
     try {
-      return expose(this, callable.callAs(PyObject.class, pyArguments));
+      var dispatcher = runtime.callable(Callable.INVOKE);
+      var positional = new Object[pyArguments.length + 1];
+      positional[0] = target;
+      System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
+      var result = dispatcher.callAs(Object.class, positional);
+      return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
-  /// Python attribute lookup on a foreign object.
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target,
+                                 Object[] pyArguments, LinkedHashMap<String, Object> pyKwargs) {
+    try {
+      var dispatcher = runtime.callable(Callable.INVOKE);
+      var positional = new Object[pyArguments.length + 1];
+      positional[0] = target;
+      System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
+      var result = dispatcher.callAs(Object.class, positional, pyKwargs);
+      return fromDispatched(runtime, result);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// Invokes an already-resolved callable with Orvet values and returns the truthiness of
+  /// its result as a Java boolean.
+  boolean invokeBool(PyCallable callable, Object... arguments) {
+    checkOwnerThread();
+    drainReferences();
+    try {
+      var dispatcher = callable(Callable.INVOKE_BOOL);
+      var memo = new IdentityHashMap<>();
+      var pyArguments = new Object[arguments.length + 1];
+      pyArguments[0] = callable;
+      for (var i = 0; i < arguments.length; i++) {
+        pyArguments[i + 1] = toPython(this, arguments[i], memo);
+      }
+      return dispatcher.callAs(Boolean.class, pyArguments);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// Python attribute lookup on a foreign object, performed by the `getattr` builtin.
   public Object getAttribute(PyForeignObject receiver, String name) {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(name);
-    try {
-      var value = receiver.pyObject().getAttr(name, PyObject.class);
-      return expose(this, value);
-    } catch (JepException e) {
-      throw ForeignSupport.translate(e);
-    }
+    return invoke(callable(Callable.GETATTR), receiver, name);
   }
 
   /// True if the underlying Python object is callable; the check itself is a Python `callable()`.
@@ -634,23 +680,19 @@ final class ForeignPythonRuntime {
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.
   /// CPython performs the actual argument binding and validation.
-  ///
-  /// The positional arguments and the keyword argument values share one identity memo, so
-  /// a value appearing both positionally and as a keyword (or several times in either set)
-  /// reaches Python as one and the same object.
   public Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
     Objects.requireNonNull(args);
     checkOwnerThread();
     drainReferences();
     try {
-      var pyCallable = callable.pyObject().as(PyCallable.class);
+      var target = callable.pyObject().as(PyCallable.class);
       var memo = new IdentityHashMap<>();
       var pyArgs = new Object[args.length];
       for (var i = 0; i < args.length; i++) {
         pyArgs[i] = toPython(this, args[i], memo);
       }
       if (kwargs == null || kwargs.entryCount() == 0) {
-        return expose(this, pyCallable.callAs(PyObject.class, pyArgs));
+        return dispatch(this, target, pyArgs);
       }
       var keywordMap = new LinkedHashMap<String, Object>();
       for (var i = 0; i < kwargs.entryCount(); i++) {
@@ -664,7 +706,7 @@ final class ForeignPythonRuntime {
         }
         keywordMap.put(name, toPython(this, kwargs.valueAt(i), memo));
       }
-      return expose(this, pyCallable.callAs(PyObject.class, pyArgs, keywordMap));
+      return dispatch(this, target, pyArgs, keywordMap);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -725,29 +767,31 @@ final class ForeignPythonRuntime {
   // ---------------------------------------------------------------------------------------------
   // CPython -> Orvet
 
-  /// Converts a raw Python object into its Orvet representation.
-  /// see [ForeignPythonRuntime#PRELUDE]
-  private static Object expose(ForeignPythonRuntime runtime, PyObject object) {
-    runtime.checkOwnerThread();
+  /// Converts the result of a `_orvet_invoke` dispatcher invocation (see [PRELUDE]) into
+  /// its Orvet representation.
+  ///
+  /// The dispatcher already classified the result of the Python operation, so this method
+  /// never invokes Python again: the exact-type primitives arrive raw, converted by JEP
+  /// per the requested Java type — an int arrives as a Long when it fits in a long and as
+  /// a BigInteger otherwise; the private stop sentinel of `_orvet_next` arrives as a
+  /// tagged tuple, materialized by JEP as an unmodifiable list; an opaque result arrives
+  /// inside an `_OrvetEnvelope`, whose `value` attribute is read back as a [PyObject] and
+  /// wrapped, preserving the identity of the Python object.
+  private static Object fromDispatched(ForeignPythonRuntime runtime, Object result) {
     try {
-      // `_orvet_classify` returns a (tag, value) tuple; JEP materializes the tuple
-      // as an unmodifiable list. The tag selects the conversion, and the value is
-      // already converted for the primitive tags. For the complex tag the element of
-      // the tuple is NOT used: JEP's default conversions would have materialized
-      // containers as Java collections, so the raw `object` received by this method
-      // is wrapped instead, preserving the reference identity.
-      var tagged = (java.util.List<?>) runtime.callable(Callable.CLASSIFY).callAs(Object.class, object);
-      var kind = (String) tagged.get(0);
-      var value = tagged.get(1);
-      return switch (kind) {
-        case "x" -> null;                            // the private stop sentinel of _orvet_next
-        case "b" -> value;                           // Boolean
-        case "i" -> value;                           // Long
-        case "I" -> new BigInteger((String) value);  // int too large for a long
-        case "d" -> value;                           // Double
-        case "s" -> value;                           // String
-        case "n" -> PyNone.INSTANCE;                 // Python None
-        default -> runtime.wrap(object);             // complex objects stay foreign
+      return switch (result) {
+        case null -> PyNone.INSTANCE;                // Python None
+        case Boolean b -> b;                         // bool result
+        case Long l -> l;                            // int result fitting in a long
+        case BigInteger big -> big;                  // int result too large for a long
+        case Double d -> d;                          // float result
+        case String s -> s;                          // str result (subclasses included)
+        case List<?> _ -> null;                      // _orvet_next sentinel
+        case PyObject envelope ->
+            // the envelope only holds opaque results: the original Python object is read
+            // back as a PyObject, never materialized as a Java collection
+            runtime.wrap(envelope.getAttr("value", PyObject.class));
+        default -> throw new AssertionError("unexpected dispatcher result of type '" + result.getClass().getName() + "'");
       };
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
