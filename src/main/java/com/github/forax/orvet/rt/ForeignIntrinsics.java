@@ -185,6 +185,9 @@ public final class ForeignIntrinsics {
   public static boolean equal(PyForeignObject foreign, Object left, Object right) {
     try {
       var result =  invokeOperator(foreign, Operator.EQ, left, right);
+      if (result instanceof Boolean b) {
+        return b;
+      }
       return truthy(foreign, result);
     } catch (PyUnconvertibleError _) {
       return false;  // the other operand has no Python representation
@@ -194,6 +197,9 @@ public final class ForeignIntrinsics {
   public static boolean notEqual(PyForeignObject foreign, Object left, Object right) {
     try {
       var result = invokeOperator(foreign, Operator.NE, left, right);
+      if (result instanceof Boolean b) {
+        return b;
+      }
       return truthy(foreign, result);
     } catch (PyUnconvertibleError _) {
       return true;  // the other operand has no Python representation
@@ -202,21 +208,33 @@ public final class ForeignIntrinsics {
 
   public static boolean lessThan(PyForeignObject foreign, Object left, Object right) {
     var result = invokeOperator(foreign, Operator.LT, left, right);
+    if (result instanceof Boolean b) {
+      return b;
+    }
     return truthy(foreign, result);
   }
 
   public static boolean lessOrEqual(PyForeignObject foreign, Object left, Object right) {
     var result = invokeOperator(foreign, Operator.LE, left, right);
+    if (result instanceof Boolean b) {
+      return b;
+    }
     return truthy(foreign, result);
   }
 
   public static boolean greaterThan(PyForeignObject foreign, Object left, Object right) {
     var result = invokeOperator(foreign, Operator.GT, left, right);
+    if (result instanceof Boolean b) {
+      return b;
+    }
     return truthy(foreign, result);
   }
 
   public static boolean greaterOrEqual(PyForeignObject foreign, Object left, Object right) {
     var result = invokeOperator(foreign, Operator.GE, left, right);
+    if (result instanceof Boolean b) {
+      return b;
+    }
     return truthy(foreign, result);
   }
 
@@ -309,6 +327,9 @@ public final class ForeignIntrinsics {
   public static boolean contains(PyForeignObject foreign, Object item) {
     try {
       var result = invokeOperator(foreign, Operator.CONTAINS, foreign, item);
+      if (result instanceof Boolean b) {
+        return b;
+      }
       return truthy(foreign, result);
     } catch (PyUnconvertibleError _) {
       return false;
