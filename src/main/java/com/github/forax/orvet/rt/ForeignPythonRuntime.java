@@ -613,6 +613,26 @@ final class ForeignPythonRuntime {
     return dispatch(this, callable, pyArguments);
   }
 
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target) {
+    try {
+      var dispatcher = runtime.callable(Callable.INVOKE);
+      var result = dispatcher.callAs(Object.class, target);
+      return fromDispatched(runtime, result);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target, Object pyArgument) {
+    try {
+      var dispatcher = runtime.callable(Callable.INVOKE);
+      var result = dispatcher.callAs(Object.class, target, pyArgument);
+      return fromDispatched(runtime, result);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable target, Object[] pyArguments) {
     try {
       var dispatcher = runtime.callable(Callable.INVOKE);
@@ -682,16 +702,56 @@ final class ForeignPythonRuntime {
   /// CPython performs the actual argument binding and validation.
   public Object call(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
     Objects.requireNonNull(args);
+    Objects.requireNonNull(kwargs);
     checkOwnerThread();
+    if (kwargs.entryCount() == 0) {
+      var length = args.length;
+      if (length == 0) {
+        return fastCall(callable);
+      }
+      if (length == 1) {
+        return fastCall(callable, args[0]);
+      }
+    }
+    return callWithArguments(callable, args, kwargs);
+  }
+
+  private Object fastCall(PyForeignObject callable) {
+    // no drain references, they will be released later
+    PyCallable target;
+    try {
+      target = callable.pyObject().as(PyCallable.class);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+    return dispatch(this, target);
+  }
+
+  private Object fastCall(PyForeignObject callable, Object arg) {
+    // no drain references, they will be released later
+    // fast path on common argument
+    if (arg instanceof Long || arg instanceof Double || arg instanceof String) {
+      PyCallable target;
+      try {
+        target = callable.pyObject().as(PyCallable.class);
+      } catch (JepException e) {
+        throw ForeignSupport.translate(e);
+      }
+      return dispatch(this, target, arg);
+    }
+    return callWithArguments(callable, new Object[] { arg }, new PyDict<>());
+  }
+
+  private Object callWithArguments(PyForeignObject callable, Object[] args, PyDict<?,?> kwargs) {
     drainReferences();
     try {
-      var target = callable.pyObject().as(PyCallable.class);
       var memo = new IdentityHashMap<>();
       var pyArgs = new Object[args.length];
       for (var i = 0; i < args.length; i++) {
         pyArgs[i] = toPython(this, args[i], memo);
       }
-      if (kwargs == null || kwargs.entryCount() == 0) {
+      var target = callable.pyObject().as(PyCallable.class);
+      if (kwargs.entryCount() == 0) {
         return dispatch(this, target, pyArgs);
       }
       return callWithKeywordMap(target, pyArgs, kwargs, memo);
