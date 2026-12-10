@@ -18,6 +18,8 @@ import java.util.Objects;
 public final class Engine {
   private Engine() { throw new AssertionError(); }
 
+  public record Config(Path workingDirectory, boolean shareForeignRuntime) { }
+
   private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
 
   /// Compiles the script eagerly and returns its `__main__`; function bodies are compiled on their first call.
@@ -53,23 +55,25 @@ public final class Engine {
   /// Runs a program whose script directory is added to the Python import paths and returns
   /// its module, whose globals can then be inspected. CPython objects seen during the
   /// execution are closed when it ends, so only the Orvet values of the module remain usable.
-  public static void run(ModuleContext context, Path scriptDirectory, String source) {
+  public static void run(ModuleContext context, Config config, String source) {
     Objects.requireNonNull(context);
-    Objects.requireNonNull(scriptDirectory);
+    Objects.requireNonNull(config);
     Objects.requireNonNull(source);
     var script = ASTBuilder.createScript(source);
-    run(context, scriptDirectory, script);
+    run(context, config, script);
   }
 
-  public static void run(ModuleContext context, Path scriptDirectory, Script script) {
+  public static void run(ModuleContext context, Config config, Script script) {
     Objects.requireNonNull(context);
-    Objects.requireNonNull(scriptDirectory);
+    Objects.requireNonNull(config);
     Objects.requireNonNull(script);
-    runScript(context, scriptDirectory, script);
+    runScript(context, config, script);
   }
 
-  private static void runScript(ModuleContext context, Path scriptDirectory, Script script) {
-    ForeignPythonRuntimeContext.inScope(scriptDirectory, () -> {
+  private static void runScript(ModuleContext context, Config config, Script script) {
+    var workingDirectory = config == null ? null : config.workingDirectory;
+    var shareForeignRuntime = config == null ? false : config.shareForeignRuntime;
+    ForeignPythonRuntimeContext.inScope(workingDirectory, shareForeignRuntime, () -> {
       var main = compile(context, script);
       try {
         main.invokeExact();

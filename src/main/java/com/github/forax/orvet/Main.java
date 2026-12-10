@@ -39,7 +39,7 @@ public final class Main {
     var source = Files.readString(path);
     var scriptDirectory = path.toAbsolutePath().getParent();
     var context = new ModuleContext();
-    Engine.run(context, scriptDirectory, source);
+    Engine.run(context, new Engine.Config(scriptDirectory, false), source);
   }
 
   private static void runJMH(String[] args) throws IOException {

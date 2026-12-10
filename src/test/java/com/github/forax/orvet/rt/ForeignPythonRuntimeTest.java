@@ -20,9 +20,11 @@ import java.lang.invoke.MethodHandle;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,14 +55,14 @@ public final class ForeignPythonRuntimeTest {
   /// Runs a script whose script directory is the test Python library and returns its module context.
   private static ModuleContext run(String source) {
     var moduleContext = new ModuleContext();
-    Engine.run(moduleContext, pythonLib, source);
+    Engine.run(moduleContext, new Engine.Config(pythonLib, false), source);
     return moduleContext;
   }
 
   /// Establishes an execution scope through the public API; the context is closed afterward,
   /// including when `body` fails.
   private static void inScope(Path scriptDirectory, Runnable body) {
-    ForeignPythonRuntimeContext.inScope(scriptDirectory, body);
+    ForeignPythonRuntimeContext.inScope(scriptDirectory, false, body);
   }
 
   /// Compiles and runs `source` inside a fresh execution scope (what Engine.run() establishes),
@@ -71,10 +73,6 @@ public final class ForeignPythonRuntimeTest {
       invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript(source)));
       verification.run();
     });
-  }
-
-  private static void runInScope(String source, Runnable verification) {
-    runInScope(new ModuleContext(), source, verification);
   }
 
   /// Invokes a compiled `__main__` handle, wrapping the checked failures of invokeExact.
@@ -135,7 +133,7 @@ public final class ForeignPythonRuntimeTest {
     var other = new Thread(() -> {
       try {
         var moduleContext = new ModuleContext();
-        Engine.run(moduleContext, pythonLib, """
+        Engine.run(moduleContext, new Engine.Config(pythonLib, false), """
             import mymodule
             result = mymodule.add(5, 6)
             """);
@@ -158,11 +156,11 @@ public final class ForeignPythonRuntimeTest {
     inScope(pythonLib, () -> {
       // Engine.run() inside an active execution scope is a recursive call.
       assertThrows(IllegalStateException.class,
-          () -> Engine.run(new ModuleContext(), pythonLib, "x = 1\n"));
+          () -> run("x = 1\n"));
 
       // An explicit scope inside an active scope is rejected as well.
       assertThrows(IllegalStateException.class,
-          () -> ForeignPythonRuntimeContext.inScope(pythonLib, () -> { }));
+          () -> ForeignPythonRuntimeContext.inScope(pythonLib, false, () -> { }));
     });
   }
 
@@ -242,7 +240,7 @@ public final class ForeignPythonRuntimeTest {
         "the execution without a directory override uses the test library directory");
 
     var fromTemp = new ModuleContext();
-    Engine.run(fromTemp, tempDir, """
+    Engine.run(fromTemp, new Engine.Config(tempDir, false), """
         import mymodule
         result = mymodule.add(3, 4)
         """);
@@ -314,7 +312,7 @@ public final class ForeignPythonRuntimeTest {
     var secondContext = new ModuleContext();
     secondContext.setGlobal("foreign", foreign);
     var failure = assertThrows(PyRuntimeError.class, () ->
-        Engine.run(secondContext, pythonLib, """
+        Engine.run(secondContext, new Engine.Config(pythonLib, false), """
             import mymodule
             result = mymodule.add(foreign, 1)
             """));
@@ -339,7 +337,7 @@ public final class ForeignPythonRuntimeTest {
         "a script with imports documents that it needs an execution scope: " + failure.getMessage());
 
     // inside an explicit scope, the compiled handle runs
-    ForeignPythonRuntimeContext.inScope(pythonLib, () -> invokeMain(main));
+    ForeignPythonRuntimeContext.inScope(pythonLib, false, () -> invokeMain(main));
     assertEquals(5L, moduleContext.getGlobal("result"));
   }
 
@@ -437,7 +435,7 @@ public final class ForeignPythonRuntimeTest {
 
     // the same through the ordinary call syntax
     var error = assertThrows(PyTypeError.class, () ->
-        Engine.run(new ModuleContext(), pythonLib, "import mymodule\nresult = mymodule.ANSWER(1)\n"));
+        run("import mymodule\nresult = mymodule.ANSWER(1)\n"));
     assertTrue(error.getMessage().contains("not callable"));
   }
 
@@ -543,30 +541,30 @@ public final class ForeignPythonRuntimeTest {
         """);
     // ZeroDivisionError with the Python traceback preserved
     var division = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, pythonLib, """
+        Engine.run(context, new Engine.Config(pythonLib, false), """
             import mymodule
             result = mymodule.divide(1, 0)
             """));
     assertInstanceOf(PyZeroDivisionError.class, division);
     assertEquals("division by zero", division.getMessage());
     var cause = division.getCause();
-    assertTrue(cause != null && List.of(cause.getStackTrace()).stream()
+    assertTrue(cause != null && Arrays.stream(cause.getStackTrace())
         .anyMatch(element -> element.getClassName().contains("mymodule")),
         "the Python traceback is preserved as stack trace elements of the cause");
 
     // ImportError
     var importError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, pythonLib, "import no_such_module_anywhere\n"));
+        Engine.run(context, new Engine.Config(pythonLib, false), "import no_such_module_anywhere\n"));
     assertInstanceOf(PyImportError.class, importError);
 
     // AttributeError on a missing module attribute
     var attributeError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, pythonLib, "import mymodule\nresult = mymodule.does_not_exist\n"));
+        Engine.run(context, new Engine.Config(pythonLib, false), "import mymodule\nresult = mymodule.does_not_exist\n"));
     assertInstanceOf(PyAttributeError.class, attributeError);
 
     // a TypeError from CPython argument binding
     var typeError = assertThrows(PyBaseException.class, () ->
-        Engine.run(context, pythonLib, "import mymodule\nresult = mymodule.add(1)\n"));
+        Engine.run(context, new Engine.Config(pythonLib, false), "import mymodule\nresult = mymodule.add(1)\n"));
     assertInstanceOf(PyTypeError.class, typeError);
     assertTrue(typeError.getMessage().contains("missing 1 required positional argument"));
   }

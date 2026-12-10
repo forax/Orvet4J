@@ -10,7 +10,7 @@ public final class NBodyMain {
 
   private static ModuleContext run(String source) {
     var context = new ModuleContext();
-    Engine.run(context, source);
+    Engine.run(context, new Engine.Config(null, true), source);
     return context;
   }
 

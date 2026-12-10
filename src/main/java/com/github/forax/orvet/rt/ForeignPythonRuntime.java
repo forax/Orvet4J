@@ -25,10 +25,12 @@ import java.util.Set;
 
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
+import jep.Interpreter;
 import jep.JepConfig;
 import jep.JepException;
 import jep.MainInterpreter;
 import jep.PyConfig;
+import jep.SharedInterpreter;
 import jep.python.PyObject;
 import jep.python.PyCallable;
 import jep.SubInterpreter;
@@ -175,10 +177,6 @@ final class ForeignPythonRuntime {
     Callable(String name) {
       this.name = name;
     }
-
-    String pythonName() {
-      return name;
-    }
   }
 
   /// The functions of Python's `operator` module that implement the foreign operations,
@@ -233,14 +231,13 @@ final class ForeignPythonRuntime {
     Operator(String name) {
       this.name = name;
     }
-
-    String pythonName() {
-      return name;
-    }
   }
 
+  private static SharedInterpreter sharedInterpreter;
+  private static Path sharedScriptDirectory;
+
   private final Thread ownerThread;
-  private final SubInterpreter interpreter;
+  private final Interpreter interpreter;
 
   /// Lazy per-runtime caches of the callables the runtime needs: Python builtins and prelude
   /// helpers, and the functions of Python's `operator` module. A `ForeignPythonRuntime` is
@@ -256,7 +253,7 @@ final class ForeignPythonRuntime {
   private final ReferenceQueue<PyForeignObject> referenceQueue;
   private final Set<WrapperReference> references;
 
-  private ForeignPythonRuntime(SubInterpreter interpreter) {
+  private ForeignPythonRuntime(Interpreter interpreter) {
     this.interpreter = interpreter;
     this.ownerThread = Thread.currentThread();
     this.callables = new EnumMap<>(Callable.class);
@@ -298,7 +295,7 @@ final class ForeignPythonRuntime {
   /// thread. The process-wide configuration was already done by the static initializer,
   /// so creating a runtime only starts one interpreter.
   /// Every callable (and every operator function) is resolved lazily, on its first use, and cached per runtime.
-  public static ForeignPythonRuntime create(Path scriptDirectory) {
+  public static ForeignPythonRuntime create(Path scriptDirectory, boolean shared) {
     // 1. Compute the Python import paths: the JEP Python package, the directory of the
     //    script, if any, and the entries of the user-provided `orvet.python.path`.
     var includePaths = new ArrayList<String>();
@@ -318,7 +315,24 @@ final class ForeignPythonRuntime {
     // 2. Create the JEP sub-interpreter on the current thread.
     try {
       var config = new JepConfig().addIncludePaths(includePaths.toArray(String[]::new));
-      var interpreter = new SubInterpreter(config);
+      Interpreter interpreter;
+      if (shared) {
+        synchronized (ForeignPythonRuntime.class) {
+          interpreter = sharedInterpreter;
+          if (interpreter == null) {
+            SharedInterpreter.setConfig(config);
+            ForeignPythonRuntime.sharedScriptDirectory = scriptDirectory;
+            interpreter = sharedInterpreter = new SharedInterpreter();
+          } else {
+            var sharedScriptDirectory = ForeignPythonRuntime.sharedScriptDirectory;
+            if (sharedScriptDirectory != null && !sharedScriptDirectory.equals(scriptDirectory)) {
+              throw new IllegalArgumentException("Cannot create a shared interpreter with a different script directory");
+            }
+          }
+        }
+      } else {
+        interpreter = new SubInterpreter(config);
+      }
 
       // 3. Install the conversion prelude
       interpreter.exec(PRELUDE);
@@ -531,9 +545,9 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     return callables.computeIfAbsent(key, k -> {
       try {
-        var resolved = interpreter.getValue(k.pythonName(), PyCallable.class);
+        var resolved = interpreter.getValue(k.name, PyCallable.class);
         if (resolved == null) {
-          throw new PyRuntimeError("the callable '" + k.pythonName() + "' is not defined in the interpreter");
+          throw new PyRuntimeError("the callable '" + k.name + "' is not defined in the interpreter");
         }
         return resolved;
       } catch (JepException e) {
@@ -565,7 +579,7 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     return operators.computeIfAbsent(key, k -> {
       try {
-        return operatorModule().getAttr(k.pythonName(), PyCallable.class);
+        return operatorModule().getAttr(k.name, PyCallable.class);
       } catch (JepException e) {
         throw ForeignSupport.translate(e);
       }

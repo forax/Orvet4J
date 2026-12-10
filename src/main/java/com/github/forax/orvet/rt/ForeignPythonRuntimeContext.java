@@ -23,32 +23,32 @@ public final class ForeignPythonRuntimeContext implements AutoCloseable {
 
   private final Thread ownerThread;
   private final Path scriptDirectory;
+  private final boolean shared;
 
   private ForeignPythonRuntime runtime;
   private boolean closed;
 
   /// Creates an execution context; the creating thread becomes the owner thread.
   /// `scriptDirectory` may be `null` when the executed script has no directory.
-  ForeignPythonRuntimeContext(Path scriptDirectory) {
+  ForeignPythonRuntimeContext(Path scriptDirectory, boolean shared) {
     this.ownerThread = Thread.currentThread();
     this.scriptDirectory = scriptDirectory;
-    this.runtime = null;
-    this.closed = false;
+    this.shared = shared;
     super();
   }
 
   /// Runs `action` inside a fresh execution scope for `scriptDirectory`, on the current
-  /// thread, and closes the context afterwards, including when `action` fails.
+  /// thread, and closes the context afterward, including when `action` fails.
   ///
   /// This is the scoped execution entry point for a script compiled with `Engine.compile()`:
   /// the import instructions of the generated code require an active execution scope.
   ///
   /// @throws IllegalStateException if a scope is already active on the current thread
-  public static void inScope(Path scriptDirectory, Runnable action) {
+  public static void inScope(Path scriptDirectory, boolean shared, Runnable action) {
     if (CURRENT.isBound()) {
       throw new IllegalStateException("a Python execution scope is already active");
     }
-    try (var context = new ForeignPythonRuntimeContext(scriptDirectory)) {
+    try (var context = new ForeignPythonRuntimeContext(scriptDirectory, shared)) {
       ScopedValue
           .where(CURRENT, context)
           .run(action);
@@ -65,7 +65,7 @@ public final class ForeignPythonRuntimeContext implements AutoCloseable {
       throw new IllegalStateException("the Python execution context is closed");
     }
     if (context.runtime == null) {
-      context.runtime = ForeignPythonRuntime.create(context.scriptDirectory);
+      context.runtime = ForeignPythonRuntime.create(context.scriptDirectory, context.shared);
     }
     return context.runtime;
   }
@@ -81,10 +81,10 @@ public final class ForeignPythonRuntimeContext implements AutoCloseable {
   @Override
   public void close() {
     checkOwnerThread();
-    if (runtime != null) {
+    if (!shared && runtime != null) {
       runtime.close();
-      runtime = null;
     }
+    runtime = null;
     closed = true;
   }
 }

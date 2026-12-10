@@ -63,7 +63,7 @@ public final class ForeignIntrinsicsTest {
   /// Runs a script whose script directory is the test Python library and returns its module context.
   private static ModuleContext run(String source) {
     var moduleContext = new ModuleContext();
-    Engine.run(moduleContext, pythonLib, source);
+    Engine.run(moduleContext, new Engine.Config(pythonLib, false), source);
     return moduleContext;
   }
 
@@ -72,7 +72,7 @@ public final class ForeignIntrinsicsTest {
   /// The module context of the scope is remembered, so `runInCurrentScope` and the
   /// global lookups work from the verification body.
   private static void runInScope(ModuleContext moduleContext, String source, Consumer<? super ModuleContext>  verification) {
-    ForeignPythonRuntimeContext.inScope(pythonLib, () -> {
+    ForeignPythonRuntimeContext.inScope(pythonLib, false, () -> {
       invokeMain(Engine.compile(moduleContext, ASTBuilder.createScript(source)));
       verification.accept(moduleContext);
     });
@@ -927,7 +927,7 @@ public final class ForeignIntrinsicsTest {
       var secondContext = new ModuleContext();
       secondContext.setGlobal("foreign", foreign);
       var failure = assertThrows(PyRuntimeError.class, () ->
-          Engine.run(secondContext, pythonLib, """
+          Engine.run(secondContext, new Engine.Config(pythonLib, false), """
               import protocol
               result = protocol.Probe(1) == foreign
               """));
