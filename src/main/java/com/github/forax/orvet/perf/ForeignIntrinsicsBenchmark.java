@@ -18,6 +18,34 @@ import java.util.concurrent.TimeUnit;
 import jep.Interpreter;
 import jep.python.PyObject;
 
+//Benchmark                                                    Mode  Cnt    Score     Error   Units
+//ForeignIntrinsicsBenchmark.add_opaque                        avgt    5    4,297 ±   3,492   us/op
+//ForeignIntrinsicsBenchmark.add_primitive                     avgt    5    1,099 ±   0,005   us/op
+//ForeignIntrinsicsBenchmark.equal_bool                        avgt    5    1,090 ±   0,013   us/op
+//ForeignIntrinsicsBenchmark.get_item_list                     avgt    5   19,375 ± 114,204   us/op
+
+//Benchmark                                                    Mode  Cnt    Score     Error   Units
+//ForeignIntrinsicsBenchmark.add_opaque                        avgt    5    4,297 ±   3,492   us/op
+//ForeignIntrinsicsBenchmark.add_opaque:gc.alloc.rate          avgt    5   53,668 ±  60,766  MB/sec
+//ForeignIntrinsicsBenchmark.add_opaque:gc.alloc.rate.norm     avgt    5  264,074 ±   0,407    B/op
+//ForeignIntrinsicsBenchmark.add_opaque:gc.count               avgt    5    2,000            counts
+//ForeignIntrinsicsBenchmark.add_opaque:gc.time                avgt    5   69,000                ms
+//ForeignIntrinsicsBenchmark.add_primitive                     avgt    5    1,099 ±   0,005   us/op
+//ForeignIntrinsicsBenchmark.add_primitive:gc.alloc.rate       avgt    5   55,526 ±   0,327  MB/sec
+//ForeignIntrinsicsBenchmark.add_primitive:gc.alloc.rate.norm  avgt    5   64,022 ±   0,129    B/op
+//ForeignIntrinsicsBenchmark.add_primitive:gc.count            avgt    5   12,000            counts
+//ForeignIntrinsicsBenchmark.add_primitive:gc.time             avgt    5    5,000                ms
+//ForeignIntrinsicsBenchmark.equal_bool                        avgt    5    1,090 ±   0,013   us/op
+//ForeignIntrinsicsBenchmark.equal_bool:gc.alloc.rate          avgt    5   34,992 ±   0,422  MB/sec
+//ForeignIntrinsicsBenchmark.equal_bool:gc.alloc.rate.norm     avgt    5   40,022 ±   0,127    B/op
+//ForeignIntrinsicsBenchmark.equal_bool:gc.count               avgt    5    7,000            counts
+//ForeignIntrinsicsBenchmark.equal_bool:gc.time                avgt    5    7,000                ms
+//ForeignIntrinsicsBenchmark.get_item_list                     avgt    5   19,375 ± 114,204   us/op
+//ForeignIntrinsicsBenchmark.get_item_list:gc.alloc.rate       avgt    5   90,806 ± 197,243  MB/sec
+//ForeignIntrinsicsBenchmark.get_item_list:gc.alloc.rate.norm  avgt    5  740,322 ± 271,921    B/op
+//ForeignIntrinsicsBenchmark.get_item_list:gc.count            avgt    5    5,000            counts
+//ForeignIntrinsicsBenchmark.get_item_list:gc.time             avgt    5  105,000                ms
+
 @Warmup(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
 @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
 @Fork(value = 1, jvmArgsAppend = {"--enable-native-access=ALL-UNNAMED"})
@@ -90,30 +118,30 @@ public class ForeignIntrinsicsBenchmark {
 
   // foreign arithmetic returning an integer (primitive result)
   @Benchmark
-  public Object add_primitive_dispatcher() {
+  public Object add_primitive() {
     return ForeignIntrinsics.add(intBox, intBox, 21L);
   }
 
   // foreign arithmetic returning a custom object (opaque result)
   @Benchmark
-  public Object add_opaque_dispatcher() {
+  public Object add_opaque() {
     return ForeignIntrinsics.add(probe, probe, 21L);
   }
 
   // foreign operation returning a list (opaque container result)
   @Benchmark
-  public Object get_item_list_dispatcher() {
+  public Object get_item_list() {
     return ForeignIntrinsics.getItem(sharedList, slice);
   }
 
   // foreign rich comparison returning a custom truthy object (boolean result)
   @Benchmark
-  public boolean equal_bool_dispatcher() {
+  public boolean equal_bool() {
     return ForeignIntrinsics.equal(weirdA, weirdA, weirdB);
   }
 
 
-  static void main(String[] args) throws RunnerException {
+  static void main() throws RunnerException {
     var options = new OptionsBuilder()
         .include(ForeignIntrinsicsBenchmark.class.getSimpleName())
         .addProfiler("gc")

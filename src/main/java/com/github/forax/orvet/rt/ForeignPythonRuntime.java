@@ -694,22 +694,27 @@ final class ForeignPythonRuntime {
       if (kwargs == null || kwargs.entryCount() == 0) {
         return dispatch(this, target, pyArgs);
       }
-      var keywordMap = new LinkedHashMap<String, Object>();
-      for (var i = 0; i < kwargs.entryCount(); i++) {
-        if (!kwargs.isLive(i)) {
-          continue;
-        }
-        var key = kwargs.keyAt(i);
-        if (!(key instanceof String name)) {
-          throw new PyTypeError("keyword argument names must be strings, got '" +
-              kwargs.keyAt(i) + "'");
-        }
-        keywordMap.put(name, toPython(this, kwargs.valueAt(i), memo));
-      }
-      return dispatch(this, target, pyArgs, keywordMap);
+      return callWithKeywordMap(target, pyArgs, kwargs, memo);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
+  }
+
+  private Object callWithKeywordMap(PyCallable target, Object[] pyArgs, PyDict<?,?> kwargs,
+                                    IdentityHashMap<Object, Object> memo) {
+    var keywordMap = new LinkedHashMap<String, Object>();
+    for (var i = 0; i < kwargs.entryCount(); i++) {
+      if (!kwargs.isLive(i)) {
+        continue;
+      }
+      var key = kwargs.keyAt(i);
+      if (!(key instanceof String name)) {
+        throw new PyTypeError("keyword argument names must be strings, got '" +
+            kwargs.keyAt(i) + "'");
+      }
+      keywordMap.put(name, toPython(this, kwargs.valueAt(i), memo));
+    }
+    return dispatch(this, target, pyArgs, keywordMap);
   }
 
   // ---------------------------------------------------------------------------------------------
