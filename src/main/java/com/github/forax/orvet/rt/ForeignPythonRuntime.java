@@ -174,7 +174,12 @@ final class ForeignPythonRuntime {
     GETATTR("getattr"),
     NEXT("_orvet_next"),
     INVOKE("_orvet_invoke"),
-    INVOKE_BOOL("_orvet_invoke_bool");
+    INVOKE0("_orvet_invoke0"),
+    INVOKE1("_orvet_invoke1"),
+    INVOKE2("_orvet_invoke2"),
+    INVOKE_BOOL("_orvet_invoke_bool"),
+    INVOKE_BOOL1("_orvet_invoke_bool1"),
+    INVOKE_BOOL2("_orvet_invoke_bool2");
 
     private final String name;
 
@@ -295,8 +300,65 @@ final class ForeignPythonRuntime {
               return ('x',)
           return _OrvetEnvelope(result)
 
+      def _orvet_invoke0(callable, /):
+          result = callable()
+          t = type(result)
+          if t is bool:
+              return result
+          if t is int:
+              return result
+          if t is float:
+              return result
+          if isinstance(result, str):
+              return result
+          if result is None:
+              return None
+          if result is _ORVET_STOP:
+              return ('x',)
+          return _OrvetEnvelope(result)
+
+      def _orvet_invoke1(callable, /, arg):
+          result = callable(arg)
+          t = type(result)
+          if t is bool:
+              return result
+          if t is int:
+              return result
+          if t is float:
+              return result
+          if isinstance(result, str):
+              return result
+          if result is None:
+              return None
+          if result is _ORVET_STOP:
+              return ('x',)
+          return _OrvetEnvelope(result)
+
+      def _orvet_invoke2(callable, /, arg1, arg2):
+          result = callable(arg1, arg2)
+          t = type(result)
+          if t is bool:
+              return result
+          if t is int:
+              return result
+          if t is float:
+              return result
+          if isinstance(result, str):
+              return result
+          if result is None:
+              return None
+          if result is _ORVET_STOP:
+              return ('x',)
+          return _OrvetEnvelope(result)
+
       def _orvet_invoke_bool(callable, /, *args):
           return bool(callable(*args))
+
+      def _orvet_invoke_bool1(callable, /, arg):
+          return bool(callable(arg))
+
+      def _orvet_invoke_bool2(callable, /, arg1, arg2):
+          return bool(callable(arg1, arg2))
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
@@ -653,7 +715,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var dispatcher = runtime.callable(CallableKind.INVOKE0);
       var result = dispatcher.callAs(Object.class, callable);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
@@ -663,7 +725,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var dispatcher = runtime.callable(CallableKind.INVOKE1);
       var result = dispatcher.callAs(Object.class, callable, pyArgument);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
@@ -673,7 +735,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var dispatcher = runtime.callable(CallableKind.INVOKE2);
       var result = dispatcher.callAs(Object.class, callable, pyArgument1, pyArgument2);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
@@ -683,7 +745,7 @@ final class ForeignPythonRuntime {
 
   private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL);
+      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL1);
       return dispatcher.callAs(Boolean.class, callable, pyArgument);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -692,7 +754,7 @@ final class ForeignPythonRuntime {
 
   private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL);
+      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL2);
       return dispatcher.callAs(Boolean.class, callable, pyArgument1, pyArgument2);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -885,8 +947,9 @@ final class ForeignPythonRuntime {
   // ---------------------------------------------------------------------------------------------
   // CPython -> Orvet
 
-  /// Converts the result of a `_orvet_invoke` dispatcher invocation (see [PRELUDE]) into
-  /// its Orvet representation.
+  /// Converts the result of a `_orvet_invoke`-family dispatcher invocation
+  /// (the generic dispatcher or one of its fixed-arity specializations (see [PRELUDE])
+  /// into its Java representation.
   ///
   /// The dispatcher already classified the result of the Python operation, so this method
   /// never invokes Python again: the exact-type primitives arrive raw, converted by JEP

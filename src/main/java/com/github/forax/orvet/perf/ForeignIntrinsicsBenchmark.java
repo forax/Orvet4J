@@ -23,21 +23,21 @@ import jep.Interpreter;
 import jep.python.PyCallable;
 import jep.python.PyObject;
 
-//Benchmark                                            Mode  Cnt    Score      Error  Units
-//ForeignIntrinsicsBenchmark.add_opaque                avgt    5    3,743 ±    1,230  us/op
-//ForeignIntrinsicsBenchmark.add_primitive             avgt    5    1,112 ±    0,006  us/op
-//ForeignIntrinsicsBenchmark.equal_bool                avgt    5    1,078 ±    0,009  us/op
-//ForeignIntrinsicsBenchmark.get_item_list             avgt    5  211,238 ± 1018,061  us/op
-//ForeignIntrinsicsBenchmark.invoke1_bigInteger        avgt    5    1,650 ±    0,027  us/op
-//ForeignIntrinsicsBenchmark.invoke1_double            avgt    5    0,798 ±    0,004  us/op
-//ForeignIntrinsicsBenchmark.invoke1_long              avgt    5    0,773 ±    0,008  us/op
-//ForeignIntrinsicsBenchmark.invoke1_string            avgt    5    0,662 ±    0,009  us/op
-//ForeignIntrinsicsBenchmark.invoke2_fallback_boolean  avgt    5    0,973 ±    0,011  us/op
-//ForeignIntrinsicsBenchmark.invoke2_fallback_foreign  avgt    5    2,793 ±    0,706  us/op
-//ForeignIntrinsicsBenchmark.invoke2_primitive         avgt    5    1,050 ±    0,013  us/op
-//ForeignIntrinsicsBenchmark.invokeBool2               avgt    5    0,995 ±    0,019  us/op
-//ForeignIntrinsicsBenchmark.invokeBool_varargs        avgt    5    1,009 ±    0,023  us/op
-//ForeignIntrinsicsBenchmark.invoke_varargs_long       avgt    5    0,774 ±    0,004  us/op
+//Benchmark                                            Mode  Cnt  Score   Error  Units
+//ForeignIntrinsicsBenchmark.add_opaque                avgt    5  4,360 ± 3,126  us/op
+//ForeignIntrinsicsBenchmark.add_primitive             avgt    5  1,092 ± 0,012  us/op
+//ForeignIntrinsicsBenchmark.equal_bool                avgt    5  1,085 ± 0,015  us/op
+//ForeignIntrinsicsBenchmark.get_item_list             avgt    5  5,222 ± 2,799  us/op
+//ForeignIntrinsicsBenchmark.invoke1_bigInteger        avgt    5  1,580 ± 0,026  us/op
+//ForeignIntrinsicsBenchmark.invoke1_double            avgt    5  0,761 ± 0,006  us/op
+//ForeignIntrinsicsBenchmark.invoke1_long              avgt    5  0,744 ± 0,004  us/op
+//ForeignIntrinsicsBenchmark.invoke1_string            avgt    5  0,624 ± 0,005  us/op
+//ForeignIntrinsicsBenchmark.invoke2_fallback_boolean  avgt    5  0,981 ± 0,014  us/op
+//ForeignIntrinsicsBenchmark.invoke2_fallback_foreign  avgt    5  2,687 ± 1,775  us/op
+//ForeignIntrinsicsBenchmark.invoke2_primitive         avgt    5  1,016 ± 0,017  us/op
+//ForeignIntrinsicsBenchmark.invokeBool2               avgt    5  0,973 ± 0,004  us/op
+//ForeignIntrinsicsBenchmark.invokeBool_varargs        avgt    5  0,997 ± 0,015  us/op
+//ForeignIntrinsicsBenchmark.invoke_varargs_long       avgt    5  0,786 ± 0,007  us/op
 
 @Warmup(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
 @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
