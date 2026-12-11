@@ -804,6 +804,351 @@ public final class ForeignPythonRuntimeTest {
   }
 
 
+  @Nested
+  public final class SpecializedInvocations {
+    /// The foreign `protocol` module of the current verification scope.
+    private static PyForeignObject module(ModuleContext context) {
+      return (PyForeignObject) context.getGlobal("protocol");
+    }
+
+    /// The runtime owning the foreign objects of the current verification scope.
+    private static ForeignPythonRuntime runtimeOf(ModuleContext context) {
+      return module(context).runtime();
+    }
+
+    /// A Python callable of the current scope, retrieved through its module attribute.
+    private static PyCallable callableOf(PyForeignObject module, String name) {
+      return ((PyForeignObject) module.getAttribute(name)).pyObject().as(PyCallable.class);
+    }
+
+    @Test
+    public void invoke0CallsACallableWithoutArguments() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var module = module(moduleContext);
+
+        assertEquals(1L, runtime.invoke0(callableOf(module, "opaque_function")));
+        // identity requires one argument: CPython raises, the error is translated as usual
+        assertThrows(PyTypeError.class, () -> runtime.invoke0(callableOf(module, "identity")));
+      });
+    }
+
+    @Test
+    public void invoke1PassesEachEligiblePrimitiveTypeToPython() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var identity = callableOf(module(moduleContext), "identity");
+
+        // exactly the four types of the primitive fast path
+        assertEquals(42L, runtime.invoke1(identity, 42L));
+        var big = new BigInteger("1267650600228229401496703205376");
+        assertEquals(big, runtime.invoke1(identity, big));
+        assertEquals(2.5d, runtime.invoke1(identity, 2.5d));
+        assertEquals("hello", runtime.invoke1(identity, "hello"));
+      });
+    }
+
+    @Test
+    public void invoke2PassesEligiblePrimitivesToPython() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var echo2 = callableOf(module(moduleContext), "echo2");
+        var big = new BigInteger("1267650600228229401496703205376");
+
+        // mixed eligible arguments still take the primitive fast path
+        assertEquals(21L, runtime.invoke2(echo2, 21L, 42L));
+        assertEquals("hello", runtime.invoke2(echo2, "hello", 21L));
+        assertEquals(2.5d, runtime.invoke2(echo2, 2.5d, 21L));
+        assertEquals(big, runtime.invoke2(echo2, big, "hello"));
+
+        // the results keep being classified by the `_orvet_invoke` dispatcher
+        assertEquals(43L, runtime.invoke2(runtime.operator(OpKind.ADD), 20L, 23L));
+        assertEquals("ab", runtime.invoke2(runtime.operator(OpKind.ADD), "a", "b"));
+        assertEquals(3.5d, runtime.invoke2(runtime.operator(OpKind.TRUE_DIV), 7L, 2L));
+      });
+    }
+
+    @Test
+    public void invoke1UsesTheGenericPathForIneligibleArguments() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\nprobe = protocol.Probe(21)\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var identity = callableOf(module(moduleContext), "identity");
+        var probe = (PyForeignObject) moduleContext.getGlobal("probe");
+
+        // Boolean and PyNone are deliberately not eligible for the primitive fast path
+        assertEquals(Boolean.TRUE, runtime.invoke1(identity, Boolean.TRUE));
+        assertSame(PyNone.INSTANCE, runtime.invoke1(identity, PyNone.INSTANCE));
+
+        // a foreign object keeps the generic conversion and its Python identity
+        var returned = runtime.invoke1(identity, probe);
+        assertInstanceOf(PyForeignObject.class, returned);
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, returned, probe),
+            "the envelope returns the same Python object");
+
+        // the native containers are converted recursively by the generic path
+        var list = runtime.invoke1(identity, new PyList<>(1L, 2L));
+        assertInstanceOf(PyForeignObject.class, list);
+        assertEquals(2L, runtime.invoke1(runtime.callable(CallableKind.LEN), list));
+
+        var tuple = runtime.invoke1(identity, new PyTuple.PyTuple2(1L, 2L));
+        assertInstanceOf(PyForeignObject.class, tuple);
+        assertEquals(2L, runtime.invoke1(runtime.callable(CallableKind.LEN), tuple));
+
+        var dict = new PyDict<Object, Object>();
+        dict.put("x", 1L);
+        var dictResult = runtime.invoke1(identity, dict);
+        assertInstanceOf(PyForeignObject.class, dictResult);
+        assertEquals(1L, runtime.invoke1(runtime.callable(CallableKind.LEN), dictResult));
+
+        var range = runtime.invoke1(identity, PyRange.of(0L, 3L, 1L));
+        assertInstanceOf(PyForeignObject.class, range);
+        assertEquals(3L, runtime.invoke1(runtime.callable(CallableKind.LEN), range));
+
+        var slice = runtime.invoke1(identity, PySlice.of(1L, 3L, PyNone.INSTANCE));
+        assertInstanceOf(PyForeignObject.class, slice);
+        assertEquals("slice(1, 3, None)", runtime.invoke1(runtime.callable(CallableKind.STR), slice));
+      });
+    }
+
+    @Test
+    public void invoke2FallsBackToTheGenericPathWhenOneArgumentIsNotEligible() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\nprobe = protocol.Probe(21)\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var echo2 = callableOf(module(moduleContext), "echo2");
+        var probe = (PyForeignObject) moduleContext.getGlobal("probe");
+        var list = new PyList<>(1L, 2L);
+
+        // Long + Boolean, Long + PyNone, foreign + Long, Long + PyList: one ineligible
+        // argument is enough for the whole invocation to take the generic path
+        assertEquals(Boolean.TRUE, runtime.invoke2(echo2, Boolean.TRUE, 21L));
+        assertEquals(21L, runtime.invoke2(echo2, 21L, PyNone.INSTANCE));
+        var returned = runtime.invoke2(echo2, probe, 21L);
+        assertInstanceOf(PyForeignObject.class, returned);
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, returned, probe),
+            "the foreign object comes back as the same Python object");
+        assertEquals(21L, runtime.invoke2(echo2, 21L, list));
+      });
+    }
+
+    @Test
+    public void theGenericFallbackOfInvoke2SharesOneIdentityMemo() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\nprobe = protocol.Probe(21)\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var isOperator = runtime.operator(OpKind.IS);
+        var probe = (PyForeignObject) moduleContext.getGlobal("probe");
+
+        // aliasing between positional arguments: one memo for the whole invocation
+        var shared = new PyList<>(1L, 2L);
+        assertEquals(Boolean.TRUE, runtime.invoke2(isOperator, shared, shared),
+            "the same container at two argument positions reaches Python as one object");
+        assertEquals(Boolean.FALSE, runtime.invoke2(isOperator, shared, new PyList<>(1L, 2L)),
+            "distinct native containers stay distinct");
+
+        // the same wrapper at two argument positions is the same Python object
+        assertEquals(Boolean.TRUE, runtime.invoke2(isOperator, probe, probe));
+      });
+    }
+
+    @Test
+    public void nestedAndCyclicContainersConvertThroughTheGenericFallback() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var module = module(moduleContext);
+        var identity = callableOf(module, "identity");
+        var sameElements = callableOf(module, "same_elements");
+
+        // a cyclic list converts to one self-referencing Python list
+        var cyclic = new PyList<Object>();
+        cyclic.append(cyclic);
+        var pair = new PyTuple.PyTuple2(cyclic, cyclic);
+        assertEquals(Boolean.TRUE, runtime.invoke1(sameElements, pair),
+            "the cyclic list converts once, so both elements of the pair are the same object");
+
+        // nested containers convert recursively
+        var dict = new PyDict<Object, Object>();
+        dict.put("x", 1L);
+        var nested = new PyList<Object>(new PyTuple.PyTuple2(1L, "two"), dict);
+        var returned = runtime.invoke1(identity, nested);
+        assertInstanceOf(PyForeignObject.class, returned);
+        assertEquals(2L, runtime.invoke1(runtime.callable(CallableKind.LEN), returned));
+        assertInstanceOf(PyForeignObject.class, runtime.invoke2(runtime.operator(OpKind.GETITEM), returned, 0L));
+      });
+    }
+
+    @Test
+    public void aForeignObjectOfAnotherRuntimeIsRejectedByTheSpecializedInvocations() {
+      // a foreign object retained from a previous execution: its runtime is closed but
+      // still distinct from the runtime of the current scope
+      var firstContext = run("import protocol\nprobe = protocol.Probe(21)\n");
+      var foreign = firstContext.getGlobal("probe");
+
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var isOperator = runtime.operator(OpKind.IS);
+
+        // the generic fallback of invoke1 and invoke2 rejects it before reaching CPython
+        var failure = assertThrows(PyRuntimeError.class, () -> runtime.invoke1(isOperator, foreign));
+        assertTrue(failure.getMessage().contains("another Python runtime"));
+        var failure2 = assertThrows(PyRuntimeError.class, () -> runtime.invoke2(isOperator, foreign, 21L));
+        assertTrue(failure2.getMessage().contains("another Python runtime"));
+      });
+    }
+
+    @Test
+    public void invokeBoolAppliesPythonTruthinessThroughTheSpecializedPaths() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, """
+          import protocol
+          weird_a = protocol.WeirdEq(1)
+          weird_b = protocol.WeirdEq(2)
+          zero = protocol.Probe(0)
+          """, () -> {
+        var runtime = runtimeOf(moduleContext);
+        var module = module(moduleContext);
+        var weirdA = (PyForeignObject) moduleContext.getGlobal("weird_a");
+        var weirdB = (PyForeignObject) moduleContext.getGlobal("weird_b");
+        var zero = (PyForeignObject) moduleContext.getGlobal("zero");
+
+        // primitive fast path: eligible arguments, the truthiness decided in Python by
+        // `_orvet_invoke_bool`
+        assertTrue(runtime.invokeBool2(runtime.operator(OpKind.EQ), 1L, 1L));
+        assertFalse(runtime.invokeBool2(runtime.operator(OpKind.EQ), "a", "b"));
+        assertTrue(runtime.invokeBool1(runtime.callable(CallableKind.BOOL), "hello"));
+        assertFalse(runtime.invokeBool1(runtime.callable(CallableKind.BOOL), ""));
+
+        // generic fallback: a rich comparison returning a LenResult, decided by __len__,
+        // and a Probe(0) whose __bool__ returns False
+        assertTrue(runtime.invokeBool2(runtime.operator(OpKind.LT), weirdA, weirdB),
+            "WeirdEq.__lt__ returns a LenResult(1), truthy through __len__");
+        assertFalse(runtime.invokeBool1(runtime.callable(CallableKind.BOOL), zero),
+            "the truthiness comes from Probe.__bool__, not from the non-empty store");
+      });
+    }
+
+    @Test
+    public void theSpecializedPathsTranslateExceptionsLikeTheGenericPath() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+
+        // primitive fast path: a Python TypeError between two eligible primitives
+        var typeError = assertThrows(PyTypeError.class,
+            () -> runtime.invoke2(runtime.operator(OpKind.ADD), 1L, "a"));
+        assertTrue(typeError.getMessage().contains("unsupported operand type"));
+        // primitive fast path: a missing argument raises the CPython TypeError
+        // (operator.add is a C function: the message comes from the argument clinic)
+        assertTrue(assertThrows(PyTypeError.class,
+            () -> runtime.invoke1(runtime.operator(OpKind.ADD), 1L)).getMessage()
+            .contains("expected 2 arguments"));
+        // primitive fast path: a ZeroDivisionError keeps its translation
+        assertThrows(PyZeroDivisionError.class,
+            () -> runtime.invoke2(runtime.operator(OpKind.TRUE_DIV), 1L, 0L));
+        // generic fallback: an ineligible argument (a Boolean) with a missing argument
+        // raises the same CPython TypeError
+        assertThrows(PyTypeError.class,
+            () -> runtime.invoke1(runtime.operator(OpKind.ADD), Boolean.TRUE));
+      });
+    }
+
+    @Test
+    public void theSpecializedInvocationsCheckTheOwnerThread() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var identity = callableOf(module(moduleContext), "identity");
+        var failure = new AtomicReference<Throwable>();
+        var other = new Thread(() -> {
+          try {
+            runtime.invoke0(identity);
+            runtime.invoke1(identity, 21L);
+            runtime.invoke2(identity, 21L, 42L);
+            runtime.invokeBool1(runtime.callable(CallableKind.BOOL), "hello");
+          } catch (Throwable t) {
+            failure.set(t);
+          }
+        });
+        try {
+          other.start();
+          other.join();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new AssertionError(e);
+        }
+        assertInstanceOf(PyRuntimeError.class, failure.get(),
+            "a specialized invocation from a non-owner thread fails immediately");
+        assertTrue(failure.get().getMessage().contains("owner thread"));
+      });
+    }
+
+    @Test
+    public void fastPathInvocationsDeferTheReferenceCleanupToAGenericInvocation() {
+      var moduleContext = new ModuleContext();
+      runInScope(moduleContext, "import protocol\nprobe = protocol.Probe(21)\n", () -> {
+        var runtime = runtimeOf(moduleContext);
+        var probeType = callableOf(module(moduleContext), "Probe");
+
+        // a fresh wrapper created by a fast-path invocation (a Long argument); the only
+        // strong reference to the wrapper is dropped
+        var holder = new AtomicReference<PyForeignObject>();
+        holder.set((PyForeignObject) runtime.invoke1(probeType, 21L));
+        var pyObject = holder.get().pyObject();
+        assertEquals(21L, pyObject.getAttr("value", Long.class));
+        holder.set(null);
+
+        // fast-path invocations do not drain the reference queue: the Python reference of
+        // the unreachable wrapper is still open
+        System.gc();
+        assertEquals(42L, runtime.invoke2(runtime.operator(OpKind.ADD), 20L, 22L));
+        assertEquals(21L, pyObject.getAttr("value", Long.class),
+            "a fast-path invocation does not close the reference of an unreachable wrapper");
+
+        // a generic (converting) invocation drains the queue and closes it
+        var closed = false;
+        for (var attempt = 0; attempt < 10 && !closed; attempt++) {
+          System.gc();
+          try {
+            Thread.sleep(20);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+          }
+          runtime.invoke(runtime.operator(OpKind.IS), 1L, 1L);
+          try {
+            pyObject.getAttr("value", Long.class);
+          } catch (Exception e) {
+            closed = true;  // a closed JEP object can not be used anymore
+          }
+        }
+        assertTrue(closed, "the next generic invocation closed the deferred reference");
+      });
+    }
+
+    @Test
+    public void shutdownClosesEveryRemainingTrackedReference() {
+      // a standalone runtime, outside an execution scope: close() releases every tracked
+      // reference, including the one created by a fast-path invocation and never drained
+      var runtime = ForeignPythonRuntime.create(pythonLib, false);
+      var module = runtime.importModule("protocol");
+      var probeType = ((PyForeignObject) module.getAttribute("Probe")).pyObject().as(PyCallable.class);
+      var instance = (PyForeignObject) runtime.invoke1(probeType, 33L);
+      var pyObject = instance.pyObject();
+      assertEquals(33L, pyObject.getAttr("value", Long.class));
+
+      runtime.close();
+      assertThrows(RuntimeException.class, () -> pyObject.getAttr("value", Long.class),
+          "the Python reference is closed by the shutdown");
+    }
+  }
+
+
   /// Locates the test Python library, `src/test/resources/foreign`, walking up from the
   /// working directory so the tests work from the project root or a submodule directory.
   private static Path testPythonLibrary() {

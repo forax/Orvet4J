@@ -1019,4 +1019,84 @@ public final class ForeignIntrinsicsTest {
     }
   }
 
+
+  @Nested
+  public final class FixedArityInvocations {
+    @Test
+    public void comparisonsWithEligiblePrimitivesUseThePrimitiveFastPath() {
+      runInScope("import protocol\nprobe = protocol.Probe(21)\n", context -> {
+        var probe = foreignOf(context, "probe");
+
+        // the foreign receiver only supplies the runtime: with two eligible primitives,
+        // the comparison goes through invokeBool2 and its primitive fast path
+        assertTrue(ForeignIntrinsics.equal(probe, 21L, 21L));
+        assertFalse(ForeignIntrinsics.equal(probe, 21L, 42L));
+        assertTrue(ForeignIntrinsics.notEqual(probe, "a", "b"));
+        assertTrue(ForeignIntrinsics.equal(probe, 1.5d, 1.5d));
+        assertTrue(ForeignIntrinsics.equal(probe, BigInteger.valueOf(42), 42L),
+            "a BigInteger argument is eligible for the primitive fast path");
+        assertTrue(ForeignIntrinsics.lessThan(probe, 1L, 2L));
+        assertFalse(ForeignIntrinsics.greaterOrEqual(probe, 1L, 2L));
+        assertTrue(ForeignIntrinsics.equal(probe, "hello", "hello"));
+      });
+    }
+
+    @Test
+    public void sameOrEqualAndTruthinessWorkWithPrimitiveValues() {
+      runInScope("import protocol\nprobe = protocol.Probe(21)\n", context -> {
+        var probe = foreignOf(context, "probe");
+
+        // identity `is` between two primitives decided in Python, through the fast path
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, 21L, 21L));
+        assertFalse(ForeignIntrinsics.sameOrEqual(probe, 21L, 42L),
+            "neither `is` nor `==` holds between 21 and 42");
+        // the equality result (a Boolean) is decided by truthiness through invokeBool1:
+        // the Python identity fails between two distinct int objects, the equality holds
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, BigInteger.valueOf(1000), 1000L));
+
+        // truthiness of eligible primitives through the boolean dispatcher fast path
+        assertTrue(ForeignIntrinsics.truthy(probe, 21L));
+        assertFalse(ForeignIntrinsics.truthy(probe, 0L));
+        assertTrue(ForeignIntrinsics.truthy(probe, "hello"));
+        assertFalse(ForeignIntrinsics.truthy(probe, ""));
+        assertFalse(ForeignIntrinsics.logicalNot(probe, 21L));
+        assertTrue(ForeignIntrinsics.logicalNot(probe, 0L));
+
+        // a Boolean value is NOT eligible: the generic conversion path is used
+        assertTrue(ForeignIntrinsics.truthy(probe, Boolean.TRUE));
+        assertFalse(ForeignIntrinsics.truthy(probe, Boolean.FALSE));
+        assertFalse(ForeignIntrinsics.truthy(probe, PyNone.INSTANCE));
+      });
+    }
+
+    @Test
+    public void comparisonsWithAForeignOperandKeepTheGenericConversion() {
+      runInScope("""
+          import protocol
+          probe = protocol.Probe(21)
+          other = protocol.Probe(42)
+          weird_a = protocol.WeirdEq(1)
+          weird_b = protocol.WeirdEq(2)
+          """, context -> {
+        var probe = foreignOf(context, "probe");
+        var other = foreignOf(context, "other");
+        var weirdA = foreignOf(context, "weird_a");
+        var weirdB = foreignOf(context, "weird_b");
+
+        // one foreign operand: the generic conversion path with the shared identity memo
+        assertTrue(ForeignIntrinsics.equal(probe, probe, 21L), "Probe.__eq__ compares its value");
+        assertFalse(ForeignIntrinsics.equal(probe, probe, other));
+        assertTrue(ForeignIntrinsics.sameOrEqual(probe, probe, probe),
+            "the same wrapper at two positions is the same Python object");
+
+        // a comparison returning a custom object: the truthiness is still decided by
+        // Python inside the boolean dispatcher
+        assertTrue(ForeignIntrinsics.lessThan(weirdA, weirdA, weirdB),
+            "WeirdEq.__lt__ returns a LenResult(1), truthy through __len__");
+        assertFalse(ForeignIntrinsics.equal(weirdA, weirdA, weirdB),
+            "WeirdEq.__eq__ returns a BoolResult(false)");
+      });
+    }
+  }
+
 }

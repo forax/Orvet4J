@@ -467,6 +467,11 @@ def identity(value):
     return value
 
 
+def echo2(first, second):
+    """Returns its first argument unchanged, for the two-argument invocation tests."""
+    return first
+
+
 def none_iterator():
     """An iterator that yields Python None twice and then stops."""
     yield None

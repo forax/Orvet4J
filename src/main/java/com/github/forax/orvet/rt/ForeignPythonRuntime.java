@@ -51,6 +51,8 @@ import jep.SubInterpreter;
 /// whose wrapper has become unreachable are closed during owner-thread operations.
 /// All the remaining references are closed when the runtime is closed, so no foreign
 /// object can outlive the interpreter that owns it.
+///
+/// The cleanup of the unreachable references is _deferred_ on the fast paths.
 final class ForeignPythonRuntime {
   private static final Object[] EMPTY_ARGS = new Object[0];
 
@@ -610,6 +612,45 @@ final class ForeignPythonRuntime {
     return dispatch(this, callable, pyArguments);
   }
 
+  /// Specialized zero-argument path with no argument and returns the result.
+  Object invoke0(PyCallable callable) {
+    checkOwnerThread();
+    // no drain references, they will be released later
+    return dispatch(this, callable);
+  }
+
+  /// Specialized one-argument path with no argument and returns the result.
+  Object invoke1(PyCallable callable, Object argument) {
+    checkOwnerThread();
+    if (isPrimitiveArgument(argument)) {
+      // no drain references, they will be released later
+      return dispatch(this, callable, argument);
+    }
+    return invoke(callable, argument);
+  }
+
+  /// Specialized two-argument path with no argument and returns the result.
+  Object invoke2(PyCallable callable, Object argument1, Object argument2) {
+    checkOwnerThread();
+    if (isPrimitiveArgument(argument1) && isPrimitiveArgument(argument2)) {
+      // no drain references, they will be released later
+      return dispatch(this, callable, argument1, argument2);
+    }
+    return invoke(callable, argument1, argument2);
+  }
+
+  /// The argument types eligible for the primitive fast path of the specialized
+  /// invocations since [#toPython] maps them to their Python equivalent without any conversion work.
+  ///
+  /// The whitelist is deliberately small and closed: every other value, including
+  /// Boolean and PyNone, keeps the generic conversion behavior.
+  private static boolean isPrimitiveArgument(Object argument) {
+    return argument instanceof Long
+        || argument instanceof BigInteger
+        || argument instanceof Double
+        || argument instanceof String;
+  }
+
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable) {
     try {
       var dispatcher = runtime.callable(CallableKind.INVOKE);
@@ -625,6 +666,34 @@ final class ForeignPythonRuntime {
       var dispatcher = runtime.callable(CallableKind.INVOKE);
       var result = dispatcher.callAs(Object.class, callable, pyArgument);
       return fromDispatched(runtime, result);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
+    try {
+      var dispatcher = runtime.callable(CallableKind.INVOKE);
+      var result = dispatcher.callAs(Object.class, callable, pyArgument1, pyArgument2);
+      return fromDispatched(runtime, result);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
+    try {
+      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL);
+      return dispatcher.callAs(Boolean.class, callable, pyArgument);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
+    try {
+      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL);
+      return dispatcher.callAs(Boolean.class, callable, pyArgument1, pyArgument2);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -676,6 +745,28 @@ final class ForeignPythonRuntime {
     }
   }
 
+  /// Specialized one-argument path of invoke, returns the truthiness of
+  /// its result as a Java boolean.
+  boolean invokeBool1(PyCallable callable, Object argument) {
+    checkOwnerThread();
+    if (isPrimitiveArgument(argument)) {
+      // no drain references, they will be released later
+      return dispatchBool(this, callable, argument);
+    }
+    return invokeBool(callable, argument);
+  }
+
+  /// Specialized two-argument path of invoke, returns the truthiness of
+  /// its result as a Java boolean.
+  boolean invokeBool2(PyCallable callable, Object argument1, Object argument2) {
+    checkOwnerThread();
+    if (isPrimitiveArgument(argument1) && isPrimitiveArgument(argument2)) {
+      // no drain references, they will be released later
+      return dispatchBool(this, callable, argument1, argument2);
+    }
+    return invokeBool(callable, argument1, argument2);
+  }
+
   /// Python attribute lookup on a foreign object, performed by the `getattr` builtin.
   public Object getAttribute(PyForeignObject receiver, String name) {
     checkOwnerThread();
@@ -683,17 +774,6 @@ final class ForeignPythonRuntime {
     Objects.requireNonNull(name);
     return invoke(callable(CallableKind.GETATTR), receiver, name);
   }
-
-  /// True if the underlying Python object is callable; the check itself is a Python `callable()`.
-  /*public boolean isCallable(PyForeignObject object) {
-    checkOwnerThread();
-    drainReferences();
-    try {
-      return (boolean) interpreter.invoke("_orvet_callable", object.pyObject());
-    } catch (JepException e) {
-      throw ForeignSupport.translate(e);
-    }
-  }*/
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.
   /// CPython performs the actual argument binding and validation.
@@ -707,20 +787,13 @@ final class ForeignPythonRuntime {
         // no drain references, they will be released later
         return dispatch(this, callable);
       }
-      if (length == 1) {
-        return fastCall(callable, args[0]);
+      Object arg;
+      if (length == 1 && isPrimitiveArgument(arg = args[0])) {
+        // no drain references, they will be released later
+        return dispatch(this, callable, arg);
       }
     }
     return callWithArguments(callable, args, kwargs);
-  }
-
-  private Object fastCall(PyCallable callable, Object arg) {
-    // no drain references, they will be released later
-    // fast path on common argument
-    if (arg instanceof Long || arg instanceof Double || arg instanceof String) {
-      return dispatch(this, callable, arg);
-    }
-    return callWithArguments(callable, new Object[] { arg }, new PyDict<>());
   }
 
   private Object callWithArguments(PyCallable callable, Object[] args, PyDict<?,?> kwargs) {
