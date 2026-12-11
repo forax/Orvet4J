@@ -20,7 +20,7 @@ public final class PyFunction {
   sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext, ForeignContext { }
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
   record MethodContext(Class<?> intrinsicClass, Class<?> receiverClass) implements CodeContext { }
-  record ForeignContext(ForeignPythonRuntime runtime, PyCallable receiver) implements PyFunction.CodeContext { }
+  record ForeignContext(ForeignPythonRuntime runtime, PyCallable receiver, PyForeignObject owner) implements PyFunction.CodeContext { }
 
   public static final int VARARGS = 0x1;
   public static final int KWARGS = 0x2;

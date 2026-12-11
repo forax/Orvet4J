@@ -69,7 +69,7 @@ final class ForeignSupport {
 
   /// Invokes the foreign callable of the adapter `function` with Orvet values.
   static Object invokeForeign(PyFunction function, Object[] args, PyDict<?,?> kwargs) {
-    if (!(function.code.context() instanceof PyFunction.ForeignContext(var runtime, var callable))) {
+    if (!(function.code.context() instanceof PyFunction.ForeignContext(var runtime, var callable, _))) {
       throw new AssertionError("not a foreign context");
     }
 

@@ -74,7 +74,7 @@ public final class PyForeignObject {
       // argument binding (positional, keywords, defaults, validation)
       var code = PyFunction.Code.builtin("<foreign>", List.of(), PyFunction.VARARGS | PyFunction.KWARGS,
           0, 0, 0,
-          new PyFunction.ForeignContext(runtime, callable));
+          new PyFunction.ForeignContext(runtime, callable, this /*not GCable*/));
       cached = new PyFunction(code, new Object[0], new Object[0]);
 
       function = cached;  // volatile write
