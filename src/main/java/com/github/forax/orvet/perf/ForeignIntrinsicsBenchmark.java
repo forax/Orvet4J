@@ -144,7 +144,7 @@ public class ForeignIntrinsicsBenchmark {
   static void main() throws RunnerException {
     var options = new OptionsBuilder()
         .include(ForeignIntrinsicsBenchmark.class.getSimpleName())
-        .addProfiler("gc")
+        //.addProfiler("gc")
         .build();
     new Runner(options).run();
   }
