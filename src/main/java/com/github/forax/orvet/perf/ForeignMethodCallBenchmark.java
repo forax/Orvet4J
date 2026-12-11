@@ -30,20 +30,20 @@ import jep.python.PyCallable;
 import jep.python.PyObject;
 
 //Benchmark                                                Mode  Cnt  Score   Error  Units
-//ForeignMethodCallBenchmark.call_0_arg                    avgt    5  0,556 ± 0,028  us/op
-//ForeignMethodCallBenchmark.call_1_double                 avgt    5  0,809 ± 0,004  us/op
-//ForeignMethodCallBenchmark.call_1_foreign                avgt    5  0,793 ± 0,005  us/op
-//ForeignMethodCallBenchmark.call_1_long                   avgt    5  0,788 ± 0,005  us/op
-//ForeignMethodCallBenchmark.call_1_string                 avgt    5  0,695 ± 0,007  us/op
-//ForeignMethodCallBenchmark.call_2_long_1_kwarg           avgt    5  5,661 ± 0,075  us/op
-//ForeignMethodCallBenchmark.call_3_long                   avgt    5  1,315 ± 0,019  us/op
-//ForeignMethodCallBenchmark.call_8_long                   avgt    5  2,598 ± 0,057  us/op
-//ForeignMethodCallBenchmark.invoke_bool                   avgt    5  0,768 ± 0,008  us/op
-//ForeignMethodCallBenchmark.lookup_get_attribute          avgt    5  3,196 ± 1,408  us/op
-//ForeignMethodCallBenchmark.method_call_cold              avgt    5  4,820 ± 5,067  us/op
-//ForeignMethodCallBenchmark.method_call_kwargs            avgt    5  5,570 ± 0,028  us/op
-//ForeignMethodCallBenchmark.method_call_warm_monomorphic  avgt    5  0,784 ± 0,012  us/op
-//ForeignMethodCallBenchmark.method_call_warm_polymorphic  avgt    5  0,800 ± 0,015  us/op
+//ForeignMethodCallBenchmark.call_0_arg                    avgt    5  0,502 ± 0,070  us/op
+//ForeignMethodCallBenchmark.call_1_double                 avgt    5  0,772 ± 0,026  us/op
+//ForeignMethodCallBenchmark.call_1_foreign                avgt    5  0,776 ± 0,016  us/op
+//ForeignMethodCallBenchmark.call_1_long                   avgt    5  0,751 ± 0,013  us/op
+//ForeignMethodCallBenchmark.call_1_string                 avgt    5  0,653 ± 0,003  us/op
+//ForeignMethodCallBenchmark.call_2_long_1_kwarg           avgt    5  5,510 ± 0,055  us/op
+//ForeignMethodCallBenchmark.call_3_long                   avgt    5  1,322 ± 0,008  us/op
+//ForeignMethodCallBenchmark.call_8_long                   avgt    5  2,594 ± 0,017  us/op
+//ForeignMethodCallBenchmark.invoke_bool                   avgt    5  0,765 ± 0,009  us/op
+//ForeignMethodCallBenchmark.lookup_get_attribute          avgt    5  3,390 ± 3,108  us/op
+//ForeignMethodCallBenchmark.method_call_cold              avgt    5  4,891 ± 3,307  us/op
+//ForeignMethodCallBenchmark.method_call_kwargs            avgt    5  5,522 ± 0,051  us/op
+//ForeignMethodCallBenchmark.method_call_warm_monomorphic  avgt    5  0,752 ± 0,011  us/op
+//ForeignMethodCallBenchmark.method_call_warm_polymorphic  avgt    5  0,748 ± 0,009  us/op
 
 // Measures the cost of one method call round trip Java -> CPython -> Java, for every
 // dispatch path that a foreign method call can take. T

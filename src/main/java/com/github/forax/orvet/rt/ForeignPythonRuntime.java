@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Callable;
 
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
@@ -172,14 +173,7 @@ final class ForeignPythonRuntime {
     TYPE("type"),
     ITER("iter"),
     GETATTR("getattr"),
-    NEXT("_orvet_next"),
-    INVOKE("_orvet_invoke"),
-    INVOKE0("_orvet_invoke0"),
-    INVOKE1("_orvet_invoke1"),
-    INVOKE2("_orvet_invoke2"),
-    INVOKE_BOOL("_orvet_invoke_bool"),
-    INVOKE_BOOL1("_orvet_invoke_bool1"),
-    INVOKE_BOOL2("_orvet_invoke_bool2");
+    NEXT("_orvet_next");
 
     private final String name;
 
@@ -262,6 +256,9 @@ final class ForeignPythonRuntime {
   private final ReferenceQueue<PyForeignObject> referenceQueue;
   private final Set<WrapperReference> references;
 
+  // Precompute those callable
+  private final PyCallable invoke, invoke0, invoke1, invoke2, invokeBool, invokeBool1, invokeBool2;
+
   private ForeignPythonRuntime(Interpreter interpreter) {
     this.interpreter = interpreter;
     this.ownerThread = Thread.currentThread();
@@ -269,6 +266,14 @@ final class ForeignPythonRuntime {
     this.operators = new EnumMap<>(OpKind.class);
     this.referenceQueue = new ReferenceQueue<>();
     this.references = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    this.invoke = resolve(interpreter, "_orvet_invoke");
+    this.invoke0 = resolve(interpreter, "_orvet_invoke0");
+    this.invoke1 = resolve(interpreter, "_orvet_invoke1");
+    this.invoke2 = resolve(interpreter, "_orvet_invoke2");
+    this.invokeBool = resolve(interpreter, "_orvet_invoke_bool");
+    this.invokeBool1 = resolve(interpreter, "_orvet_invoke_bool1");
+    this.invokeBool2 = resolve(interpreter, "_orvet_invoke_bool2");
     super();
   }
 
@@ -613,17 +618,19 @@ final class ForeignPythonRuntime {
   /// per runtime; a callable is never shared between sub-interpreters.
   PyCallable callable(CallableKind key) {
     checkOwnerThread();
-    return callables.computeIfAbsent(key, k -> {
-      try {
-        var resolved = interpreter.getValue(k.name, PyCallable.class);
-        if (resolved == null) {
-          throw new PyRuntimeError("the callable '" + k.name + "' is not defined in the interpreter");
-        }
-        return resolved;
-      } catch (JepException e) {
-        throw ForeignSupport.translate(e);
+    return callables.computeIfAbsent(key, k -> resolve(interpreter, k.name));
+  }
+
+  private static PyCallable resolve(Interpreter interpreter, String name) {
+    try {
+      var resolved = interpreter.getValue(name, PyCallable.class);
+      if (resolved == null) {
+        throw new PyRuntimeError("the callable '" + name + "' is not defined in the interpreter");
       }
-    });
+      return resolved;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
   }
 
   /// The Python `operator` module, imported through the interpreter's own import machinery
@@ -715,8 +722,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE0);
-      var result = dispatcher.callAs(Object.class, callable);
+      var result = runtime.invoke0.callAs(Object.class, callable);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -725,8 +731,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE1);
-      var result = dispatcher.callAs(Object.class, callable, pyArgument);
+      var result = runtime.invoke1.callAs(Object.class, callable, pyArgument);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -735,8 +740,7 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE2);
-      var result = dispatcher.callAs(Object.class, callable, pyArgument1, pyArgument2);
+      var result = runtime.invoke2.callAs(Object.class, callable, pyArgument1, pyArgument2);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -745,8 +749,7 @@ final class ForeignPythonRuntime {
 
   private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL1);
-      return dispatcher.callAs(Boolean.class, callable, pyArgument);
+      return runtime.invokeBool1.callAs(Boolean.class, callable, pyArgument);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -754,8 +757,7 @@ final class ForeignPythonRuntime {
 
   private static boolean dispatchBool(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE_BOOL2);
-      return dispatcher.callAs(Boolean.class, callable, pyArgument1, pyArgument2);
+      return runtime.invokeBool2.callAs(Boolean.class, callable, pyArgument1, pyArgument2);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -763,11 +765,10 @@ final class ForeignPythonRuntime {
 
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object[] pyArguments) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE);
       var positional = new Object[pyArguments.length + 1];
       positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
-      var result = dispatcher.callAs(Object.class, positional);
+      var result = runtime.invoke.callAs(Object.class, positional);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -777,11 +778,10 @@ final class ForeignPythonRuntime {
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable,
                                  Object[] pyArguments, LinkedHashMap<String, Object> pyKwargs) {
     try {
-      var dispatcher = runtime.callable(CallableKind.INVOKE);
       var positional = new Object[pyArguments.length + 1];
       positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
-      var result = dispatcher.callAs(Object.class, positional, pyKwargs);
+      var result = runtime.invoke.callAs(Object.class, positional, pyKwargs);
       return fromDispatched(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
@@ -794,14 +794,13 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     drainReferences();
     try {
-      var dispatcher = callable(CallableKind.INVOKE_BOOL);
       var memo = new IdentityHashMap<>();
       var pyArguments = new Object[arguments.length + 1];
       pyArguments[0] = callable;
       for (var i = 0; i < arguments.length; i++) {
         pyArguments[i + 1] = toPython(this, arguments[i], memo);
       }
-      return dispatcher.callAs(Boolean.class, pyArguments);
+      return invokeBool.callAs(Boolean.class, pyArguments);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
