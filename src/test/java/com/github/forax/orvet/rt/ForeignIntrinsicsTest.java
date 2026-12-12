@@ -668,6 +668,24 @@ public final class ForeignIntrinsicsTest {
       });
     }
 
+    @Test
+    public void foreignIteratorUnpackingPreservesPythonNoneValues() {
+      runInScope("""
+          import protocol
+          fixed = protocol.CountingGenerator([None, 42])
+          first, second = fixed
+          starred = protocol.CountingGenerator([None, 1, None, 2, None])
+          head, *middle, tail = starred
+          """, context -> {
+        assertSame(PyNone.INSTANCE, context.getGlobal("first"));
+        assertEquals(42L, context.getGlobal("second"));
+
+        assertSame(PyNone.INSTANCE, context.getGlobal("head"));
+        assertEquals(new PyList<>(1L, PyNone.INSTANCE, 2L), context.getGlobal("middle"));
+        assertSame(PyNone.INSTANCE, context.getGlobal("tail"));
+      });
+    }
+
     /// Unpacks a foreign iterator that counts its own advances, so the number of `next`
     /// steps of the generic unpacking protocol is observable. CPython reads exactly the
     /// values it needs and one extra one for the too-many check.

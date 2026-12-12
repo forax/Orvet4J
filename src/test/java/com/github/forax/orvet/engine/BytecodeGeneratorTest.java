@@ -2585,6 +2585,34 @@ public final class BytecodeGeneratorTest {
       assertEquals(new PyList<Object>(1L, 1L), eval(source, "calls"));
     }
 
+    @Test
+    public void assignmentTargetsAreEvaluatedFromLeftToRight() {
+      var module = run("""
+          events = []
+          values = [0, 0]
+          def index(i):
+              events.append(i)
+              return i
+          values[index(0)], values[index(1)] = [10, 20]
+          """);
+
+      assertEquals(new PyList<Object>(0L, 1L), module.getGlobal("events"));
+      assertEquals(new PyList<Object>(10L, 20L), module.getGlobal("values"));
+    }
+
+    @Test
+    public void earlierTargetsRemainAssignedWhenLaterNestedUnpackingFails() {
+      var module = new ModuleContext();
+
+      var error = assertThrows(PyValueError.class, () -> Engine.run(module, """
+          first = 0
+          first, (second, third) = [1, [2]]
+          """));
+
+      assertEquals("not enough values to unpack (expected 2, got 1)", error.getMessage());
+      assertEquals(1L, module.getGlobal("first"));
+    }
+
     // -- starred targets
 
     @Test

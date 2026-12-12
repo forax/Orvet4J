@@ -246,11 +246,15 @@ public final class UnpackIntrinsics {
     }
   }
 
-  /// UNPACK_STAR_SUFFIX: extracts one suffix value, counted from the end ({@code suffixIndex 0}
-  /// is the last value). For a native sequence, the value is read directly from the original
-  /// sequence returned by UNPACK_STAR. For a generic iterator, the suffix was staged at the end
-  /// of the result list by UNPACK_STAR_REST, so the value is the last element of that list,
-  /// removed by an in-place [PyList#removeLast()].
+  /// UNPACK_STAR_SUFFIX: extracts one suffix value. {@code suffixIndex} is the zero-based
+  /// offset from the beginning of the suffix ({@code 0} is its first element).
+  ///
+  /// For a tuple or a list, the value is read directly from the original sequence returned by
+  /// UNPACK_STAR, at {@code tuple.size() - after + suffixIndex} or
+  /// {@code list.size() - after + suffixIndex}. For a generic iterator, the remaining
+  /// values were staged at the end of {@code rest} by UNPACK_STAR_REST. The bytecode generator
+  /// requests the suffix in descending {@code suffixIndex} order, so each call can remove the
+  /// last staged value with [PyList#removeLast()].
   @Intrinsic
   public static Object $unpackStarSuffix$(Object unpacked, Object rest, int after, int suffixIndex) {
     switch (unpacked) {
