@@ -125,6 +125,18 @@ public final class IntrinsicShapeTest {
   }
 
   @Test
+  public void unpackIntrinsicsHaveTheExpectedShape() throws IOException {
+    assertTypeSwitchShape(UnpackIntrinsics.class);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpack$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackGet$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackPostCheck$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackStar$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackStarGet$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackStarRest$") >= 1);
+    assertTrue(typeSwitchCount(UnpackIntrinsics.class, "$unpackStarSuffix$") >= 1);
+  }
+
+  @Test
   public void truthinessIntrinsicsHaveTheExpectedShape() throws IOException {
     assertTypeSwitchShape(TruthinessIntrinsics.class);
     assertTrue(typeSwitchCount(TruthinessIntrinsics.class, "$truthy$") >= 1);

@@ -667,6 +667,73 @@ public final class ForeignIntrinsicsTest {
             "the ordinary Orvet for loop iterates the foreign iterable");
       });
     }
+
+    /// Unpacks a foreign iterator that counts its own advances, so the number of `next`
+    /// steps of the generic unpacking protocol is observable. CPython reads exactly the
+    /// values it needs and one extra one for the too-many check.
+    @Test
+    public void fixedSizeUnpackingOfAForeignIteratorMatchesTheCPythonReadCounts() {
+      var context = new ModuleContext();
+      ForeignPythonRuntimeContext.inScope(pythonLib, false, () -> {
+        // too many values: the two expected reads plus exactly one extra read
+        try {
+          invokeMain(Engine.compile(context, ASTBuilder.createScript("""
+              import protocol
+              generator = protocol.CountingGenerator([10, 20, 30, 40])
+              a, b = generator
+              """)));
+          throw new AssertionError("the unpacking should have raised a PyValueError");
+        } catch (PyValueError e) {
+          assertEquals("too many values to unpack (expected 2)", e.getMessage());
+        }
+        runInCurrentScope(context, "reads = generator.reads");
+        assertEquals(3L, context.getGlobal("reads"), "one extra read, no more");
+
+        // too few values: only the values actually obtained are read
+        var context2 = new ModuleContext();
+        try {
+          invokeMain(Engine.compile(context2, ASTBuilder.createScript("""
+              import protocol
+              generator = protocol.CountingGenerator([1, 2])
+              a, b, c = generator
+              """)));
+          throw new AssertionError("the unpacking should have raised a PyValueError");
+        } catch (PyValueError e) {
+          assertEquals("not enough values to unpack (expected 3, got 2)", e.getMessage());
+        }
+        runInCurrentScope(context2, "reads = generator.reads");
+        assertEquals(2L, context2.getGlobal("reads"));
+      });
+    }
+
+    @Test
+    public void starredUnpackingOfAForeignIteratorReadsEveryValueExactlyOnce() {
+      runInScope("""
+          import protocol
+          generator = protocol.CountingGenerator([1, 2, 3, 4, 5])
+          first, *rest, last = generator
+          """, context -> {
+        assertEquals(1L, context.getGlobal("first"));
+        assertEquals(new PyList<>(2L, 3L, 4L), context.getGlobal("rest"));
+        assertEquals(5L, context.getGlobal("last"));
+
+        runInCurrentScope(context, "reads = generator.reads");
+        assertEquals(5L, context.getGlobal("reads"), "every value is read exactly once");
+      });
+    }
+
+    @Test
+    public void forLoopUnpackingOfAForeignIterator() {
+      runInScope("""
+          import protocol
+          out = []
+          for a, b in [protocol.CountingGenerator([1, 2]), protocol.CountingGenerator([3, 4])]:
+              out.append(a + b)
+          """, context -> {
+        assertEquals(new PyList<>(3L, 7L), context.getGlobal("out"),
+            "each iteration item is unpacked, whatever iterable produced it");
+      });
+    }
   }
 
 

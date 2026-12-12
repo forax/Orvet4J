@@ -11,6 +11,7 @@ import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyValueError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -2412,6 +2413,423 @@ public final class BytecodeGeneratorTest {
   }
 
   @Nested
+  public final class SequenceUnpacking {
+
+    // -- fixed-size targets
+
+    @Test
+    public void tupleStyleAndListStyleTargetsHaveTheSameSemantics() {
+      var module = run("""
+          a, b = 1, 2
+          [c, d] = 3, 4
+          (e, f) = (5, 6)
+          g, = (7,)
+          """);
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(2L, module.getGlobal("b"));
+      assertEquals(3L, module.getGlobal("c"));
+      assertEquals(4L, module.getGlobal("d"));
+      assertEquals(5L, module.getGlobal("e"));
+      assertEquals(6L, module.getGlobal("f"));
+      assertEquals(7L, module.getGlobal("g"));
+    }
+
+    @Test
+    public void everySmallTupleImplementationUnpacks() {
+      assertEquals(1L, eval("a, = (1,)", "a"));
+      var two = run("a, b = (1, 2)");
+      assertEquals(1L, two.getGlobal("a"));
+      assertEquals(2L, two.getGlobal("b"));
+      var three = run("a, b, c = (1, 2, 3)");
+      assertEquals(1L, three.getGlobal("a"));
+      assertEquals(2L, three.getGlobal("b"));
+      assertEquals(3L, three.getGlobal("c"));
+      var four = run("a, b, c, d = (1, 2, 3, 4)");
+      assertEquals(1L, four.getGlobal("a"));
+      assertEquals(4L, four.getGlobal("d"));
+    }
+
+    @Test
+    public void longTupleAndListUnpack() {
+      var tuple = run("a, b, c, d, e, f = (1, 2, 3, 4, 5, 6)");
+      assertEquals(1L, tuple.getGlobal("a"));
+      assertEquals(6L, tuple.getGlobal("f"));
+      var list = run("[a, b, c, d, e, f] = [10, 20, 30, 40, 50, 60]");
+      assertEquals(60L, list.getGlobal("f"));
+    }
+
+    @Test
+    public void pyTupleNAndPyListUnpackByTheirDynamicSize() {
+      var module = run("""
+          values = (1, 2, 3, 4, 5)
+          a, b, c, d, e = values
+          other = [10, 20]
+          f, g = other
+          """);
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(5L, module.getGlobal("e"));
+      assertEquals(10L, module.getGlobal("f"));
+      assertEquals(20L, module.getGlobal("g"));
+    }
+
+    @Test
+    public void emptyTargetUnpacksEmptySequence() {
+      run("() = ()");
+      run("[] = []");
+      assertThrows(PyValueError.class, () -> run("() = (1,)"));
+      assertThrows(PyValueError.class, () -> run("[] = [1]"));
+    }
+
+    @Test
+    public void genericIterablesUnpackThroughTheIteratorProtocol() {
+      assertEquals("x", eval("a, b = 'xy'", "a"));
+      assertEquals("y", eval("a, b = 'xy'", "b"));
+      var range = run("a, b, c = range(3)");
+      assertEquals(0L, range.getGlobal("a"));
+      assertEquals(2L, range.getGlobal("c"));
+    }
+
+    @Test
+    public void tooFewValuesRaisesValueErrorWithBothCounts() {
+      var e = assertThrows(PyValueError.class, () -> run("a, b = (1,)"));
+      assertEquals("not enough values to unpack (expected 2, got 1)", e.getMessage());
+      var listError = assertThrows(PyValueError.class, () -> run("a, b, c = [1, 2]"));
+      assertEquals("not enough values to unpack (expected 3, got 2)", listError.getMessage());
+    }
+
+    @Test
+    public void tooManyValuesRaisesValueErrorWithTheExpectedCount() {
+      var e = assertThrows(PyValueError.class, () -> run("a, b = (1, 2, 3)"));
+      assertEquals("too many values to unpack (expected 2)", e.getMessage());
+      var emptyTarget = assertThrows(PyValueError.class, () -> run("() = (1,)"));
+      assertEquals("too many values to unpack (expected 0)", emptyTarget.getMessage());
+    }
+
+    @Test
+    public void nonIterableRightHandSideRaisesTypeError() {
+      assertThrows(PyTypeError.class, () -> run("a, b = 5"));
+    }
+
+    @Test
+    public void nestedSequenceTargetsUnpackRecursively() {
+      var module = run("""
+          a, (b, c) = 1, (2, 3)
+          [d, [e, f]] = [4, [5, 6]]
+          g, (h, (i, j)) = 7, (8, (9, 10))
+          """);
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(2L, module.getGlobal("b"));
+      assertEquals(3L, module.getGlobal("c"));
+      assertEquals(4L, module.getGlobal("d"));
+      assertEquals(6L, module.getGlobal("f"));
+      assertEquals(10L, module.getGlobal("j"));
+    }
+
+    @Test
+    public void subscriptAndNestedTargetsMix() {
+      var module = run("""
+          container = [0, 0]
+          container[1], other = 9, 8
+          """);
+
+      assertEquals(new PyList<Object>(0L, 9L), module.getGlobal("container"));
+      assertEquals(8L, module.getGlobal("other"));
+    }
+
+    @Test
+    public void unpackingInAFunctionUsesLocals() {
+      var source = """
+          def swap(pair):
+              left, right = pair
+              return right, left
+          r = swap((1, 2))
+          """;
+      assertEquals(new PyTuple.PyTuple2(2L, 1L), eval(source, "r"));
+    }
+
+    @Test
+    public void iteratorTooManyValuesCheckConsumesOnlyOneExtraValue() {
+      // a dict iterates its keys through the generic iterator protocol (PyDict is not one of
+      // the exact native classes of the unpacking specialization); the too-many check reads
+      // one extra key and raises, exactly as CPython does
+      var e = assertThrows(PyValueError.class, () -> run("a, b = {1: 'x', 2: 'y', 3: 'z'}"));
+      assertEquals("too many values to unpack (expected 2)", e.getMessage());
+
+      // with exactly enough values the unpack succeeds
+      assertEquals(3L, eval("a, b = {1: 'x', 2: 'y'}\nr = a + b", "r"));
+    }
+
+    @Test
+    public void iteratorTooFewValuesRaisesValueErrorWithValuesObtainedSoFar() {
+      var e = assertThrows(PyValueError.class, () -> run("a, b, c = range(2)"));
+      assertEquals("not enough values to unpack (expected 3, got 2)", e.getMessage());
+
+      var dictError = assertThrows(PyValueError.class, () -> run("a, b, c = {'k': 1, 'j': 2}"));
+      assertEquals("not enough values to unpack (expected 3, got 2)", dictError.getMessage());
+    }
+
+    @Test
+    public void rhsIsEvaluatedOncePerAssignmentTarget() {
+      var source = """
+          calls = []
+          def value():
+              calls.append(1)
+              return (1, 2)
+          a, b = value()
+          [c, d] = value()
+          """;
+
+      assertEquals(new PyList<Object>(1L, 1L), eval(source, "calls"));
+    }
+
+    // -- starred targets
+
+    @Test
+    public void starredTargetAtTheEnd() {
+      var module = run("first, *rest = (1, 2, 3)");
+
+      assertEquals(1L, module.getGlobal("first"));
+      assertEquals(new PyList<Object>(2L, 3L), module.getGlobal("rest"));
+    }
+
+    @Test
+    public void starredTargetAtTheBeginning() {
+      var module = run("*head, tail = (1, 2, 3)");
+
+      assertEquals(new PyList<Object>(1L, 2L), module.getGlobal("head"));
+      assertEquals(3L, module.getGlobal("tail"));
+    }
+
+    @Test
+    public void starredTargetInTheMiddle() {
+      var module = run("first, *middle, last = (1, 2, 3, 4, 5)");
+
+      assertEquals(1L, module.getGlobal("first"));
+      assertEquals(new PyList<Object>(2L, 3L, 4L), module.getGlobal("middle"));
+      assertEquals(5L, module.getGlobal("last"));
+    }
+
+    @Test
+    public void emptyStarredResult() {
+      var module = run("a, *rest = [1]");
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(new PyList<Object>(), module.getGlobal("rest"));
+
+      var bothEnds = run("a, *rest, z = [1, 2]");
+      assertEquals(1L, bothEnds.getGlobal("a"));
+      assertEquals(new PyList<Object>(), bothEnds.getGlobal("rest"));
+      assertEquals(2L, bothEnds.getGlobal("z"));
+
+      var headOnly = run("*head, tail = (1,)");
+      assertEquals(new PyList<Object>(), headOnly.getGlobal("head"));
+      assertEquals(1L, headOnly.getGlobal("tail"));
+    }
+
+    @Test
+    public void oneElementStarredResult() {
+      var module = run("a, *rest, z = (1, 2, 3)");
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(new PyList<Object>(2L), module.getGlobal("rest"));
+      assertEquals(3L, module.getGlobal("z"));
+    }
+
+    @Test
+    public void starredResultIsAlwaysAFreshPyList() {
+      var source = """
+          values = [1, 2, 3]
+          *rest, = values
+          rest.append(4)
+          """;
+
+      assertEquals(new PyList<Object>(1L, 2L, 3L), eval(source, "values"));
+      assertEquals(new PyList<Object>(1L, 2L, 3L, 4L), eval(source, "rest"));
+    }
+
+    @Test
+    public void starredUnpackingOfListsAndStringsAndRanges() {
+      assertEquals(new PyList<Object>(20L, 30L), eval("[a, *rest] = [10, 20, 30]", "rest"));
+      assertEquals(new PyList<Object>("a", "b", "c"), eval("*head, tail = 'abcd'", "head"));
+      assertEquals(new PyList<Object>(1L, 2L, 3L), eval("a, *rest, z = range(5)", "rest"));
+    }
+
+    @Test
+    public void starredUnpackingOfAGenericIterator() {
+      // a range iterates through the generic iterator protocol
+      var module = run("a, *rest, z = range(5)");
+
+      assertEquals(0L, module.getGlobal("a"));
+      assertEquals(new PyList<Object>(1L, 2L, 3L), module.getGlobal("rest"));
+      assertEquals(4L, module.getGlobal("z"));
+
+      var twoSided = run("a, b, *rest, c, d = range(6)");
+      assertEquals(1L, twoSided.getGlobal("b"));
+      assertEquals(new PyList<Object>(2L, 3L), twoSided.getGlobal("rest"));
+      assertEquals(5L, twoSided.getGlobal("d"));
+    }
+
+    @Test
+    public void starredUnpackingRaisesValueErrorWhenTooFewValues() {
+      // a, *rest, z has two required values (one before and one after the star)
+      var e = assertThrows(PyValueError.class, () -> run("a, *rest, z = [1]"));
+      assertEquals("not enough values to unpack (expected at least 2, got 1)", e.getMessage());
+
+      var iteratorError = assertThrows(PyValueError.class, () -> run("a, b, *rest, c, d = (1, 2)"));
+      assertEquals("not enough values to unpack (expected at least 4, got 2)", iteratorError.getMessage());
+    }
+
+    @Test
+    public void starredWithIteratorConsumesIteratorOnlyOnce() {
+      // the starred result is built by consuming the remaining iterator once; the suffix
+      // values are popped from that same list, so nothing is iterated twice
+      var module = run("a, *rest, z = range(5)");
+
+      assertEquals(0L, module.getGlobal("a"));
+      assertEquals(new PyList<Object>(1L, 2L, 3L), module.getGlobal("rest"));
+      assertEquals(4L, module.getGlobal("z"));
+
+      // the suffix extraction order does not scramble the values
+      var module2 = run("*head, x, y = 'abcde'");
+      assertEquals(new PyList<Object>("a", "b", "c"), module2.getGlobal("head"));
+      assertEquals("d", module2.getGlobal("x"));
+      assertEquals("e", module2.getGlobal("y"));
+    }
+
+    @Test
+    public void nestedSequenceTargetsCanContainAStarredTarget() {
+      var module = run("""
+          a, (*b,) = [1, [2, 3]]
+          (c, *d), e = [7, 8, 9], 10
+          """);
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(new PyList<Object>(2L, 3L), module.getGlobal("b"));
+      assertEquals(7L, module.getGlobal("c"));
+      assertEquals(new PyList<Object>(8L, 9L), module.getGlobal("d"));
+      assertEquals(10L, module.getGlobal("e"));
+    }
+
+    @Test
+    public void starredUnpackingInsideAFunction() {
+      var source = """
+          def head_and_tail(values):
+              first, *rest, last = values
+              return first, last
+          r = head_and_tail([1, 2, 3, 4])
+          """;
+
+      assertEquals(new PyTuple.PyTuple2(1L, 4L), eval(source, "r"));
+    }
+
+    // -- chained assignments
+
+    @Test
+    public void sequenceTargetInAChainedAssignment() {
+      var module = run("a, b = c = [1, 2]");
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(2L, module.getGlobal("b"));
+      assertEquals(new PyList<Object>(1L, 2L), module.getGlobal("c"));
+    }
+
+    @Test
+    public void chainedSequenceTargets() {
+      var module = run("a, b = [c, d] = (1, 2)");
+
+      assertEquals(1L, module.getGlobal("a"));
+      assertEquals(2L, module.getGlobal("b"));
+      assertEquals(1L, module.getGlobal("c"));
+      assertEquals(2L, module.getGlobal("d"));
+    }
+
+    // -- for loops
+
+    @Test
+    public void forLoopWithFixedSequenceTargets() {
+      var source = """
+          out = []
+          for a, b in [(1, 2), (3, 4), (5, 6)]:
+              out.append(a * 10 + b)
+          """;
+
+      assertEquals(new PyList<Object>(12L, 34L, 56L), eval(source, "out"));
+    }
+
+    @Test
+    public void forLoopWithListStyleAndNestedTargets() {
+      var source = """
+          out = []
+          for [a, b] in [[1, 2], [3, 4]]:
+              out.append(a + b)
+          for a, (b, c) in [(1, (2, 3))]:
+              out.append(a + b + c)
+          """;
+
+      assertEquals(new PyList<Object>(3L, 7L, 6L), eval(source, "out"));
+    }
+
+    @Test
+    public void forLoopWithStarredTarget() {
+      var source = """
+          out = []
+          for first, *rest in [[1, 2, 3], [4], [5, 6]]:
+              out.append(rest)
+          """;
+
+      assertEquals(new PyList<Object>(new PyList<Object>(2L, 3L), new PyList<Object>(), new PyList<Object>(6L)),
+          eval(source, "out"));
+    }
+
+    @Test
+    public void forLoopUnpackingErrorsPropagate() {
+      assertThrows(PyValueError.class, () -> run("""
+          for a, b in [(1, 2, 3)]:
+              pass
+          """));
+      assertThrows(PyValueError.class, () -> run("""
+          for a, *b, c in [[1]]:
+              pass
+          """));
+    }
+
+    @Test
+    public void forLoopOverOtherIterablesWithSequenceTargets() {
+      // each item of a string iteration is a one-character string, so the pairs come
+      // from a list of two-character strings
+      var module = run("""
+          out = []
+          for a, b in ['xy', 'zw']:
+              out.append(a + b)
+          """);
+
+      // a one-character item has too few values for a two-target sequence
+      assertThrows(PyValueError.class, () -> run("""
+          out = []
+          for a, b in 'xyz':
+              out.append(b)
+          """));
+
+      assertEquals(new PyList<Object>("xy", "zw"), module.getGlobal("out"));
+    }
+
+    @Test
+    public void forLoopElseClauseStillRunsAfterUnpacking() {
+      var source = """
+          out = []
+          for a, b in [(1, 2)]:
+              out.append(a + b)
+          else:
+              out.append('done')
+          """;
+
+      assertEquals(new PyList<Object>(3L, "done"), eval(source, "out"));
+    }
+  }
+
+  @Nested
   public final class TupleDeletion {
     @Test
     public void deleteFromTupleElementFails() {
@@ -2506,12 +2924,6 @@ public final class BytecodeGeneratorTest {
     @Test
     public void readingUndefinedTopLevelNameRaisesNameError() {
       assertThrows(PyNameError.class, () -> run("result = not_defined"));
-    }
-
-    @Test
-    public void unsupportedTupleTargetsRemainRejected() {
-      assertThrows(UnsupportedSyntaxException.class,
-          () -> run("first, second = 1, 2"));
     }
   }
 

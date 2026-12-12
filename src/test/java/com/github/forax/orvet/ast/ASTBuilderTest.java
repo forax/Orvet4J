@@ -439,12 +439,91 @@ public final class ASTBuilderTest {
 
   @Test
   public void unsupportedTargets() {
-    assertUnsupported("*a, b = x\n", "star-unpacking in assignment target", 1, 0);
-    assertUnsupported("[a, b] = x\n", "list assignment target", 1, 0);
     assertUnsupported("x @= 1\n", "matrix multiplication", 1, 2);
     assertUnsupported("x: int = 1\n", "annotation", 1, 1);
     assertUnsupported("del x\n", "del of a name", 1, 4);
     assertUnsupported("del (a, b)\n", "del of a target list", 1, 4);
+  }
+
+  @Nested
+  public final class SequenceTargets {
+    @Test
+    public void tupleStyleAndListStyleSequenceTargets() {
+      assertAst("a, b = x\n", "(block (assign [(tuple a b)] x))");
+      assertAst("(a, b) = x\n", "(block (assign [(tuple a b)] x))");
+      assertAst("[a, b] = x\n", "(block (assign [(tuple a b)] x))");
+      assertAst("a, = x\n", "(block (assign [(tuple a)] x))");
+      assertAst("() = x\n", "(block (assign [(tuple)] x))");
+      assertAst("[] = x\n", "(block (assign [(tuple)] x))");
+      assertAst("[a,] = x\n", "(block (assign [(tuple a)] x))");
+    }
+
+    @Test
+    public void nestedSequenceTargets() {
+      assertAst("a, (b, c) = x\n", "(block (assign [(tuple a (tuple b c))] x))");
+      assertAst("[a, [b, c]] = x\n", "(block (assign [(tuple a (tuple b c))] x))");
+      assertAst("(a, (b, c)), d = x\n", "(block (assign [(tuple (tuple a (tuple b c)) d)] x))");
+      assertAst("a[0], (b, c[1]) = x\n",
+          "(block (assign [(tuple (subscript a 0) (tuple b (subscript c 1)))] x))");
+    }
+
+    @Test
+    public void starredTargets() {
+      assertAst("a, *rest = x\n", "(block (assign [(tuple a (star rest))] x))");
+      assertAst("*head, tail = x\n", "(block (assign [(tuple (star head) tail)] x))");
+      assertAst("first, *middle, last = x\n",
+          "(block (assign [(tuple first (star middle) last)] x))");
+      assertAst("[a, *rest] = x\n", "(block (assign [(tuple a (star rest))] x))");
+      assertAst("a, (*b,) = x\n", "(block (assign [(tuple a (tuple (star b)))] x))");
+    }
+
+    @Test
+    public void sequenceTargetsOfForStatements() {
+      assertAst("for a, b in x:\n    pass\n", "(block (for (tuple a b) x (block) (block)))");
+      assertAst("for [a, b] in x:\n    pass\n", "(block (for (tuple a b) x (block) (block)))");
+      assertAst("for a, (b, c) in x:\n    pass\n", "(block (for (tuple a (tuple b c)) x (block) (block)))");
+      assertAst("for a, *rest in x:\n    pass\n", "(block (for (tuple a (star rest)) x (block) (block)))");
+    }
+
+    @Test
+    public void callSiteUnpackingRemainsRejected() {
+      assertUnsupported("f(*args)\n", "star-unpacking in call", 1, 2);
+      assertUnsupported("f(**kwargs)\n", "**-unpacking in call", 1, 2);
+      assertUnsupported("f(a, *args)\n", "star-unpacking in call", 1, 5);
+      assertUnsupported("f(x=1, **kwargs)\n", "**-unpacking in call", 1, 7);
+    }
+
+    @Test
+    public void starredDisplaysRemainUnsupported() {
+      assertUnsupported("x = *a, b\n", "star expression", 1, 4);
+      assertUnsupported("x = [*a]\n", "star expression", 1, 5);
+      assertUnsupported("x = (*a,)\n", "star expression", 1, 5);
+      assertUnsupported("a[*b]\n", "star expression", 1, 2);
+    }
+
+    @Test
+    public void moreThanOneStarredTargetInASequenceIsRejected() {
+      assertSyntaxError("*a, *b = x\n", 1, 0);
+      assertSyntaxError("a, *b, c, *d = x\n", 1, 0);
+      assertSyntaxError("[*a, *b] = x\n", 1, 0);
+    }
+
+    @Test
+    public void invalidStarredTargetPlacements() {
+      assertSyntaxError("*a = x\n", 1, 0);
+      assertSyntaxError("for *a in x:\n    pass\n", 1, 4);
+      assertSyntaxError("**a = x\n", 1, 0);
+      // a starred target with a trailing comma is a valid one-element sequence
+      assertAst("*a, = x\n", "(block (assign [(tuple (star a))] x))");
+      assertAst("[*a,] = x\n", "(block (assign [(tuple (star a))] x))");
+    }
+
+    @Test
+    public void sequenceUnpackingInAugmentedAssignmentIsRejected() {
+      assertSyntaxError("a, b += x\n", 1, 5);
+      assertSyntaxError("[a, b] += x\n");
+      assertSyntaxError("*a, b += x\n");
+    }
   }
 
   @Test

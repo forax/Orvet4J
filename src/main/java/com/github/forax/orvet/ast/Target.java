@@ -22,10 +22,17 @@ public sealed interface Target {
     }
   }
 
-  /// Fixed-size unpacking; elements may be nested tuples, the list may be empty.
-  record TupleTarget(List<Target> elements, int line, int column) implements Target {
-    public TupleTarget {
+  /// Fixed-size unpacking, tuple-style `a, b = value` or list-style `[a, b] = value`.
+  record SequenceTarget(List<Target> elements, int line, int column) implements Target {
+    public SequenceTarget {
       elements = List.copyOf(elements);
+    }
+  }
+
+  /// Star unpacking, `rest` in `first, *rest, last = value`.
+  record StarTarget(Target target, int line, int column) implements Target {
+    public StarTarget {
+      requireNonNull(target);
     }
   }
 }

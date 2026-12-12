@@ -582,3 +582,21 @@ class NativeKindsContainer:
         if callable(value):
             return value.__name__ == "native_function"
         return value is int
+
+
+class CountingGenerator:
+    """A generator that records how many times it was advanced: every __next__
+    increments `reads`, whatever the outcome of the unpacking."""
+
+    def __init__(self, items):
+        self.items = list(items)
+        self.reads = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.reads >= len(self.items):
+            raise StopIteration
+        self.reads += 1
+        return self.items[self.reads - 1]

@@ -147,6 +147,93 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
+    public void listStyleSequenceTargetsBindLikeTupleTargets() {
+      var result = analyze("""
+                    def f():
+                        [a, b] = 1, 2
+                        c, [d, e] = 3, (4, 5)
+                    """);
+      assertEquals(Set.of("a", "b", "c", "d", "e"), byName(result, "f").locals());
+    }
+
+    @Test
+    public void starredTargetsBindTheirWrappedName() {
+      var result = analyze("""
+                    def f():
+                        a, *rest = 1, 2
+                        *head, tail = 3, 4
+                        first, *middle, last = 5, 6, 7
+                    """);
+      assertEquals(Set.of("a", "rest", "head", "tail", "first", "middle", "last"),
+          byName(result, "f").locals());
+    }
+
+    @Test
+    public void starredTargetInsideANestedSequenceBindsRecursively() {
+      var result = analyze("""
+                    def f():
+                        a, (*b,) = 1, (2, 3)
+                        (c, *d), e = 4, 5, 6
+                        for g, *h in [[7, 8, 9]]:
+                            pass
+                    """);
+      assertEquals(Set.of("a", "b", "c", "d", "e", "g", "h"), byName(result, "f").locals());
+    }
+
+    @Test
+    public void sequenceTargetSubscriptExpressionsResolveThroughTheScope() {
+      var result = analyze("""
+                    def outer():
+                        index = 0
+                        def f():
+                            container = [0, 0]
+                            container[index], bound = 1, 2
+                            return container
+                    """);
+
+      // the index expression of the subscript target is a free variable of f
+      assertTrue(byName(result, "f").freeVariables().contains("index"));
+      assertEquals(Set.of("container", "bound"), byName(result, "f").locals());
+    }
+
+    @Test
+    public void sequenceAssignmentMarksEveryBoundNameAsAssigned() {
+      assertAccepts("""
+                    def f():
+                        a, (b, *c) = 1, (2, 3)
+                        return a + b
+                    """);
+    }
+
+    @Test
+    public void usingASequenceTargetNameBeforeItsAssignmentIsRejected() {
+      assertRejected("""
+                    def f():
+                        print(a)
+                        a, b = 1, 2
+                    """, "may be used before assignment");
+      assertRejected("""
+                    def f():
+                        print(rest)
+                        a, *rest = 1, 2
+                    """, "may be used before assignment");
+    }
+
+    @Test
+    public void sequenceBoundNamesAreCapturedLikeOtherLocals() {
+      var result = analyze("""
+                    def outer():
+                        a, *rest = 1, 2
+                        def inner():
+                            return a
+                        return inner
+                    """);
+
+      assertTrue(byName(result, "inner").freeVariables().contains("a"));
+      assertFalse(byName(result, "inner").freeVariables().contains("rest"));
+    }
+
+    @Test
     public void subscriptTargetDoesNotBind() {
       var result = analyze("""
                     def f():

@@ -84,6 +84,7 @@ public final class BytecodeGenerator {
   }
 
   private static final Handle BSM_SPECIALIZE = bsm("bsmSpecialize", BSM_PREFIX + "Ljava/lang/Class;" + CALL_SITE);
+  private static final Handle BSM_UNPACK = bsm("bsmUnpack", BSM_PREFIX + "[I" + CALL_SITE);
   private static final Handle BSM_DEF = bsm("bsmDef", BSM_PREFIX + "I" + CALL_SITE);
   private static final Handle BSM_CALL = bsm("bsmCall", BSM_PREFIX + "I[Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_METHOD_CALL = bsm("bsmMethodCall", BSM_PREFIX + "I[Ljava/lang/String;" + CALL_SITE);
@@ -364,7 +365,8 @@ public final class BytecodeGenerator {
       switch (target) {
         case Target.NameTarget n -> storeName(n.id());
         case Target.SubscriptTarget t -> storeSubscriptTarget(t);
-        case Target.TupleTarget t -> throw unsupported("tuple unpacking", t.line(), t.column());
+        case Target.SequenceTarget t -> storeSequenceTarget(t);
+        case Target.StarTarget t -> throw unsupported("star-unpacking outside a sequence target", t.line(), t.column());
       }
     }
 
@@ -377,6 +379,100 @@ public final class BytecodeGenerator {
       mv.visitVarInsn(ALOAD, value);
       intrinsic(ITEM, "$setItem$", TRINARY);
       mv.visitInsn(POP);
+    }
+
+    // ------------------------------------------------------------------ sequence unpacking
+
+    /// A sequence target: the value on the stack is unpacked into JVM locals, one per immediate
+    /// element, then the targets are assigned left to right from those locals. A nested sequence
+    /// is unpacked only when its turn in that assignment is reached, never eagerly, and the
+    /// values are never staged in an array or a collection.
+    private void storeSequenceTarget(Target.SequenceTarget target) {
+      var elements = target.elements();
+      var starIndex = starIndex(elements);
+      if (starIndex == -1) {
+        storeFixedSequence(elements, target.line(), target.column());
+      } else {
+        storeStarredSequence(elements, starIndex);
+      }
+    }
+
+    /// The position of the starred element of a sequence target, or -1 if the sequence has none.
+    private static int starIndex(List<Target> elements) {
+      for (var i = 0; i < elements.size(); i++) {
+        if (elements.get(i) instanceof Target.StarTarget) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    /// Fixed-size unpacking, {@code a, (b, c) = value}: one UNPACK call site validates the size
+    /// and selects the native sequence or the iterator, one UNPACK_GET call site per element
+    /// extracts it into its own local, then UNPACK_POST_CHECK consumes one extra iterator step
+    /// to detect too many values. Only then are the targets assigned, left to right.
+    private void storeFixedSequence(List<Target> elements, int line, int column) {
+      var expectedSize = elements.size();
+      mv.visitInvokeDynamicInsn("UNPACK", UNARY, BSM_UNPACK, expectedSize);
+      var sequence = allocate();
+      mv.visitVarInsn(ASTORE, sequence);
+
+      var slots = new int[expectedSize];
+      for (var i = 0; i < expectedSize; i++) {
+        mv.visitVarInsn(ALOAD, sequence);
+        mv.visitInvokeDynamicInsn("UNPACK_GET", UNARY, BSM_UNPACK, i, expectedSize);
+        slots[i] = allocate();
+        mv.visitVarInsn(ASTORE, slots[i]);
+      }
+      mv.visitVarInsn(ALOAD, sequence);
+      mv.visitInvokeDynamicInsn("UNPACK_POST_CHECK", "(" + O + ")V", BSM_UNPACK, expectedSize);
+
+      for (var i = 0; i < expectedSize; i++) {
+        mv.visitVarInsn(ALOAD, slots[i]);
+        storeTarget(elements.get(i));
+      }
+    }
+
+    /// Starred unpacking, {@code first, *middle, last = value}: the prefix values are extracted
+    /// one by one, then UNPACK_STAR_REST builds the one fresh result list of the starred target,
+    /// then the suffix values are extracted from the last one to the first, and only then are
+    /// the targets assigned left to right, the starred one receiving the result list.
+    private void storeStarredSequence(List<Target> elements, int starIndex) {
+      var before = starIndex;
+      var after = elements.size() - starIndex - 1;
+      var minimum = before + after;
+
+      mv.visitInvokeDynamicInsn("UNPACK_STAR", UNARY, BSM_UNPACK, before, after);
+      var sequence = allocate();
+      mv.visitVarInsn(ASTORE, sequence);
+
+      var slots = new int[elements.size()];
+      for (var i = 0; i < before; i++) {
+        mv.visitVarInsn(ALOAD, sequence);
+        mv.visitInvokeDynamicInsn("UNPACK_STAR_GET", UNARY, BSM_UNPACK, i, minimum);
+        slots[i] = allocate();
+        mv.visitVarInsn(ASTORE, slots[i]);
+      }
+
+      mv.visitVarInsn(ALOAD, sequence);
+      mv.visitInvokeDynamicInsn("UNPACK_STAR_REST", UNARY, BSM_UNPACK, before, after);
+      var rest = allocate();
+      mv.visitVarInsn(ASTORE, rest);
+
+      for (var i = after - 1; i >= 0; i--) {
+        mv.visitVarInsn(ALOAD, sequence);
+        mv.visitVarInsn(ALOAD, rest);
+        mv.visitInvokeDynamicInsn("UNPACK_STAR_SUFFIX", BINARY, BSM_UNPACK, after, i);
+        slots[before + 1 + i] = allocate();
+        mv.visitVarInsn(ASTORE, slots[before + 1 + i]);
+      }
+
+      slots[starIndex] = rest;  // the remainder list is the value of the starred target
+      for (var i = 0; i < elements.size(); i++) {
+        mv.visitVarInsn(ALOAD, slots[i]);
+        var element = elements.get(i);
+        storeTarget(element instanceof Target.StarTarget star ? star.target() : element);
+      }
     }
 
     // ------------------------------------------------------------------ statements
@@ -458,7 +554,8 @@ public final class BytecodeGenerator {
           storeName(n.id());
         }
         case Target.SubscriptTarget t -> augAssignSubscript(t, s);
-        case Target.TupleTarget _ -> throw new AssertionError("augmented assign tuple target");
+        case Target.SequenceTarget _, Target.StarTarget _ ->
+            throw new AssertionError("augmented assign sequence target");
       }
     }
 
@@ -525,9 +622,6 @@ public final class BytecodeGenerator {
     }
 
     private void forStmt(Stmt.For s) {
-      if (s.target() instanceof Target.TupleTarget t) {
-        throw unsupported("tuple unpacking", t.line(), t.column());
-      }
       var iterator = allocate();
       expr(s.iter());
       intrinsic(ITERATION, "$iterator$", UNARY);

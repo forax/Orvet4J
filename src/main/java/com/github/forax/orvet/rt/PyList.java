@@ -146,6 +146,15 @@ public final class PyList<E> {
     return removed;
   }
 
+  /// Removes and returns the last element in constant time.
+  public E removeLast() {
+    checkOwner();
+    Objects.checkIndex(size - 1, size);
+    var removed = elements[size - 1];
+    elements[--size] = null;
+    return removed;
+  }
+
   /// Releases the backing array.
   @SuppressWarnings("unchecked")
   public void clear() {

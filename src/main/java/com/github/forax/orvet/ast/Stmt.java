@@ -33,8 +33,11 @@ public sealed interface Stmt {
       requireNonNull(target);
       requireNonNull(op);
       requireNonNull(value);
-      if (target instanceof Target.TupleTarget) {
-        throw new IllegalArgumentException("a tuple can not be an augmented assignment target");
+      if (target instanceof Target.SequenceTarget) {
+        throw new IllegalArgumentException("a sequence can not be an augmented assignment target");
+      }
+      if (target instanceof Target.StarTarget) {
+        throw new IllegalArgumentException("a starred target can not be an augmented assignment target");
       }
     }
   }

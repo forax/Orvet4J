@@ -219,11 +219,12 @@ public final class ScopeAnalyzer {
         scope.recordAssignment(id, inLoop);
       }
       case Target.SubscriptTarget _ -> { }
-      case Target.TupleTarget(var elements, _, _) -> {
+      case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           collectTargetBinding(element, scope, inLoop);
         }
       }
+      case Target.StarTarget(var inner, _, _) -> collectTargetBinding(inner, scope, inLoop);
     }
   }
 
@@ -294,11 +295,12 @@ public final class ScopeAnalyzer {
         resolveExpr(value, scope);
         resolveExpr(index, scope);
       }
-      case Target.TupleTarget(var elements, _, _) -> {
+      case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           resolveTargetExprs(element, scope);
         }
       }
+      case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, scope);
     }
   }
 
@@ -495,7 +497,8 @@ public final class ScopeAnalyzer {
           case Target.NameTarget(String id, var line, var column) ->
               requireAssigned(id, scope, assigned, line, column);
           case Target.SubscriptTarget _ -> checkTargetExprs(target, scope, assigned);
-          case Target.TupleTarget _ -> throw new AssertionError("augassign tuple target");
+          case Target.SequenceTarget _, Target.StarTarget _ ->
+              throw new AssertionError("augassign sequence target");
         }
         checkExpr(value, scope, assigned);
         var out = new LinkedHashSet<>(assigned);
@@ -625,11 +628,12 @@ public final class ScopeAnalyzer {
         checkExpr(value, scope, assigned);
         checkExpr(index, scope, assigned);
       }
-      case Target.TupleTarget(var elements, _, _) -> {
+      case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           checkAndBindTarget(element, scope, assigned);
         }
       }
+      case Target.StarTarget(var inner, _, _) -> checkAndBindTarget(inner, scope, assigned);
     }
   }
 
@@ -637,11 +641,12 @@ public final class ScopeAnalyzer {
     switch (target) {
       case Target.NameTarget(var id, _, _) -> assigned.add(id);
       case Target.SubscriptTarget _ -> { }
-      case Target.TupleTarget(var elements, _, _) -> {
+      case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           bindTarget(element, assigned);
         }
       }
+      case Target.StarTarget(var inner, _, _) -> bindTarget(inner, assigned);
     }
   }
 
@@ -652,11 +657,12 @@ public final class ScopeAnalyzer {
         checkExpr(value, scope, assigned);
         checkExpr(index, scope, assigned);
       }
-      case Target.TupleTarget(var elements, _, _) -> {
+      case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           checkTargetExprs(element, scope, assigned);
         }
       }
+      case Target.StarTarget(var inner, _, _) -> checkTargetExprs(inner, scope, assigned);
     }
   }
 

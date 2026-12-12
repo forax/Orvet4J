@@ -122,7 +122,8 @@ final class ASTPrinter {
     return switch (target) {
       case Target.NameTarget t -> leaf(t.id(), l, c);
       case Target.SubscriptTarget t -> node("subscript", l, c, expr(t.value()), expr(t.index()));
-      case Target.TupleTarget t -> node("tuple", l, c, t.elements().stream().map(this::target).toList());
+      case Target.SequenceTarget t -> node("tuple", l, c, t.elements().stream().map(this::target).toList());
+      case Target.StarTarget t -> node("star", l, c, target(t.target()));
     };
   }
 

@@ -65,6 +65,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries and ranges |
+| Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 
 Some implementation details are worth noting:
 
@@ -88,7 +89,7 @@ The following Python features are currently outside the supported subset:
 - `from ... import ...`, relative imports and import alias stores.
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
 - Bytes literals and t-strings.
-- Tuple unpacking.
+- `*` / `**` argument unpacking at call sites and starred tuple/list display expressions.
 - `is` and `is not` comparisons.
 
 Imports of Python modules are supported through the CPython foreign object integration described below.

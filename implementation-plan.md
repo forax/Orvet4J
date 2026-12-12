@@ -111,7 +111,7 @@ Python source
 
 **Dictionaries.** `PyDict` stores entries in insertion order using parallel key/value/hash arrays and an open-addressing index with perturbation probing and tombstones. Implemented operations include length, lookup, assignment, deletion, membership, equality, truthiness, repr and key iteration. Replacing the value for an equal key retains the original key object and position; deleting and reinserting appends the key at the end. Iteration permits value replacement but detects key-set/size changes and then fails with `PyRuntimeError`. The exposed methods are `clear`, `copy`, `get`, `pop`, `popitem`, `setdefault` and `update`; the dictionary type object exposes `fromkeys`. `update` accepts a dict or an iterable of two-element pairs.
 
-**Tuples.** Tuple storage and core operations include size, integer indexing, slicing, concatenation, repetition, equality, hashing, ordering, membership, iteration and repr. Tuple displays compile. Tuple unpacking is not implemented. Very large tuple concatenation/repetition remains subject to JVM array/resource limits and is not consistently translated to a Python `MemoryError`-like exception.
+**Tuples.** Tuple storage and core operations include size, integer indexing, slicing, unpacking, concatenation, repetition, equality, hashing, ordering, membership, iteration and repr. Tuple displays compile. Very large tuple concatenation/repetition remains subject to JVM array/resource limits and is not consistently translated to a Python `MemoryError`-like exception.
 
 ### 2.4 Ranges and slices [PARTIAL / IMPLEMENTED for supported operations]
 
@@ -292,7 +292,8 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 - attribute assignment and deletion (`obj.attr = value`, `del obj.attr`; attribute *reads* are supported, see §6.1);
 - `del name`, matrix multiplication, ellipsis, t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
 
-Tuple-unpacking assignment and `for` targets are represented in the AST but rejected later by code generation.
+Sequence-unpacking assignment and `for` targets (tuple-style, list-style, nested and starred) are supported.
+`*`/`**` call-site unpacking and starred tuple/list displays remain rejected by the AST builder.
 
 ## 7. Runtime exceptions and semantic divergences [PARTIAL]
 

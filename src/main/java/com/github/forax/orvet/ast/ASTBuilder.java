@@ -111,6 +111,7 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.Star_named_expressionCo
 import com.github.forax.orvet.grammar.antlr.PythonParser.Star_named_expressionsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Star_targetContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Star_targetsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Star_targets_list_seqContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Star_targets_tuple_seqContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Starred_expressionContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.StatementContext;
@@ -451,14 +452,24 @@ public final class ASTBuilder {
   private Target starTargets(Star_targetsContext ctx) {
     var items = all(ctx, Star_targetContext.class);
     if (items.size() == 1 && ctx.getChildCount() == 1) {  // no comma
-      return starTarget(items.getFirst());
+      var target = starTarget(items.getFirst());
+      if (target instanceof Target.StarTarget) {
+        throw syntaxError("starred assignment target must be in a list or tuple", ctx);
+      }
+      return target;
     }
-    return new Target.TupleTarget(items.stream().map(this::starTarget).toList(), line(ctx), column(ctx));
+    var elements = items.stream().map(this::starTarget).toList();
+    checkOneStarAtMost(elements, ctx);
+    return new Target.SequenceTarget(elements, line(ctx), column(ctx));
   }
 
   private Target starTarget(Star_targetContext ctx) {
     if (ctx.getChild(0) instanceof TerminalNode) {  // '*' star_target
-      throw unsupported("star-unpacking in assignment target", ctx);
+      var inner = (Star_targetContext) ctx.getChild(1);
+      if (inner.getChild(0) instanceof TerminalNode) {
+        throw syntaxError("invalid starred assignment target", ctx);  // '**' target
+      }
+      return new Target.StarTarget(starTarget(inner), line(ctx), column(ctx));
     }
     var withStarAtom = one(ctx, Target_with_star_atomContext.class);
     if (withStarAtom.getChild(0) instanceof Star_atomContext atom) {
@@ -471,21 +482,32 @@ public final class ASTBuilder {
     if (ctx.getChild(0) instanceof NameContext n) {
       return new Target.NameTarget(identifier(n), line(n), column(n));
     }
-    if (ctx.getChild(0).getText().equals("[")) {
-      throw unsupported("list assignment target", ctx);
-    }
-    // '(' target_with_star_atom ')'  or  '(' star_targets_tuple_seq? ')'
+    // '(' target_with_star_atom ')'  or  '(' star_targets_tuple_seq? ')'  or  '[' star_targets_list_seq? ']'
     if (ctx.getChild(1) instanceof Target_with_star_atomContext inner) {
       if (inner.getChild(0) instanceof Star_atomContext atom) {
         return starAtom(atom);
       }
       return subscriptTarget(inner, "attribute store");
     }
-    var seq = one(ctx, Star_targets_tuple_seqContext.class);
-    var elements = seq == null
-        ? List.<Target>of()
-        : all(seq, Star_targetContext.class).stream().map(this::starTarget).toList();
-    return new Target.TupleTarget(elements, line(ctx), column(ctx));
+    ParserRuleContext seq = one(ctx, Star_targets_tuple_seqContext.class);
+    if (seq == null) {
+      seq = one(ctx, Star_targets_list_seqContext.class);
+    }
+    if (seq == null) {
+      return new Target.SequenceTarget(List.of(), line(ctx), column(ctx));  // '()' or '[]'
+    }
+    var elements = all(seq, Star_targetContext.class).stream().map(this::starTarget).toList();
+    checkOneStarAtMost(elements, ctx);
+    return new Target.SequenceTarget(elements, line(ctx), column(ctx));
+  }
+
+  private static void checkOneStarAtMost(List<Target> elements, ParserRuleContext ctx) {
+    var stars = elements.stream()
+        .filter(Target.StarTarget.class::isInstance)
+        .count();
+    if (stars > 1) {
+      throw syntaxError("multiple starred expressions in assignment", ctx);
+    }
   }
 
   // compound statements

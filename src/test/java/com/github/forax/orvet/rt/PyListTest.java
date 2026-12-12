@@ -234,6 +234,29 @@ public final class PyListTest {
     }
 
     @Test
+    public void removeLastPopsTheTailInConstantTime() {
+      var list = new PyList<>("a", "b", "c");
+
+      assertEquals("c", list.removeLast());
+      assertArrayEquals(new Object[]{"a", "b"}, list.toArray());
+
+      assertEquals("b", list.removeLast());
+      assertEquals("a", list.removeLast());
+      assertTrue(list.isEmpty());
+
+      // the removed slots must not keep a reference to the popped values
+      list.append("d");
+      assertEquals("d", list.get(0));
+    }
+
+    @Test
+    public void removeLastRejectsAnEmptyList() {
+      var list = new PyList<String>();
+
+      assertThrows(IndexOutOfBoundsException.class, list::removeLast);
+    }
+
+    @Test
     public void clearEmptiesTheListAndAllowsReuse() {
       var list = new PyList<>("a", "b", "c");
 
