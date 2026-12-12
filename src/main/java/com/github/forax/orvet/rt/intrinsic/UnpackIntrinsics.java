@@ -1,16 +1,17 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyTuple.PyTuple1;
 import com.github.forax.orvet.rt.PyTuple.PyTuple2;
 import com.github.forax.orvet.rt.PyTuple.PyTuple3;
 import com.github.forax.orvet.rt.PyTuple.PyTuple4;
 import com.github.forax.orvet.rt.PyTuple.PyTupleN;
+import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
-
-import static com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics.$iterator$;
-import static com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics.$next$;
 
 /// Sequence unpacking, the runtime side of the assignment targets {@code a, b = value},
 /// {@code [a, b] = value} and {@code first, *rest, last = value}.
@@ -23,7 +24,7 @@ import static com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics.$next$;
 /// Every receiver specialization is guarded by an exact concrete-class test (the inline caches of
 /// SpecializationSupport installed for the pattern switches below), so a subclass of a sequence
 /// type can never take a native fast path. The generic fallback uses the existing iteration
-/// protocol, {@code $iterator$} then {@code $next$}.
+/// protocol: {@code unpackIterator}, which wraps {@code $iterator$}, then {@code $next$}.
 public final class UnpackIntrinsics {
   private UnpackIntrinsics() {
     throw new AssertionError();
@@ -78,7 +79,23 @@ public final class UnpackIntrinsics {
         }
         return sequence;
       }
-      default -> { return $iterator$(sequence); }
+      default -> { return $unpackIterator$(sequence); }
+    }
+  }
+
+  /// The iterator of the right-hand side of an unpacking assignment.
+  ///
+  /// Same protocol as [IteratorIntrinsics#$iterator$], except the error message.
+  @Intrinsic
+  public static Object $unpackIterator$(Object sequence) {
+    switch (sequence) {
+      case String s -> { return IteratorIntrinsics.$iterator$(s); }
+      case PyTuple tuple -> { return IteratorIntrinsics.$iterator$(tuple); }
+      case PyList<?> list -> { return IteratorIntrinsics.$iterator$(list); }
+      case PyDict<?, ?> dict -> { return IteratorIntrinsics.$iterator$(dict); }
+      case PyRange range -> { return IteratorIntrinsics.$iterator$(range); }
+      case PyForeignObject foreign -> { return IteratorIntrinsics.$iterator$(foreign); }
+      default -> throw new PyTypeError("cannot unpack non-iterable " + IntrinsicSupport.typeName(sequence) + " object");
     }
   }
 
@@ -99,7 +116,7 @@ public final class UnpackIntrinsics {
       case PyTupleN tuple -> { return tuple.itemAt(index); }
       case PyList<?> list -> { return list.get(index); }
       default -> {
-        var value = $next$(unpacked);
+        var value = IteratorIntrinsics.$next$(unpacked);
         if (value == null) {
           throw notEnoughValues(expectedSize, index);
         }
@@ -115,7 +132,7 @@ public final class UnpackIntrinsics {
     switch (unpacked) {
       case PyTuple _, PyList<?> _ -> { }  // size already checked by $unpack$
       default -> {
-        if ($next$(unpacked) != null) {
+        if (IteratorIntrinsics.$next$(unpacked) != null) {
           throw tooManyValues(expectedSize);
         }
       }
@@ -174,7 +191,7 @@ public final class UnpackIntrinsics {
         }
         return sequence;
       }
-      default -> { return $iterator$(sequence); }
+      default -> { return $unpackIterator$(sequence); }
     }
   }
 
@@ -193,7 +210,7 @@ public final class UnpackIntrinsics {
       case PyTupleN tuple -> { return tuple.itemAt(index); }
       case PyList<?> list -> { return list.get(index); }
       default -> {
-        var value = $next$(unpacked);
+        var value = IteratorIntrinsics.$next$(unpacked);
         if (value == null) {
           throw notEnoughStarValues(minimum, index);
         }
@@ -232,7 +249,7 @@ public final class UnpackIntrinsics {
       default -> {
         var result = new PyList<>();
         while (true) {
-          var value = $next$(unpacked);
+          var value = IteratorIntrinsics.$next$(unpacked);
           if (value == null) {
             break;
           }

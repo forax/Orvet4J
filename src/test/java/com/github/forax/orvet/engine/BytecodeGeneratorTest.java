@@ -2507,9 +2507,65 @@ public final class BytecodeGeneratorTest {
       assertEquals("too many values to unpack (expected 0)", emptyTarget.getMessage());
     }
 
+    private static void assertNotUnpackable(String source, String typeName) {
+      var error = assertThrows(PyTypeError.class, () -> run(source));
+      assertEquals("cannot unpack non-iterable " + typeName + " object", error.getMessage());
+    }
+
     @Test
-    public void nonIterableRightHandSideRaisesTypeError() {
-      assertThrows(PyTypeError.class, () -> run("a, b = 5"));
+    public void nonIterableRightHandSideRaisesTypeErrorWithTheUnpackingMessage() {
+      assertNotUnpackable("a, b = 5", "int");
+      assertNotUnpackable("[a, b] = 5", "int");
+      assertNotUnpackable("() = 5", "int");
+      assertNotUnpackable("a, b = True", "bool");
+    }
+
+    @Test
+    public void nonIterableRightHandSideOfAStarredTargetRaisesTypeError() {
+      assertNotUnpackable("a, *b = 5", "int");
+      assertNotUnpackable("*a, b = 2.5", "float");
+      assertNotUnpackable("a, b, *c = None", "NoneType");
+    }
+
+    @Test
+    public void nonIterableNestedValueRaisesTypeError() {
+      assertNotUnpackable("a, (b, c) = 1, 2", "int");
+      assertNotUnpackable("a, (*b, c) = 1, 2", "int");
+    }
+
+    @Test
+    public void nonIterableForLoopElementRaisesTheUnpackingMessage() {
+      assertNotUnpackable("for a, b in [1]:\n    pass", "int");
+
+      // a plain iteration over a non-iterable keeps the message of the for loop
+      var error = assertThrows(PyTypeError.class, () -> run("for a in 5:\n    pass"));
+      assertEquals("'int' object is not iterable", error.getMessage());
+    }
+
+    @Test
+    public void earlierTargetsRemainAssignedWhenANestedValueIsNotIterable() {
+      var module = new ModuleContext();
+
+      var error = assertThrows(PyTypeError.class, () -> Engine.run(module, """
+          first = 0
+          first, (second, third) = 1, 5
+          """));
+
+      assertEquals("cannot unpack non-iterable int object", error.getMessage());
+      assertEquals(1L, module.getGlobal("first"));
+    }
+
+    @Test
+    public void laterSubscriptTargetsSeeTheEarlierAssignments() {
+      // the subscript of a target is evaluated when its turn comes, after `i` was rebound
+      var module = run("""
+          values = [0, 0, 0]
+          i = 0
+          i, values[i] = 1, 99
+          """);
+
+      assertEquals(1L, module.getGlobal("i"));
+      assertEquals(new PyList<Object>(0L, 99L, 0L), module.getGlobal("values"));
     }
 
     @Test
