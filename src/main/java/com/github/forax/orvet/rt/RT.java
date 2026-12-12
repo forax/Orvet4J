@@ -61,32 +61,9 @@ public final class RT {
     return new ConstantCallSite(target);
   }
 
-  /// The unpacking call sites of [UnpackIntrinsics]: the sizes and the indexes are bootstrap
-  /// arguments, so they are folded as constants into the specialized intrinsic and never
-  /// travel on the operand stack of the compiled code.
-  private static final Map<String, String> UNPACK_INTRINSICS = Map.of(
-      "UNPACK", "$unpack$",
-      "UNPACK_GET", "$unpackGet$",
-      "UNPACK_POST_CHECK", "$unpackPostCheck$",
-      "UNPACK_STAR", "$unpackStar$",
-      "UNPACK_STAR_GET", "$unpackStarGet$",
-      "UNPACK_STAR_REST", "$unpackStarRest$",
-      "UNPACK_STAR_SUFFIX", "$unpackStarSuffix$");
-
+  @SuppressWarnings("unused")
   public static CallSite bsmUnpack(MethodHandles.Lookup unused, String name, MethodType type, int... constants) {
-    var intrinsicName = UNPACK_INTRINSICS.get(name);
-    if (intrinsicName == null) {
-      throw new BootstrapMethodError("unknown unpacking operation " + name);
-    }
-    var extraTypes = new Class<?>[constants.length];
-    Arrays.fill(extraTypes, int.class);
-    var intrinsicType = type.appendParameterTypes(extraTypes);
-    var target = SpecializationSupport.specialize(intrinsicName, intrinsicType, UnpackIntrinsics.class);
-    var values = new Object[constants.length];
-    for (var i = 0; i < constants.length; i++) {
-      values[i] = constants[i];
-    }
-    return new ConstantCallSite(MethodHandles.insertArguments(target, type.parameterCount(), values));
+    return UnpackSupport.unpack(name, type, constants);
   }
 
   public static CallSite bsmTypeSwitch(MethodHandles.Lookup lookup, String unused, MethodType unused2, Object... bsmArgs) {
