@@ -12,11 +12,13 @@ import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
+import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.math.BigInteger;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -2448,6 +2450,61 @@ public final class BytecodeGeneratorTest {
       var four = run("a, b, c, d = (1, 2, 3, 4)");
       assertEquals(1L, four.getGlobal("a"));
       assertEquals(4L, four.getGlobal("d"));
+    }
+
+    @Test
+    public void swapAssignmentsDoNotBuildATuple() {
+      assertEquals(2L, eval("""
+          a = 1
+          b = 2
+          a, b = b, a
+          """, "a"));
+      assertEquals(1L, eval("a = 1\nb = 2\na, b = b, a", "b"));
+    }
+
+    @Test
+    public void threeWayRotationFuses() {
+      assertEquals(3L, eval("""
+          a = 1
+          b = 2
+          c = 3
+          a, b, c = c, a, b
+          """, "a"));
+      assertEquals(1L, eval("""
+          a = 1
+          b = 2
+          c = 3
+          a, b, c = c, a, b
+          """, "b"));
+      assertEquals(2L, eval("""
+          a = 1
+          b = 2
+          c = 3
+          a, b, c = c, a, b
+          """, "c"));
+    }
+
+    @Test
+    public void multiReturnValueUnpackFuses() {
+      var source = """
+          def f():
+              return 5
+          def g():
+              return 6
+          a, b = f(), g()
+          """;
+      assertEquals(5L, eval(source, "a"));
+      assertEquals(6L, eval(source, "b"));
+    }
+
+    @Test
+    public void rhsFailureLeavesTargetsUnassigned() {
+      var context = new ModuleContext();
+      assertThrows(PyZeroDivisionError.class, () -> Engine.run(context, """
+          a = 0
+          a, b = 1, 1 // 0
+          """));
+      assertEquals(0L, context.getGlobal("a"));
     }
 
     @Test
