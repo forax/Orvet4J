@@ -254,7 +254,20 @@ public final class UnpackIntrinsics {
   @Intrinsic
   public static Object $unpackStarSuffix$(Object unpacked, Object rest, int after, int suffixIndex) {
     switch (unpacked) {
-      case PyTuple tuple -> { return tuple.get(tuple.size() - after + suffixIndex); }
+      case PyTuple1 tuple -> { return tuple.item0(); }
+      case PyTuple2 tuple -> {
+        var index = 2 - after + suffixIndex;
+        return index == 0 ? tuple.item0() : tuple.item1();
+      }
+      case PyTuple3 tuple -> {
+        var index = 3 - after + suffixIndex;
+        return index == 0 ? tuple.item0() : index == 1 ? tuple.item1() : tuple.item2();
+      }
+      case PyTuple4 tuple -> {
+        var index = 4 - after + suffixIndex;
+        return index == 0 ? tuple.item0() : index == 1 ? tuple.item1() : index == 2 ? tuple.item2() : tuple.item3();
+      }
+      case PyTupleN tuple -> { return tuple.itemAt(tuple.itemCount() - after + suffixIndex); }
       case PyList<?> list -> { return list.get(list.size() - after + suffixIndex); }
       default -> { return ((PyList<?>) rest).removeLast(); }
     }
