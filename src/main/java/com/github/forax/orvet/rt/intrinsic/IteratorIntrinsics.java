@@ -32,6 +32,22 @@ public final class IteratorIntrinsics {
     }
   }
 
+  /// The iterator of the right-hand side of an unpacking assignment.
+  ///
+  /// Same protocol as [#$iterator$], except the error message.
+  @Intrinsic
+  public static Object $unpackIterator$(Object sequence) {
+    switch (sequence) {
+      case PyTuple tuple -> { return new TupleIterator(tuple); }
+      case String string -> { return new StringIterator(string); }
+      case PyList<?> list -> { return new ListIterator(list); }
+      case PyDict<?,?> dict -> { return new DictIterator(dict); }
+      case PyRange range -> { return RangeIntrinsics.iterator(range); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
+      default -> throw new PyTypeError("cannot unpack non-iterable " + IntrinsicSupport.typeName(sequence) + " object");
+    }
+  }
+
   @Intrinsic
   public static Object $next$(Object iterator) {
     switch (iterator) {
