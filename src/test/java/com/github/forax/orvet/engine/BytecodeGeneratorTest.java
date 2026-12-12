@@ -2451,6 +2451,36 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
+    public void tupleDisplayAssignmentEvaluatesRhsBeforeTargets() {
+      var module = run("""
+          events = []
+          values = [0, 0]
+
+          def rhs1():
+              events.append("rhs1")
+              return 10
+
+          def rhs2():
+              events.append("rhs2")
+              return 20
+
+          def index1():
+              events.append("index1")
+              return 0
+
+          def index2():
+              events.append("index2")
+              return 1
+
+          values[index1()], values[index2()] = rhs1(), rhs2()
+          """);
+
+      assertEquals(new PyList<Object>("rhs1", "rhs2", "index1", "index2"),
+          module.getGlobal("events"));
+      assertEquals(new PyList<Object>(10L, 20L), module.getGlobal("values"));
+    }
+
+    @Test
     public void longTupleAndListUnpack() {
       var tuple = run("a, b, c, d, e, f = (1, 2, 3, 4, 5, 6)");
       assertEquals(1L, tuple.getGlobal("a"));

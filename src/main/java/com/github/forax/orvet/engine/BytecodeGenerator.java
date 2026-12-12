@@ -42,6 +42,7 @@ public final class BytecodeGenerator {
 
   private static final int MAX_PARAMETERS = 253;           // JVM and MethodHandle limit
   private static final int MAX_CALL_ARGUMENTS = MAX_PARAMETERS - 1;
+  private static final int MAX_TUPLE_UNPACK_OPTIMIZATION_SIZE = 4;
   private static final int LDC_CHUNK = 20_000;             // 3 bytes per char at most, 65535 bytes per constant
   private static final int MAX_CONCAT_DYNAMIC_ARGUMENTS = 200;  // max dynamic String arguments per concatenation
 
@@ -524,10 +525,58 @@ public final class BytecodeGenerator {
       }
     }
 
+    /// Assigns a tuple display directly to its sequence target without creating a PyTuple.
+    /// All RHS expressions are evaluated before any target is assigned.
+    private void assignFused(Expr.TupleDisplay display, Target.SequenceTarget sequence) {
+      var values = display.elements();
+      var targets = sequence.elements();
+      var size = targets.size();
+
+      switch (size) {
+        case 0 -> { }
+        case 1 -> {
+          expr(values.getFirst());
+          storeTarget(targets.getFirst());
+        }
+        case 2 -> {
+          expr(values.get(0));
+          expr(values.get(1));
+          mv.visitInsn(SWAP);
+          storeTarget(targets.get(0));
+          storeTarget(targets.get(1));
+        }
+        default -> {
+          // Stage every RHS value before evaluating or storing any target.
+          var slots = new int[size];
+          for (var i = 0; i < size; i++) {
+            expr(values.get(i));
+            slots[i] = allocate();
+            mv.visitVarInsn(ASTORE, slots[i]);
+          }
+          for (var i = 0; i < size; i++) {
+            mv.visitVarInsn(ALOAD, slots[i]);
+            storeTarget(targets.get(i));
+          }
+        }
+      }
+    }
+
     /// a = b = value: evaluate the value once, then assign left to right.
     private void assign(Stmt.Assign s) {
-      expr(s.value());
+      var value = s.value();
       var targets = s.targets();
+      int sequenceSize;
+      if (targets.size() == 1
+          && targets.getFirst() instanceof Target.SequenceTarget sequence
+          && value instanceof Expr.TupleDisplay display
+          && (sequenceSize = sequence.elements().size()) == display.elements().size()
+          && sequenceSize <= MAX_TUPLE_UNPACK_OPTIMIZATION_SIZE
+          && starIndex(sequence.elements()) == -1) {
+        assignFused(display, sequence);
+        return;
+      }
+
+      expr(value);
       for (var i = 0; i < targets.size(); i++) {
         if (i < targets.size() - 1) {
           mv.visitInsn(DUP);
