@@ -33,13 +33,13 @@ public final class IteratorIntrinsicTest {
         "abc",
         tuple(1L, 2L),
         pyList(1L),
-        new PyDict<Object, Object>(),
+        new PyDict<>(),
         PyRange.of(0L, 3L, 1L));
     for (var iterable : iterables) {
       assertEquals($iterator$(iterable).getClass(), $unpackIterator$(iterable).getClass());
     }
 
-    var nonIterables = List.<Object>of(5L, 2.5, true, PyNone.INSTANCE);
+    var nonIterables = List.of(5L, 2.5, true, PyNone.INSTANCE);
     for (var value : nonIterables) {
       var forError = assertThrows(PyTypeError.class, () -> $iterator$(value));
       assertTrue(forError.getMessage().endsWith(" object is not iterable"));
