@@ -1,5 +1,7 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyTuple.PyTuple1;
@@ -28,9 +30,10 @@ public final class UnpackIntrinsics {
 
   // -- fixed-size unpacking: a, b = value
 
-  /// UNPACK: validates the size of a native tuple/list and returns it unchanged, or returns
-  /// the iterator of any other iterable. No iterator is created for a native sequence and no
-  /// intermediate array is allocated: the elements are read back one by one by UNPACK_GET.
+  /// UNPACK: validates the size of a native tuple/list and returns it unchanged, validates the
+  /// size of a dict and returns the iterator of its keys, or returns the iterator of any other
+  /// iterable. No iterator is created for a native sequence and no intermediate array is
+  /// allocated: the elements are read back one by one by UNPACK_GET.
   ///
   /// The small tuples are specialized by their exact class: the class fixes the size, so a
   /// mismatch raises the unpacking error immediately instead of falling back to iteration.
@@ -75,6 +78,13 @@ public final class UnpackIntrinsics {
         }
         return sequence;
       }
+      case PyDict<?,?> dict -> {
+        var size = dict.size();
+        if (size != expectedSize) {
+          throw sizeError(size, expectedSize);
+        }
+        return IteratorIntrinsics.$unpackIterator$(sequence);
+      }
       default -> { return IteratorIntrinsics.$unpackIterator$(sequence); }
     }
   }
@@ -110,7 +120,7 @@ public final class UnpackIntrinsics {
   @Intrinsic
   public static void $unpackPostCheck$(Object unpacked, int expectedSize) {
     switch (unpacked) {
-      case PyTuple _, PyList<?> _ -> { }  // size already checked by $unpack$
+      case PyTuple _, PyList<?> _, PyIterator.DictIterator _ -> { }  // size already checked by $unpack$
       default -> {
         if (IteratorIntrinsics.$next$(unpacked) != null) {
           throw tooManyValues(expectedSize);
@@ -276,12 +286,11 @@ public final class UnpackIntrinsics {
 
   // -- errors
 
-  /// The size error of a native sequence: its actual size is known, so the error says which
-  /// side of the expectation failed.
+  /// The size error of a PyTuple, PyList or PyDict.
   private static PyValueError sizeError(int actualSize, int expectedSize) {
     return actualSize < expectedSize ?
         notEnoughValues(expectedSize, actualSize) :
-        tooManyValues(expectedSize);
+        tooManyValues(expectedSize, actualSize);
   }
 
   private static PyValueError notEnoughValues(int expectedSize, int got) {
@@ -294,5 +303,9 @@ public final class UnpackIntrinsics {
 
   private static PyValueError tooManyValues(int expectedSize) {
     return new PyValueError("too many values to unpack (expected " + expectedSize + ")");
+  }
+
+  private static PyValueError tooManyValues(int expectedSize, int got) {
+    return new PyValueError("too many values to unpack (expected " + expectedSize + ", got " + got + ")");
   }
 }

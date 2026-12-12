@@ -2587,11 +2587,11 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
-    public void tooManyValuesRaisesValueErrorWithTheExpectedCount() {
+    public void tooManyValuesRaisesValueErrorWithBothCounts() {
       var e = assertThrows(PyValueError.class, () -> run("a, b = (1, 2, 3)"));
-      assertEquals("too many values to unpack (expected 2)", e.getMessage());
+      assertEquals("too many values to unpack (expected 2, got 3)", e.getMessage());
       var emptyTarget = assertThrows(PyValueError.class, () -> run("() = (1,)"));
-      assertEquals("too many values to unpack (expected 0)", emptyTarget.getMessage());
+      assertEquals("too many values to unpack (expected 0, got 1)", emptyTarget.getMessage());
     }
 
     private static void assertNotUnpackable(String source, String typeName) {
@@ -2694,12 +2694,12 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
-    public void iteratorTooManyValuesCheckConsumesOnlyOneExtraValue() {
-      // a dict iterates its keys through the generic iterator protocol (PyDict is not one of
-      // the exact native classes of the unpacking specialization); the too-many check reads
-      // one extra key and raises, exactly as CPython does
-      var e = assertThrows(PyValueError.class, () -> run("a, b = {1: 'x', 2: 'y', 3: 'z'}"));
+    public void tooManyValuesMessageMatchesCPython() {
+      var e = assertThrows(PyValueError.class, () -> run("a, b = 'xyz'"));
       assertEquals("too many values to unpack (expected 2)", e.getMessage());
+
+      var dictError = assertThrows(PyValueError.class, () -> run("a, b = {1: 'x', 2: 'y', 3: 'z'}"));
+      assertEquals("too many values to unpack (expected 2, got 3)", dictError.getMessage());
 
       // with exactly enough values the unpack succeeds
       assertEquals(3L, eval("a, b = {1: 'x', 2: 'y'}\nr = a + b", "r"));

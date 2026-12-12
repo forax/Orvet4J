@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -65,7 +66,7 @@ public final class UnpackIntrinsicsTest {
 
     var tooManyTuple = assertThrows(
         PyValueError.class, () -> $unpack$(tuple(1L, 2L, 3L), 2));
-    assertEquals("too many values to unpack (expected 2)",
+    assertEquals("too many values to unpack (expected 2, got 3)",
         tooManyTuple.getMessage());
 
     var notEnoughList = assertThrows(
@@ -75,8 +76,39 @@ public final class UnpackIntrinsicsTest {
 
     var tooManyList = assertThrows(
         PyValueError.class, () -> $unpack$(pyList(1L, 2L), 1));
-    assertEquals("too many values to unpack (expected 1)",
+    assertEquals("too many values to unpack (expected 1, got 2)",
         tooManyList.getMessage());
+  }
+
+  @Test
+  public void unpackChecksTheSizeOfADictAndUnpacksItsKeys() {
+    var dict = new PyDict<Object, Object>();
+    dict.put("one", 1L);
+    dict.put("two", 2L);
+
+    var unpacked = $unpack$(dict, 2);
+
+    assertInstanceOf(PyIterator.DictIterator.class, unpacked);
+    assertEquals("one", $unpackGet$(unpacked, 0, 2));
+    assertEquals("two", $unpackGet$(unpacked, 1, 2));
+    assertDoesNotThrow(() -> $unpackPostCheck$(unpacked, 2));
+  }
+
+  @Test
+  public void unpackReportsTheSizeOfADictWithTooFewOrTooManyValues() {
+    var tooFew = new PyDict<Object, Object>();
+    tooFew.put("one", 1L);
+    var tooFewError = assertThrows(PyValueError.class, () -> $unpack$(tooFew, 2));
+    assertEquals("not enough values to unpack (expected 2, got 1)",
+        tooFewError.getMessage());
+
+    var tooMany = new PyDict<Object, Object>();
+    tooMany.put("one", 1L);
+    tooMany.put("two", 2L);
+    tooMany.put("three", 3L);
+    var tooManyError = assertThrows(PyValueError.class, () -> $unpack$(tooMany, 2));
+    assertEquals("too many values to unpack (expected 2, got 3)",
+        tooManyError.getMessage());
   }
 
   @Test
