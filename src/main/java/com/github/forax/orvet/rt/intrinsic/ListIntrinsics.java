@@ -67,7 +67,8 @@ public final class ListIntrinsics {
       case long[] _ -> {
         switch (value) {
           case Long l -> {
-            list.set(position, l);
+            var lValue = (long) l;
+            list.set(position, lValue);
             return PyNone.INSTANCE;
           }
           // Any other value promotes the list to an Object[].
@@ -82,11 +83,12 @@ public final class ListIntrinsics {
           case Double d -> {
             // A NaN never enters a double[]: the generic path promotes the list while
             // preserving the original reference.
-            if (Double.isNaN(d)) {
+            var dValue = (double) d;
+            if (Double.isNaN(dValue)) {
               list.set(position, value);
               return PyNone.INSTANCE;
             }
-            list.set(position, d);
+            list.set(position, dValue);
             return PyNone.INSTANCE;
           }
           default -> {

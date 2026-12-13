@@ -3,6 +3,7 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
+import java.lang.reflect.Array;
 import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -130,10 +131,10 @@ public final class PyList<E> {
   public void set(int index, long value) {
     checkOwner();
     Objects.checkIndex(index, size);
-    switch (elements) {
-      case long[] array -> array[index] = value;
-      default -> throw new IllegalStateException("list is not long-backed");
+    if (!(elements instanceof long[] array)) {
+      throw new IllegalStateException("list is not long-backed");
     }
+    array[index] = value;
   }
 
   /// Raw zero-based Java update of a double. The backing array must already be a
@@ -141,10 +142,10 @@ public final class PyList<E> {
   public void set(int index, double value) {
     checkOwner();
     Objects.checkIndex(index, size);
-    switch (elements) {
-      case double[] array -> array[index] = value;
-      default -> throw new IllegalStateException("list is not double-backed");
+    if (!(elements instanceof double[] array)) {
+      throw new IllegalStateException("list is not double-backed");
     }
+    array[index] = value;
   }
 
   /// Appends one canonical runtime value, promoting the storage to an {@code Object[]}.
@@ -161,17 +162,20 @@ public final class PyList<E> {
   /// initializes one.
   public void append(long value) {
     checkOwner();
-    switch (elements) {
-      case long[] _ -> growLong(size + 1)[size++] = value;
-      case Object[] array -> {
-        if (array.length != 0) {
-          throw new IllegalStateException("list is not long-backed");
-        }
-        elements = new long[newCapacity(size + 1, array.length)];
-        ((long[]) elements)[size++] = value;
-      }
-      default -> throw new IllegalStateException("list is not long-backed");
+    if (Array.getLength(elements) == 0) {
+      var elements = new long[4];
+      elements[0] = value;
+      this.elements = elements;
+      this.size = 1;
+      return;
     }
+    if (!(elements instanceof long[] array)) {
+      throw new IllegalStateException("list is not long-backed");
+    }
+    if (size == array.length) {
+      array = growLong(size + 1);
+    }
+    array[size++] = value;
   }
 
   /// Appends a double, keeping the {@code double} representation.
@@ -180,17 +184,20 @@ public final class PyList<E> {
   /// initializes one. A NaN would break the double representation invariant.
   public void append(double value) {
     checkOwner();
-    switch (elements) {
-      case double[] _ -> growDouble(size + 1)[size++] = value;
-      case Object[] array -> {
-        if (array.length != 0) {
-          throw new IllegalStateException("list is not double-backed");
-        }
-        elements = new double[newCapacity(size + 1, array.length)];
-        ((double[]) elements)[size++] = value;
-      }
-      default -> throw new IllegalStateException("list is not double-backed");
+    if (Array.getLength(elements) == 0) {
+      var elements = new double[4];
+      elements[0] = value;
+      this.elements = elements;
+      this.size = 1;
+      return;
     }
+    if (!(elements instanceof double[] array)) {
+      throw new IllegalStateException("list is not long-backed");
+    }
+    if (size == array.length) {
+      array = growDouble(size + 1);
+    }
+    array[size++] = value;
   }
 
   /// Appends a snapshot of another list's current contents. Safe when {@code other == this}.
@@ -559,7 +566,7 @@ public final class PyList<E> {
   ///
   /// ListIntrinsics reaches the raw storage through {@link RT#backingArray}; the owner check
   /// here keeps the backing array confined to the owner thread.
-  public Object backingArray() {
+  Object backingArray() {
     checkOwner();
     return elements;
   }
