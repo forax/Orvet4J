@@ -321,7 +321,7 @@ public final class ListIntrinsics {
     return false;
   }
 
-  /// Python list[slice]; the result preserves the backing representation of the source list.
+  /// Python `list[slice]`; the result preserves the backing representation of the source list.
   @Intrinsic
   @SuppressWarnings("unchecked")
   public static <E> PyList<E> $slice$(PyList<E> list, PySlice slice) {
