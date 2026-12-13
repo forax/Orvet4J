@@ -83,15 +83,6 @@ public final class DictIntrinsics {
         var current = dict.get(key);
         return current != null && ComparisonIntrinsics.$sameOrEq$(current, value);
       }
-      case PyList<?> list -> {
-        if (list.size() != 2) {
-          return false;
-        }
-        var key = list.get(0);
-        var value = list.get(1);
-        var current = dict.get(key);
-        return current != null && ComparisonIntrinsics.$sameOrEq$(current, value);
-      }
       default -> { return false; }
     }
   }
