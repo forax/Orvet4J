@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
@@ -83,6 +84,12 @@ public final class ComparisonIntrinsics {
       case PyDict<?,?> l -> {
         switch (right) {
           case PyDict<?,?> r -> { return DictIntrinsics.equals(l, r); }
+          default -> { return equalsGeneric(left, right); }
+        }
+      }
+      case PyDictView l -> {
+        switch (right) {
+          case PyDictView r -> { return DictIntrinsics.equals(l, r); }
           default -> { return equalsGeneric(left, right); }
         }
       }

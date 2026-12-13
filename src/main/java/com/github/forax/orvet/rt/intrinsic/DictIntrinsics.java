@@ -339,6 +339,37 @@ public final class DictIntrinsics {
     return true;
   }
 
+  /// Dictionary view equality helper called by the generic equality intrinsic.
+  ///
+  /// Like CPython, `dict_keys` and `dict_items` are set-like: two of them (of any of those two
+  /// kinds) are equal when they have the same size and every element of one is contained in the
+  /// other. `dict_values` is not set-like and compares by identity only.
+  public static boolean equals(PyDictView left, PyDictView right) {
+    if (left == right) {
+      return true;
+    }
+    if (left.kind() == PyDictView.Kind.VALUES || right.kind() == PyDictView.Kind.VALUES) {
+      return false;
+    }
+    if (left.size() != right.size()) {
+      return false;
+    }
+
+    var dict = left.dict();
+    var items = left.kind() == PyDictView.Kind.ITEMS;
+    for (var i = 0; i < dict.entryCount(); i++) {
+      if (!dict.isLive(i)) {
+        continue;
+      }
+      var key = dict.keyAt(i);
+      Object element = items ? new PyTuple.PyTuple2(key, dict.valueAt(i)) : key;
+      if (!$in$(right, element)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static PyKeyError missingKey(Object key) {
     return new PyKeyError(StringIntrinsics.$repr$(key));
   }
