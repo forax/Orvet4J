@@ -86,11 +86,11 @@ public final class PyDict<K,V> {
     return table[findSlot(key, hash)] > 0;
   }
 
-  public boolean containsValue(Object item) {
-    Objects.requireNonNull(item);
+  public boolean containsValue(Object value) {
+    Objects.requireNonNull(value);
     checkOwner();
     for (var i = 0; i < entryCount; i++) {
-      if (keys[i] != null && ComparisonIntrinsics.$sameOrEq$(values[i], item)) {
+      if (keys[i] != null && ComparisonIntrinsics.$sameOrEq$(values[i], value)) {
         return true;
       }
     }
