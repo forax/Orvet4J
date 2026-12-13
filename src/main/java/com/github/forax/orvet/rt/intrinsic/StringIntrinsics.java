@@ -490,7 +490,7 @@ public final class StringIntrinsics {
       case ITEMS -> "dict_items";
     };
     if (!enterRepr(view)) {
-      return name + "([...])";
+      return "...";
     }
     try {
       var dict = view.dict();
