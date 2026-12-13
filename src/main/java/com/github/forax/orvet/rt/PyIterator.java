@@ -118,7 +118,7 @@ public sealed interface PyIterator {
     }
   }
 
-  /// Iterator over dictionary keys or views. Value replacement is allowed; key-set changes fail.
+  /// Iterator over dictionary keys, values or items. Value replacement is allowed; key-set changes fail.
   final class DictViewIterator implements PyIterator {
     private final PyDict<?,?> dict;
     private final PyDictView.Kind kind;
