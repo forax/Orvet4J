@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
@@ -47,6 +48,13 @@ public final class HashingIntrinsics {
       case PyTuple tuple -> { return hashTuple(tuple); }
       case PyList<?> _ -> throw unhashable("list");
       case PyDict<?,?> _ -> throw unhashable("dict");
+      case PyDictView view -> {
+        return switch (view.kind()) {
+          case KEYS -> throw unhashable("dict_keys");
+          case ITEMS -> throw unhashable("dict_items");
+          case VALUES -> hashIdentity(view);
+        };
+      }
       case PyRange range -> { return hashTuple(RangeIntrinsics.canonicalTuple(range)); }
       case PySlice slice -> { return hashTuple(slice.asTuple()); }
       case PyNone _, PyType _, PyFunction _ -> { return hashIdentity(value); }
