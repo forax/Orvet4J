@@ -34,5 +34,26 @@ public final class PyDictView {
   public boolean isEmpty() {
     return dict.isEmpty();
   }
+
+  // Java methods
+
+  @Override
+  public boolean equals(Object obj) {
+    return obj instanceof PyDictView view && view.dict.equals(dict) && view.kind == kind;
+  }
+
+  @Override
+  public int hashCode() {
+    return dict.hashCode() ^ kind.ordinal();
+  }
+
+  @Override
+  public String toString() {
+    return "PyDictView" + switch (kind) {
+      case KEYS -> dict.asJavaMap().keySet().toString();
+      case VALUES -> dict.asJavaMap().values().toString();
+      case ITEMS -> dict.asJavaMap().entrySet().toString();
+    };
+  }
 }
 
