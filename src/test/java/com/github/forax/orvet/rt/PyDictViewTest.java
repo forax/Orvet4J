@@ -182,4 +182,42 @@ public final class PyDictViewTest {
     assertEquals(1L, target.get(values));
     assertNull(target.get(DictIntrinsics._values_(dict)));  // different object, not equal
   }
+
+  @Test
+  public void emptyViewsOfDifferentSetLikeKindsAreEqual() {
+    var emptyDict = new PyDict<String, Object>();
+
+    // like CPython, two empty set-like views are equal even across kinds
+    assertTrue(ComparisonIntrinsics.$eq$(DictIntrinsics._keys_(emptyDict), DictIntrinsics._items_(emptyDict)));
+    assertFalse(ComparisonIntrinsics.$eq$(DictIntrinsics._keys_(emptyDict), DictIntrinsics._values_(emptyDict)));
+    assertTrue(ComparisonIntrinsics.$ne$(DictIntrinsics._keys_(emptyDict), DictIntrinsics._values_(emptyDict)));
+  }
+
+  @Test
+  public void equalContentsFromDifferentDictsAreEqual() {
+    var dict = dictOf("a", 1L, "b", 2L);
+    var sameContents = dictOf("b", 2L, "a", 1L);
+
+    assertTrue(ComparisonIntrinsics.$eq$(DictIntrinsics._items_(dict), DictIntrinsics._items_(sameContents)));
+    assertTrue(ComparisonIntrinsics.$eq$(DictIntrinsics._keys_(dict), DictIntrinsics._keys_(sameContents)));
+    // the reverse direction, items view on the left
+    assertFalse(ComparisonIntrinsics.$eq$(DictIntrinsics._items_(dict), DictIntrinsics._keys_(sameContents)));
+    assertTrue(ComparisonIntrinsics.$ne$(DictIntrinsics._items_(dict), DictIntrinsics._keys_(sameContents)));
+  }
+
+  @Test
+  public void equalityIgnoresDeletedEntries() {
+    var dict = new PyDict<String, Object>();
+    dict.put("a", 1L);
+    dict.put("b", 2L);
+    dict.put("c", 3L);
+    dict.remove("b");  // leaves a tombstone between two live entries
+
+    assertTrue(ComparisonIntrinsics.$eq$(DictIntrinsics._keys_(dict),
+        DictIntrinsics._keys_(dictOf("a", 1L, "c", 3L))));
+    assertTrue(ComparisonIntrinsics.$eq$(DictIntrinsics._items_(dict),
+        DictIntrinsics._items_(dictOf("c", 3L, "a", 1L))));
+    assertFalse(ComparisonIntrinsics.$eq$(DictIntrinsics._keys_(dict),
+        DictIntrinsics._keys_(dictOf("a", 1L, "b", 2L))));
+  }
 }
