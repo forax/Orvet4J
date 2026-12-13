@@ -11,9 +11,9 @@ import java.io.IOException;
 //-0.169075164
 //-0.169059907
 //
-//real	11m26.531s
-//user	11m31.809s
-//sys	0m1.322s
+//real	0m33.731s
+//user	0m39.167s
+//sys	0m1.541s
 //
 //time python3 src/main/resources/com/github/forax/orvet/perf/nbody.py 50000000
 //-0.169075164
