@@ -249,6 +249,9 @@ final class ForeignPythonRuntime {
   private final EnumMap<OpKind, PyCallable> operators ;
   private PyObject operatorModule;
 
+  // Overridden module
+  private PyForeignObject mathModule;
+
   /// Deferred reference management: the weak references whose [PyForeignObject] wrapper has
   /// become unreachable are drained (and their Python reference closed) during owner-thread
   /// operations. The entry holds the JEP object strongly, so it stays closeable until drained.
@@ -602,12 +605,23 @@ final class ForeignPythonRuntime {
     checkOwnerThread();
     drainReferences();
     Objects.requireNonNull(moduleName);
+
+    if (moduleName.equals("math") && mathModule != null) {
+      return mathModule;
+    }
+
+    final PyObject module;
     try {
-      var module = callable(CallableKind.IMPORT).callAs(PyObject.class, moduleName);
-      return wrap(module);
+      module = callable(CallableKind.IMPORT).callAs(PyObject.class, moduleName);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
+
+    var foreign = wrap(module);
+    if (moduleName.equals("math")) {
+      mathModule = foreign;
+    }
+    return foreign;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -829,9 +843,18 @@ final class ForeignPythonRuntime {
 
   /// Python attribute lookup on a foreign object, performed by the `getattr` builtin.
   public Object getAttribute(PyForeignObject receiver, String name) {
-    checkOwnerThread();
-    drainReferences();
     Objects.requireNonNull(name);
+    checkOwnerThread();
+
+    // Selected math attributes are native Orvet values; do not cross the Jep boundary.
+    if (receiver == mathModule) {
+      var attribute = MathSupport.attribute(name);
+      if (attribute != null) {
+        return attribute;
+      }
+    }
+
+    drainReferences();
     return invoke(callable(CallableKind.GETATTR), receiver, name);
   }
 

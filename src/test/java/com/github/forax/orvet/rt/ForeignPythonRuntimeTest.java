@@ -130,6 +130,61 @@ public final class ForeignPythonRuntimeTest {
         "each execution imports the module in its own interpreter, so the module state is not shared");
   }
 
+
+  @Test
+  public void selectedMathFunctionsAreNativeAndRemainCallableAfterExecution() {
+    var context = run("""
+        import math
+        sin = math.sin
+        tan = math.tan
+        asin = math.asin
+        acosh = math.acosh
+        atan2 = math.atan2
+        sqrt = math.sqrt
+        log = math.log
+        hypot = math.hypot
+        frexp = math.frexp
+        modf = math.modf
+        pi = math.pi
+        """);
+
+    // Engine.run() has already closed CPython here. These functions are ordinary native
+    // PyFunctions and therefore no longer depend on the imported module or its interpreter.
+    assertEquals(StrictMath.PI, context.getGlobal("pi"));
+    assertEquals(StrictMath.sin(0.5d), ((PyFunction) context.getGlobal("sin")).call(0.5d));
+    assertEquals(StrictMath.sin(1.0d), ((PyFunction) context.getGlobal("sin")).call(1L));
+    assertEquals(StrictMath.tan(0.5d), ((PyFunction) context.getGlobal("tan")).call(0.5d));
+    assertEquals(StrictMath.asin(0.5d), ((PyFunction) context.getGlobal("asin")).call(0.5d));
+    assertEquals(0.0d, ((PyFunction) context.getGlobal("acosh")).call(1.0d));
+    assertEquals(StrictMath.atan2(3.0d, 4.0d),
+        ((PyFunction) context.getGlobal("atan2")).call(3.0d, 4.0d));
+    assertEquals(9.0d, ((PyFunction) context.getGlobal("sqrt")).call(81.0d));
+    assertEquals(3.0d, ((PyFunction) context.getGlobal("log")).call(8.0d, 2.0d));
+    assertEquals(13.0d, ((PyFunction) context.getGlobal("hypot")).call(3.0d, 4.0d, 12.0d));
+
+    var frexp = (PyTuple) ((PyFunction) context.getGlobal("frexp")).call(8.0d);
+    assertEquals(0.5d, frexp.get(0));
+    assertEquals(4L, frexp.get(1));
+    var modf = (PyTuple) ((PyFunction) context.getGlobal("modf")).call(3.25d);
+    assertEquals(0.25d, modf.get(0));
+    assertEquals(3.0d, modf.get(1));
+  }
+
+  @Test
+  public void mathIntrinsicsUseSlowConversionForBigIntegersAndForeignFloatObjects() {
+    var context = new ModuleContext();
+    runInScope(context, """
+        import math
+        import protocol
+        sin = math.sin
+        probe = protocol.Probe(1)
+        """, () -> {
+      var sin = (PyFunction) context.getGlobal("sin");
+      assertEquals(StrictMath.sin(1.0d), sin.call(BigInteger.ONE));
+      assertEquals(StrictMath.sin(1.0d), sin.call(context.getGlobal("probe")));
+    });
+  }
+
   @Test
   public void runFromAnotherThreadUsesItsOwnOwnerThread() throws Exception {
     var result = new AtomicLong(-1);
