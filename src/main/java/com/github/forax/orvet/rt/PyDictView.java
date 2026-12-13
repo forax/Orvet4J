@@ -39,7 +39,7 @@ public final class PyDictView {
 
   @Override
   public boolean equals(Object obj) {
-    return obj instanceof PyDictView view && view.dict.equals(dict) && view.kind == kind;
+    return obj instanceof PyDictView view && view.kind == kind && view.dict.equals(dict);
   }
 
   @Override
