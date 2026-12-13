@@ -56,6 +56,9 @@ final class Builtins {
           variadic("tuple"),
           variadic("list"),
           fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
+          fixed("dict_keys", 0),
+          fixed("dict_values", 0),
+          fixed("dict_items", 0),
           variadic("range"),
           variadic("slice"),
           fixed("NoneType", 0),
@@ -210,7 +213,8 @@ final class Builtins {
     var types = PyType.ALL;  // force initialization
     for(var type : types) {
       switch (type) {
-        case NONE_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD -> { continue; }  // those are not builtins
+        case NONE_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD,
+             DICT_KEYS, DICT_VALUES, DICT_ITEMS -> { continue; }  // not exposed as builtins
       }
       builtins.put(type.function().name(), type);
     }

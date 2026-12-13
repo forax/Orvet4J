@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
@@ -230,6 +231,7 @@ public final class StringIntrinsics {
       case PyTuple t -> { return tupleRepr(t); }
       case PyList<?> list -> { return listRepr(list); }
       case PyDict<?,?> dict -> { return dictRepr(dict); }
+      case PyDictView view -> { return dictViewRepr(view); }
       case PyFunction f -> { return functionRepr(f); }
       case PyRange r -> { return rangeRepr(r); }
       case PySlice s -> { return s.toString(); }
@@ -246,6 +248,7 @@ public final class StringIntrinsics {
       case PyTuple t -> { return tupleRepr(t); }
       case PyList<?> list -> { return listRepr(list); }
       case PyDict<?,?> dict -> { return dictRepr(dict); }
+      case PyDictView view -> { return dictViewRepr(view); }
       case Boolean b -> { return b ? "True" : "False"; }
       case Long l -> { return Long.toString(l); }
       case BigInteger b -> { return intString(b); }
@@ -477,6 +480,41 @@ public final class StringIntrinsics {
       return builder.append('}').toString();
     } finally {
       leaveRepr(dict);
+    }
+  }
+
+  private static String dictViewRepr(PyDictView view) {
+    var name = switch (view.kind()) {
+      case KEYS -> "dict_keys";
+      case VALUES -> "dict_values";
+      case ITEMS -> "dict_items";
+    };
+    if (!enterRepr(view)) {
+      return name + "([...])";
+    }
+    try {
+      var dict = view.dict();
+      var builder = new StringBuilder(name).append("([");
+      var first = true;
+      for (var i = 0; i < dict.entryCount(); i++) {
+        if (!dict.isLive(i)) {
+          continue;
+        }
+        if (!first) {
+          builder.append(", ");
+        }
+        first = false;
+        var key = dict.keyAt(i);
+        var value = dict.valueAt(i);
+        switch (view.kind()) {
+          case KEYS -> builder.append($repr$(key));
+          case VALUES -> builder.append($repr$(value));
+          case ITEMS -> builder.append(tupleRepr(new PyTuple.PyTuple2(key, value)));
+        }
+      }
+      return builder.append("])").toString();
+    } finally {
+      leaveRepr(view);
     }
   }
 

@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
@@ -40,6 +41,13 @@ public final class TypeIntrinsics {
       case PyTuple _ -> { return PyType.TUPLE; }
       case PyList<?> _ -> { return PyType.LIST; }
       case PyDict<?, ?> _ -> { return PyType.DICT; }
+      case PyDictView view -> {
+        return switch (view.kind()) {
+          case KEYS -> PyType.DICT_KEYS;
+          case VALUES -> PyType.DICT_VALUES;
+          case ITEMS -> PyType.DICT_ITEMS;
+        };
+      }
       case PyRange _ -> { return PyType.RANGE; }
       case PySlice _ -> { return PyType.SLICE; }
       case PyType _ -> { return PyType.TYPE; }

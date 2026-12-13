@@ -62,6 +62,8 @@ public sealed interface PyIterator {
   }
 
   /// Key iterator. Value replacement is allowed; size changes and detected key-set changes fail.
+  /// This is the same code as [DictViewIterator] but it has to be a separate class
+  /// for [com.github.forax.orvet.rt.intrinsic.UnpackIntrinsics#$unpackPostCheck$] .
   final class DictIterator implements PyIterator {
     private final PyDict<?,?> dict;
     private final int expectedSize;
@@ -104,6 +106,68 @@ public sealed interface PyIterator {
         }
         remaining--;
         return key;
+      }
+
+      exhausted = true;
+      return null;
+    }
+
+    private Object fail(String message) {
+      failure = message;
+      throw new PyRuntimeError(message);
+    }
+  }
+
+  /// Iterator over dictionary keys or views. Value replacement is allowed; key-set changes fail.
+  final class DictViewIterator implements PyIterator {
+    private final PyDict<?,?> dict;
+    private final PyDictView.Kind kind;
+    private final int expectedSize;
+    private final long expectedLayoutVersion;
+    private int position;
+    private int remaining;
+    private String failure;
+    private boolean exhausted;
+
+    public DictViewIterator(PyDict<?,?> dict, PyDictView.Kind kind) {
+      this.dict = dict;
+      this.kind = kind;
+      this.expectedLayoutVersion = dict.layoutVersion();
+      var expectedSize = dict.size();
+      this.expectedSize = expectedSize;
+      this.remaining = expectedSize;
+      super();
+    }
+
+    public Object next() {
+      if (failure != null) {
+        throw new PyRuntimeError(failure);
+      }
+      if (exhausted) {
+        return null;
+      }
+      if (dict.size() != expectedSize) {
+        return fail("dictionary changed size during iteration");
+      }
+      if (dict.layoutVersion() != expectedLayoutVersion) {
+        return fail("dictionary keys changed during iteration");
+      }
+
+      while (position < dict.entryCount()) {
+        var entry = position++;
+        var key = dict.keyAt(entry);
+        if (key == null) {
+          continue;
+        }
+        if (remaining == 0) {
+          return fail("dictionary keys changed during iteration");
+        }
+        remaining--;
+        return switch (kind) {
+          case KEYS -> key;
+          case VALUES -> dict.valueAt(entry);
+          case ITEMS -> new PyTuple.PyTuple2(key, dict.valueAt(entry));
+        };
       }
 
       exhausted = true;

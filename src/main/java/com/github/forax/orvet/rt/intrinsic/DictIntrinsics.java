@@ -1,8 +1,11 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
+import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyNone;
+import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyKeyError;
@@ -22,13 +25,13 @@ public final class DictIntrinsics {
     return new PyDict<>();
   }
 
-  /** Python {@code len(dict)}. */
+  /// Python `len(dict)`.
   @Intrinsic
   public static long $size$(PyDict<?,?> dict) {
     return dict.size();
   }
 
-  /** Python {@code dict[key]}.*/
+  /// Python `dict[key]`.
   @Intrinsic
   public static <V> V $get$(PyDict<?,? extends V> dict, Object key) {
     var value = dict.get(key);
@@ -38,14 +41,14 @@ public final class DictIntrinsics {
     return value;
   }
 
-  /** Python {@code dict[key] = value}; returns Python None. */
+  /// Python `dict[key] = value`; returns Python None.
   @Intrinsic
   public static <V> Object $set$(PyDict<Object,? super V> dict, Object key, V value) {
     dict.put(key, value);
     return PyNone.INSTANCE;
   }
 
-  /** Python {@code del dict[key]}; returns Python None. */
+  /// Python `del dict[key]`; returns Python None.
   @Intrinsic
   public static Object $delete$(PyDict<Object,?> dict, Object key) {
     var value = dict.remove(key);
@@ -55,10 +58,42 @@ public final class DictIntrinsics {
     return PyNone.INSTANCE;
   }
 
-  /** Python membership helper used by {@code ContainmentIntrinsics.$in$}. */
+  /// Python membership helper used by `ContainmentIntrinsics.$in$`.
   @Intrinsic
   public static boolean $in$(PyDict<?,?> dict, Object key) {
     return dict.containsKey(key);
+  }
+
+  /// Membership in a dictionary view.
+  @Intrinsic
+  public static boolean $in$(PyDictView view, Object item) {
+    var dict = view.dict();
+    return switch (view.kind()) {
+      case KEYS -> dict.containsKey(item);
+      case VALUES -> dict.containsValue(item);
+      case ITEMS -> containsItem(dict, item);
+    };
+  }
+
+  private static boolean containsItem(PyDict<?, ?> dict, Object item) {
+    switch(item) {
+      case PyTuple.PyTuple2 tuple -> {
+        var key = TupleIntrinsics.$get$(tuple, 0);
+        var value = TupleIntrinsics.$get$(tuple, 1);
+        var current = dict.get(key);
+        return current != null && ComparisonIntrinsics.$sameOrEq$(current, value);
+      }
+      case PyList<?> list -> {
+        if (list.size() != 2) {
+          return false;
+        }
+        var key = list.get(0);
+        var value = list.get(1);
+        var current = dict.get(key);
+        return current != null && ComparisonIntrinsics.$sameOrEq$(current, value);
+      }
+      default -> { return false; }
+    }
   }
 
 
@@ -98,6 +133,9 @@ public final class DictIntrinsics {
         Map.entry("popitem", method("popitem", "self")),
         Map.entry("setdefault", method("setdefault", 0,
             new Object[] { PyNone.INSTANCE }, "self", "key", "default")),
+        Map.entry("keys", method("keys", "self")),
+        Map.entry("values", method("values", "self")),
+        Map.entry("items", method("items", "self")),
         Map.entry("update", method("update", 0,
             new Object[] { new PyDict<>() }, "self", "other"))
     );
@@ -147,6 +185,14 @@ public final class DictIntrinsics {
     Objects.requireNonNull(defaultValue);
     var value = dict.get(key);
     return value == null ? defaultValue : value;
+  }
+
+  public static Object _items_(PyDict<?, ?> dict) {
+    return new PyDictView(dict, PyDictView.Kind.ITEMS);
+  }
+
+  public static Object _keys_(PyDict<?, ?> dict) {
+    return new PyDictView(dict, PyDictView.Kind.KEYS);
   }
 
   public static Object _pop_(PyDict<?,?> dict, Object key) {
@@ -208,6 +254,10 @@ public final class DictIntrinsics {
     Objects.requireNonNull(other);
     updateFrom(dict, other);
     return PyNone.INSTANCE;
+  }
+
+  public static Object _values_(PyDict<?, ?> dict) {
+    return new PyDictView(dict, PyDictView.Kind.VALUES);
   }
 
 

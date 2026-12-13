@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
@@ -22,10 +23,11 @@ public final class ItemIntrinsics {
   @Intrinsic
   public static long $len$(Object value) {
     switch (value) {
-      case String string -> { return (long) string.codePointCount(0, string.length()); }
+      case String string -> { return string.codePointCount(0, string.length()); }
       case PyTuple tuple -> { return TupleIntrinsics.$size$(tuple); }
-      case PyList<?> list -> { return (long) list.size(); }
+      case PyList<?> list -> { return list.size(); }
       case PyDict<?,?> dictionary -> { return DictIntrinsics.$size$(dictionary); }
+      case PyDictView view -> { return view.size(); }
       case PyRange range -> { return RangeIntrinsics.$size$(range); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.length(foreign); }
       default -> throw typeError("object of type '" + typeName(value) + "' has no len()");

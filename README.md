@@ -115,8 +115,7 @@ The following methods are supported:
   and `zfill`.
 - `list`: `append`, `clear`, `copy`, `count`, `extend`, `index`, `insert`, `pop`, `remove`,
   `reverse` and `sort`.
-- `dict`: `clear`, `copy`, `fromkeys`, `get`, `pop`, `popitem`, `setdefault` and `update`.
-
+- `dict`: `clear`, `copy`, `fromkeys`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update` and `values`.
 Methods not listed above, attribute reads on Orvet-native values, and attribute writes remain unsupported.
 Attribute reads on foreign Python objects are supported through the CPython integration described below.
 

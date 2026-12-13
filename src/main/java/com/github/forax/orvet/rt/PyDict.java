@@ -86,6 +86,17 @@ public final class PyDict<K,V> {
     return table[findSlot(key, hash)] > 0;
   }
 
+  public boolean containsValue(Object item) {
+    Objects.requireNonNull(item);
+    checkOwner();
+    for (var i = 0; i < entryCount; i++) {
+      if (keys[i] != null && ComparisonIntrinsics.$sameOrEq$(values[i], item)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Inserts or replaces a key. Returns the previous value, or `null` when this was a new
   /// key. Replacing an equal key keeps the originally inserted key object and its position.
   public V put(K key, V value) {
