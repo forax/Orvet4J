@@ -192,7 +192,7 @@ public final class PyList<E> {
       return;
     }
     if (!(elements instanceof double[] array)) {
-      throw new IllegalStateException("list is not long-backed");
+      throw new IllegalStateException("list is not double-backed");
     }
     if (size == array.length) {
       array = growDouble(size + 1);
