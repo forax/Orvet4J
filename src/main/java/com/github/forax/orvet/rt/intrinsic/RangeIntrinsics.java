@@ -141,13 +141,6 @@ public final class RangeIntrinsics {
     }
   }
 
-  public static PyIterator iterator(PyRange range) {
-    return switch (range) {
-      case PyRangeSmall r -> new PyIterator.SmallRangeIterator(r);
-      case PyRangeBig r -> new PyIterator.BigRangeIterator(r);
-    };
-  }
-
   /// Equality compares the sequences, not the arguments: range(0) == range(1, 1), range(0, 3, 5) == range(0, 1).
   public static boolean sameSequence(PyRange left, PyRange right) {
     if (left == right) {
