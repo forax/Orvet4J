@@ -39,6 +39,7 @@ public final class ItemIntrinsics {
     switch (container) {
       case PyList<?> list -> {
         switch (index) {
+          case Long longIndex -> { return ListIntrinsics.$get$(list, longIndex); }
           case PySlice slice -> { return ListIntrinsics.$slice$(list, slice); }
           default -> { return ListIntrinsics.$get$(list, $toIndex$(index, "list")); }
         }
@@ -46,6 +47,7 @@ public final class ItemIntrinsics {
       case PyDict<?, ?> dict -> { return DictIntrinsics.$get$(dict, index); }
       case PyTuple tuple -> {
         switch (index) {
+          case Long longIndex -> { return TupleIntrinsics.$get$(tuple, longIndex); }
           case PySlice slice -> { return TupleIntrinsics.$slice$(tuple, slice); }
           default -> { return TupleIntrinsics.$get$(tuple, $toIndex$(index, "tuple")); }
         }
@@ -70,6 +72,7 @@ public final class ItemIntrinsics {
     switch (container) {
       case PyList<?> list  -> {
         switch (index) {
+          case Long longIndex -> { return ListIntrinsics.$set$((PyList<Object>) list, longIndex, value); }
           case PySlice slice -> { return ListIntrinsics.$setSlice$((PyList<Object>) list, slice, value); }
           default -> { return ListIntrinsics.$set$((PyList<Object>) list, $toIndex$(index, "list"), value); }
         }
