@@ -628,7 +628,8 @@ public final class StringIntrinsicsTest {
 
       assertThrows(PyUnconvertibleError.class, () -> $repr$(list));
 
-      list.set(1, 42L);
+      Object value = 42L;
+      list.set(1, value);
 
       assertEquals("[[...], 42]", $repr$(list));
     }
@@ -654,7 +655,8 @@ public final class StringIntrinsicsTest {
 
       assertThrows(PyValueError.class, () -> $repr$(list));
 
-      list.set(1, 1L);
+      Object one = 1L;
+      list.set(1, one);
 
       assertEquals("[[...], 1]", $repr$(list));
     }

@@ -956,13 +956,14 @@ public final class BytecodeGenerator {
       }
     }
 
-    /// Create a fresh list, then insert its items from left to right.
+    /// Create a fresh list, then insert its items from left to right, letting $append$ select
+    /// the backing-array representation of the list from the values.
     private void listDisplay(Expr.ListDisplay display) {
       mv.visitMethodInsn(INVOKESTATIC, LIST, "newList", "()L" + PY_LIST + ";", false);
       for (var element : display.elements()) {
         mv.visitInsn(DUP);
         expr(element);
-        mv.visitMethodInsn(INVOKEVIRTUAL, PY_LIST, "append", "(" + O + ")V", false);
+        mv.visitMethodInsn(INVOKESTATIC, LIST, "$append$", "(L" + PY_LIST + ";" + O + ")V", false);
       }
     }
 

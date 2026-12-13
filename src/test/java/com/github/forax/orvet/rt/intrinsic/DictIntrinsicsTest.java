@@ -317,7 +317,8 @@ public final class DictIntrinsicsTest {
       var extractedList = (PyList<?>) copy.get("k");
       assertSame(list, extractedList);
 
-      list.append(2L);
+      Object two = 2L;
+      list.append(two);
       assertEquals(2, extractedList.size());
     }
 

@@ -17,8 +17,8 @@ public final class PyListTest {
     @Test
     public void newListsAreEmpty() {
       var empty = new PyList<Object>();
-      var zeroCapacity = new PyList<Object>(0);
-      var initialCapacity = new PyList<Object>(8);
+      var zeroCapacity = PyList.withCapacity(Object.class, 0);
+      var initialCapacity = PyList.withCapacity(Object.class, 8);
 
       for (var list : List.of(empty, zeroCapacity, initialCapacity)) {
         assertEquals(0, list.size());
@@ -30,13 +30,13 @@ public final class PyListTest {
     @Test
     public void negativeInitialCapacityIsRejected() {
       assertThrows(IllegalArgumentException.class,
-          () -> new PyList<Object>(-1));
+          () -> PyList.withCapacity(Object.class, -1));
     }
 
     @Test
     public void excessiveInitialCapacityIsRejected() {
       assertThrows(UnimplementedFeatureError.class,
-          () -> new PyList<Object>(Integer.MAX_VALUE));
+          () -> PyList.withCapacity(Object.class, Integer.MAX_VALUE));
     }
 
     @Test
@@ -78,7 +78,8 @@ public final class PyListTest {
       Long[] input = {1L};
       var list = new PyList<Number>(input);
 
-      list.append(2.5d);
+      Double value = 2.5d;
+      list.append(value);
 
       assertArrayEquals(new Object[]{1L, 2.5d}, list.toArray());
     }
@@ -87,7 +88,7 @@ public final class PyListTest {
 
     @Test
     public void appendAddsElementsAndGrowsTheList() {
-      var list = new PyList<Object>(0);
+      var list = new PyList<Object>();
 
       for (long i = 0; i < 1_000; i++) {
         list.append(i);
@@ -490,6 +491,213 @@ public final class PyListTest {
       assertArrayEquals(
           new Object[]{"a", "b"},
           list.toArray());
+    }
+  }
+
+
+  // -- specialized backing array storage
+  @Nested
+  public final class Storage {
+
+    @Test
+    public void newListsUseTheSharedEmptyArray() {
+      assertSame(RT.backingArray(new PyList<Object>()), RT.backingArray(new PyList<Object>()));
+    }
+
+    @Test
+    public void appendingALongSelectsALongBackingArray() {
+      var list = new PyList<Object>();
+
+      list.append(42L);
+
+      assertInstanceOf(long[].class, RT.backingArray(list));
+      assertEquals(42L, list.get(0));
+    }
+
+    @Test
+    public void appendingAFiniteDoubleSelectsADoubleBackingArray() {
+      var list = new PyList<Object>();
+
+      list.append(0.5d);
+
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(0.5d, list.get(0));
+    }
+
+    @Test
+    public void appendingAnotherTypeSelectsAnObjectBackingArray() {
+      var list = new PyList<Object>();
+
+      list.append("value");
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertEquals("value", list.get(0));
+    }
+
+    @Test
+    public void primitiveArraysGrowWithoutChangingRepresentation() {
+      var list = new PyList<Object>();
+
+      for (long i = 0; i < 1_000; i++) {
+        list.append(i);
+      }
+
+      assertInstanceOf(long[].class, RT.backingArray(list));
+      assertEquals(1_000, list.size());
+      for (long i = 0; i < 1_000; i++) {
+        assertEquals(i, list.get((int) i));
+      }
+
+      var doubles = new PyList<Object>();
+      for (var i = 0; i < 1_000; i++) {
+        doubles.append(i / 4.0d);
+      }
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertEquals(1_000, doubles.size());
+      assertEquals(0.0d, doubles.get(0));
+      assertEquals(999 / 4.0d, doubles.get(999));
+    }
+
+    @Test
+    public void incompatibleGenericAppendsPromoteToObjectArray() {
+      var list = new PyList<Object>();
+      list.append(1L);
+      list.append(2L);
+      assertInstanceOf(long[].class, RT.backingArray(list));
+
+      list.append("promoted");
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1L, 2L, "promoted"}, list.toArray());
+
+      // an Object[] is never specialized back to a primitive array
+      Object three = 3L;
+      list.append(three);
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1L, 2L, "promoted", 3L}, list.toArray());
+    }
+
+    @Test
+    public void primitiveSetAndInsertWork() {
+      var list = new PyList<Object>();
+      list.append(1L);
+      list.append(3L);
+
+      list.set(1, 2L);
+      list.insert(0, 0L);
+      list.insert(3, 10L);
+
+      assertInstanceOf(long[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{0L, 1L, 2L, 10L}, list.toArray());
+
+      var doubles = new PyList<Object>();
+      doubles.append(1.5d);
+      doubles.set(0, 2.5d);
+      doubles.insert(0, 0.5d);
+
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{0.5d, 2.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void primitiveOperationsRejectAnIncompatibleRepresentation() {
+      var longs = new PyList<Object>();
+      longs.append(1L);
+      var doubles = new PyList<Object>();
+      doubles.append(1.5d);
+      var objects = new PyList<Object>();
+      objects.append("value");
+
+      // the primitive operations must not silently convert an incompatible backing array
+      assertThrows(IllegalStateException.class, () -> longs.append(1.5d));
+      assertThrows(IllegalStateException.class, () -> longs.set(0, 1.5d));
+      assertThrows(IllegalStateException.class, () -> longs.insert(0, 1.5d));
+      assertThrows(IllegalStateException.class, () -> doubles.append(1L));
+      assertThrows(IllegalStateException.class, () -> doubles.set(0, 1L));
+      assertThrows(IllegalStateException.class, () -> objects.append(1L));
+      assertThrows(IllegalStateException.class, () -> objects.append(1.5d));
+      assertThrows(IllegalStateException.class, () -> objects.set(0, 1L));
+      assertThrows(IllegalStateException.class, () -> objects.insert(0, 1L));
+
+      assertArrayEquals(new Object[]{1L}, longs.toArray());
+      assertArrayEquals(new Object[]{1.5d}, doubles.toArray());
+      assertArrayEquals(new Object[]{"value"}, objects.toArray());
+    }
+
+    @Test
+    public void removingTheFinalElementResetsToTheEmptyArray() {
+      var list = new PyList<Object>();
+      list.append(1L);
+
+      list.removeLast();
+
+      assertSame(RT.backingArray(new PyList<Object>()), RT.backingArray(list));
+
+      var doubles = new PyList<Object>();
+      doubles.append(1.5d);
+      doubles.remove(0);
+
+      assertSame(RT.backingArray(new PyList<Object>()), RT.backingArray(doubles));
+    }
+
+    @Test
+    public void clearingAllowsSpecializationAgain() {
+      var list = new PyList<Object>();
+      list.append("value");
+      list.clear();
+
+      list.append(1L);
+      assertInstanceOf(long[].class, RT.backingArray(list));
+
+      list.clear();
+      list.append(1.5d);
+      assertInstanceOf(double[].class, RT.backingArray(list));
+    }
+
+    @Test
+    public void withCapacityAllocatesTheRequestedRepresentation() {
+      assertInstanceOf(long[].class, RT.backingArray(PyList.withCapacity(long.class, 8)));
+      assertInstanceOf(double[].class, RT.backingArray(PyList.withCapacity(double.class, 8)));
+      assertInstanceOf(Object[].class, RT.backingArray(PyList.withCapacity(Object.class, 8)));
+
+      // an explicitly allocated backing array must respect the requested representation
+      var longs = PyList.withCapacity(long.class, 8);
+      longs.append(1L);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+
+      var doubles = PyList.withCapacity(double.class, 8);
+      doubles.append(1.5d);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+
+      var objects = PyList.withCapacity(Object.class, 8);
+      objects.append("kept generic");
+      assertInstanceOf(Object[].class, RT.backingArray(objects));
+    }
+
+    @Test
+    public void withCapacityRejectsUnsupportedElementClassesAndNegativeCapacities() {
+      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(String.class, 4));
+      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(int.class, 4));
+      assertThrows(NullPointerException.class, () -> PyList.withCapacity(null, 4));
+      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(long.class, -1));
+      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(double.class, -1));
+    }
+
+    @Test
+    public void mixedRepresentationListsAreEqualsByValue() {
+      var longBacked = new PyList<Object>();
+      longBacked.append(1L);
+      longBacked.append(2L);
+      var objectBacked = pyListOf(1L, 2L);
+
+      assertEquals(longBacked, objectBacked);
+      assertEquals(objectBacked, longBacked);
+      assertEquals(longBacked.hashCode(), objectBacked.hashCode());
+      assertEquals("PyList[1, 2]", longBacked.toString());
+    }
+
+    private static PyList<Object> pyListOf(Object... elements) {
+      return new PyList<>(elements);
     }
   }
 }

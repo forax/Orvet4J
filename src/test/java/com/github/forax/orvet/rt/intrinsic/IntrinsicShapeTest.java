@@ -109,6 +109,15 @@ public final class IntrinsicShapeTest {
   public void listIntrinsicsHaveTheExpectedShape() throws IOException {
     assertTypeSwitchShape(ListIntrinsics.class);
     assertTrue(typeSwitchCount(ListIntrinsics.class, "$iadd$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$get$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$set$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$append$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$insert$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$concat$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$repeat$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$slice$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$setSlice$") >= 1);
+    assertTrue(typeSwitchCount(ListIntrinsics.class, "$deleteSlice$") >= 1);
   }
 
   @Test

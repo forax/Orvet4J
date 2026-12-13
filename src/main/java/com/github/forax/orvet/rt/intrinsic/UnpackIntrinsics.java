@@ -222,7 +222,7 @@ public final class UnpackIntrinsics {
     switch (unpacked) {
       case PyTuple tuple -> {
         var end = tuple.size() - after;
-        var result = new PyList<>(Math.max(0, end - before));
+        var result = PyList.withCapacity(Object.class, Math.max(0, end - before));
         for (var i = before; i < end; i++) {
           result.append(tuple.get(i));
         }
@@ -230,7 +230,7 @@ public final class UnpackIntrinsics {
       }
       case PyList<?> list -> {
         var end = list.size() - after;
-        var result = new PyList<>(Math.max(0, end - before));
+        var result = PyList.withCapacity(Object.class, Math.max(0, end - before));
         for (var i = before; i < end; i++) {
           result.append(list.get(i));
         }

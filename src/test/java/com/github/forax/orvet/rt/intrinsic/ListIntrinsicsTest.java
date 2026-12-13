@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
+import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
@@ -175,7 +176,8 @@ public final class ListIntrinsicsTest {
       var left = pyList(1L);
       var right = pyList(2L);
       var result = ListIntrinsics.$concat$(left, right);
-      left.append(99L);
+      Object appended = 99L;
+      left.append(appended);
 
       assertEquals(2L, ListIntrinsics.$size$(result));
     }
@@ -1441,6 +1443,556 @@ public final class ListIntrinsicsTest {
     @Test
     public void nullListIsRejected() {
       assertThrows(NullPointerException.class, () -> _sort_(null));
+    }
+  }
+
+
+  // ------------------------------------------------------- specialized representation dispatch
+
+  /// A list whose first appended value is a Long, backed by a long[].
+  private static PyList<Object> longBackedList(long... values) {
+    var list = pyList();
+    for (var value : values) {
+      ListIntrinsics.$append$(list, value);
+    }
+    return list;
+  }
+
+  /// A list whose first appended value is a finite Double, backed by a double[].
+  private static PyList<Object> doubleBackedList(double... values) {
+    var list = pyList();
+    for (var value : values) {
+      ListIntrinsics.$append$(list, value);
+    }
+    return list;
+  }
+
+  @Nested
+  public final class SpecializedAppend {
+    @Test
+    public void appendingALongToAnEmptyListSelectsALongBackingArray() {
+      var list = pyList();
+
+      ListIntrinsics.$append$(list, 42L);
+
+      assertInstanceOf(long[].class, RT.backingArray(list));
+      assertEquals(42L, ListIntrinsics.$get$(list, 0));
+    }
+
+    @Test
+    public void appendingAFiniteDoubleToAnEmptyListSelectsADoubleBackingArray() {
+      var list = pyList();
+
+      ListIntrinsics.$append$(list, 0.5d);
+
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(0.5d, ListIntrinsics.$get$(list, 0));
+    }
+
+    @Test
+    public void appendingNaNToAnEmptyListSelectsAnObjectBackingArray() {
+      Object nan = Double.NaN;
+      var list = pyList();
+
+      ListIntrinsics.$append$(list, nan);
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertSame(nan, list.get(0));
+    }
+
+    @Test
+    public void appendingAnotherValueToAnEmptyListSelectsAnObjectBackingArray() {
+      var list = pyList();
+
+      ListIntrinsics.$append$(list, "value");
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertEquals("value", list.get(0));
+    }
+
+    @Test
+    public void primitiveBackingArraysGrowWithoutChangingRepresentation() {
+      var longs = pyList();
+      for (var i = 0L; i < 500L; i++) {
+        ListIntrinsics.$append$(longs, i);
+      }
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertEquals(499L, ListIntrinsics.$get$(longs, 499));
+
+      var doubles = pyList();
+      for (var i = 0; i < 500; i++) {
+        ListIntrinsics.$append$(doubles, i / 8.0d);
+      }
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertEquals(499 / 8.0d, ListIntrinsics.$get$(doubles, 499));
+    }
+
+    @Test
+    public void aGenericAppendPromotesALongBackedList() {
+      var list = longBackedList(1L, 2L);
+      assertInstanceOf(long[].class, RT.backingArray(list));
+
+      ListIntrinsics.$append$(list, "promoted");
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1L, 2L, "promoted"}, list.toArray());
+
+      // an Object[] is never specialized back to a primitive array
+      ListIntrinsics.$append$(list, 3L);
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1L, 2L, "promoted", 3L}, list.toArray());
+    }
+
+    @Test
+    public void aGenericAppendPromotesADoubleBackedList() {
+      var list = doubleBackedList(1.5d, 2.5d);
+      assertInstanceOf(double[].class, RT.backingArray(list));
+
+      ListIntrinsics.$append$(list, "promoted");
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1.5d, 2.5d, "promoted"}, list.toArray());
+    }
+
+    @Test
+    public void appendingAnObjectBackedListKeepsObjectStorage() {
+      var list = pyList("value");
+
+      ListIntrinsics.$append$(list, 42L);
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{"value", 42L}, list.toArray());
+    }
+  }
+
+  @Nested
+  public final class SpecializedNaN {
+    @Test
+    public void addingNaNToADoubleBackedListPromotesItToAnObjectBackingArray() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d, 2.5d);
+      assertInstanceOf(double[].class, RT.backingArray(list));
+
+      ListIntrinsics.$append$(list, nan);
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertArrayEquals(new Object[]{1.5d, 2.5d, nan}, list.toArray());
+    }
+
+    @Test
+    public void theOriginalNaNReferenceIsPreservedAfterPromotion() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list, nan);
+
+      assertSame(nan, list.get(1));
+    }
+
+    @Test
+    public void afterPromotionNaNIsRemovedOnlyByIdentity() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list, nan);
+
+      Object otherNaN = TypeIntrinsics.NaNGenerator.nextNaN();
+      assertThrows(PyValueError.class, () -> _remove_(list, otherNaN));
+      assertEquals(2, list.size());
+
+      _remove_(list, nan);
+      assertArrayEquals(new Object[]{1.5d}, list.toArray());
+    }
+
+    @Test
+    public void settingNaNIntoADoubleBackedListPromotesIt() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d, 2.5d);
+
+      ListIntrinsics.$set$(list, 1, nan);
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertSame(nan, list.get(1));
+    }
+
+    @Test
+    public void insertingNaNIntoADoubleBackedListPromotesIt() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d);
+
+      ListIntrinsics.$insert$(list, 0, nan);
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertSame(nan, list.get(0));
+    }
+
+    @Test
+    public void assigningNaNThroughAnExtendedSlicePromotesTheList() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d, 2.5d, 3.5d, 4.5d);
+
+      ListIntrinsics.$setSlice$(list,
+          PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, 2L),
+          pyList(nan, 30.5d));
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertSame(nan, list.get(0));
+      assertArrayEquals(new Object[]{nan, 2.5d, 30.5d, 4.5d}, list.toArray());
+    }
+
+    @Test
+    public void assigningNaNThroughAContiguousSlicePromotesTheList() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d, 2.5d, 3.5d);
+
+      ListIntrinsics.$setSlice$(list,
+          PySlice.of(1L, 2L, PyNone.INSTANCE),
+          pyList(nan));
+
+      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertSame(nan, list.get(1));
+    }
+  }
+
+  @Nested
+  public final class SpecializedGetSetInsertDelete {
+    @Test
+    public void getBoxesThePrimitiveValues() {
+      assertEquals(20L, ListIntrinsics.$get$(longBackedList(10L, 20L), 1));
+      assertEquals(-2.5d, ListIntrinsics.$get$(doubleBackedList(10.5d, -2.5d), 1));
+      assertEquals(-2.5d, ListIntrinsics.$get$(doubleBackedList(10.5d, -2.5d), -1));
+    }
+
+    @Test
+    public void setKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(10L, 20L);
+      ListIntrinsics.$set$(longs, 0, 99L);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{99L, 20L}, longs.toArray());
+
+      var doubles = doubleBackedList(1.5d, 2.5d);
+      ListIntrinsics.$set$(doubles, 1, 9.5d);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d, 9.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void setOfAnotherValuePromotesTheList() {
+      var longs = longBackedList(10L, 20L);
+
+      ListIntrinsics.$set$(longs, 1, "str");
+
+      assertInstanceOf(Object[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{10L, "str"}, longs.toArray());
+    }
+
+    @Test
+    public void insertKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(2L);
+      ListIntrinsics.$insert$(longs, 0, 1L);
+      ListIntrinsics.$insert$(longs, -1, 3L);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 3L, 2L}, longs.toArray());
+
+      var doubles = doubleBackedList(2.5d);
+      ListIntrinsics.$insert$(doubles, 1, 3.5d);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{2.5d, 3.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void insertOfAnotherValuePromotesTheList() {
+      var longs = longBackedList(10L);
+
+      ListIntrinsics.$insert$(longs, 0, "str");
+
+      assertInstanceOf(Object[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{"str", 10L}, longs.toArray());
+    }
+
+    @Test
+    public void deleteKeepsThePrimitiveRepresentationAndResetsWhenEmpty() {
+      var longs = longBackedList(10L, 20L, 30L);
+      ListIntrinsics.$delete$(longs, 1);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{10L, 30L}, longs.toArray());
+
+      ListIntrinsics.$delete$(longs, 1);
+      ListIntrinsics.$delete$(longs, 0);
+      assertSame(RT.backingArray(pyList()), RT.backingArray(longs));
+
+      var doubles = doubleBackedList(10.5d, 20.5d);
+      ListIntrinsics.$delete$(doubles, 0);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{20.5d}, doubles.toArray());
+    }
+  }
+
+  @Nested
+  public final class SpecializedBulkOperations {
+    @Test
+    public void concatOfTwoLongBackedListsAllocatesALongBackingArray() {
+      var result = ListIntrinsics.$concat$(longBackedList(1L, 2L), longBackedList(3L, 4L, 5L));
+
+      assertInstanceOf(long[].class, RT.backingArray(result));
+      assertArrayEquals(new Object[]{1L, 2L, 3L, 4L, 5L}, result.toArray());
+      assertEquals(5, result.size());
+    }
+
+    @Test
+    public void concatOfTwoDoubleBackedListsAllocatesADoubleBackingArray() {
+      var result = ListIntrinsics.$concat$(doubleBackedList(1.5d), doubleBackedList(2.5d, 3.5d));
+
+      assertInstanceOf(double[].class, RT.backingArray(result));
+      assertArrayEquals(new Object[]{1.5d, 2.5d, 3.5d}, result.toArray());
+    }
+
+    @Test
+    public void concatOfIncompatibleRepresentationsPromotesToAnObjectBackingArray() {
+      var result = ListIntrinsics.$concat$(longBackedList(1L, 2L), doubleBackedList(3.5d));
+
+      assertInstanceOf(Object[].class, RT.backingArray(result));
+      assertArrayEquals(new Object[]{1L, 2L, 3.5d}, result.toArray());
+
+      var withString = ListIntrinsics.$concat$(longBackedList(1L), pyList("a"));
+      assertInstanceOf(Object[].class, RT.backingArray(withString));
+      assertArrayEquals(new Object[]{1L, "a"}, withString.toArray());
+    }
+
+    @Test
+    public void concatPreservesThePrimitiveRepresentationWhenTheOtherListIsEmpty() {
+      var withEmptyLeft = ListIntrinsics.$concat$(pyList(), longBackedList(1L, 2L));
+      assertInstanceOf(long[].class, RT.backingArray(withEmptyLeft));
+
+      var withEmptyRight = ListIntrinsics.$concat$(doubleBackedList(1.5d), pyList());
+      assertInstanceOf(double[].class, RT.backingArray(withEmptyRight));
+    }
+
+    @Test
+    public void concatOfTwoEmptyListsStaysEmpty() {
+      var result = ListIntrinsics.$concat$(pyList(), pyList());
+
+      assertEquals(0, result.size());
+      assertSame(RT.backingArray(pyList()), RT.backingArray(result));
+    }
+
+    @Test
+    public void repeatPreservesTheSourceRepresentation() {
+      var longs = ListIntrinsics.$repeat$(longBackedList(1L, 2L), 3L);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 1L, 2L, 1L, 2L}, longs.toArray());
+
+      var doubles = ListIntrinsics.$repeat$(doubleBackedList(1.5d), 2L);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d, 1.5d}, doubles.toArray());
+
+      var objects = ListIntrinsics.$repeat$(pyList("a"), 2L);
+      assertInstanceOf(Object[].class, RT.backingArray(objects));
+      assertArrayEquals(new Object[]{"a", "a"}, objects.toArray());
+    }
+
+    @Test
+    public void imulPreservesTheReceiverRepresentation() {
+      var longs = longBackedList(1L, 2L);
+      assertSame(longs, ListIntrinsics.$imul$(longs, 2L));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 1L, 2L}, longs.toArray());
+
+      // *= 0 clears the list and allows specialization again
+      ListIntrinsics.$imul$(longs, 0L);
+      ListIntrinsics.$append$(longs, 1.5d);
+      assertInstanceOf(double[].class, RT.backingArray(longs));
+    }
+
+    @Test
+    public void iaddWithAnotherListPreservesACompatibleRepresentation() {
+      var longs = longBackedList(1L);
+      ListIntrinsics.$iadd$(longs, longBackedList(2L, 3L));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 3L}, longs.toArray());
+
+      ListIntrinsics.$iadd$(longs, doubleBackedList(1.5d));
+      assertInstanceOf(Object[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 3L, 1.5d}, longs.toArray());
+    }
+
+    @Test
+    public void iaddWithAnIterableDispatchesPerElement() {
+      var longs = longBackedList(1L);
+      ListIntrinsics.$iadd$(longs, pyTuple(2L, 3L));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 3L}, longs.toArray());
+
+      var doubles = doubleBackedList(1.5d);
+      ListIntrinsics.$iadd$(doubles, pyTuple(2.5d, 3.5d));
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d, 2.5d, 3.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void iaddWithAnIterablePromotesOnIncompatibleElements() {
+      var longs = longBackedList(1L);
+
+      ListIntrinsics.$iadd$(longs, pyTuple(2L, "a"));
+
+      assertInstanceOf(Object[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, "a"}, longs.toArray());
+    }
+
+    @Test
+    public void iaddSupportsSelfExtension() {
+      var longs = longBackedList(1L, 2L);
+      ListIntrinsics.$iadd$(longs, longs);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 1L, 2L}, longs.toArray());
+
+      var objects = pyList("a", "b");
+      ListIntrinsics.$iadd$(objects, objects);
+      assertArrayEquals(new Object[]{"a", "b", "a", "b"}, objects.toArray());
+    }
+
+    @Test
+    public void slicePreservesTheSourceRepresentation() {
+      var longs = longBackedList(0L, 1L, 2L, 3L);
+      var slice = ListIntrinsics.$slice$(longs, PySlice.of(1L, 3L, PyNone.INSTANCE));
+      assertInstanceOf(long[].class, RT.backingArray(slice));
+      assertArrayEquals(new Object[]{1L, 2L}, slice.toArray());
+
+      var doubles = doubleBackedList(0.5d, 1.5d, 2.5d, 3.5d);
+      var evenSlice = ListIntrinsics.$slice$(doubles, PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, 2L));
+      assertInstanceOf(double[].class, RT.backingArray(evenSlice));
+      assertArrayEquals(new Object[]{0.5d, 2.5d}, evenSlice.toArray());
+
+      var objects = pyList("a", "b", "c");
+      var objectSlice = ListIntrinsics.$slice$(objects, PySlice.of(1L, 2L, PyNone.INSTANCE));
+      assertInstanceOf(Object[].class, RT.backingArray(objectSlice));
+      assertArrayEquals(new Object[]{"b"}, objectSlice.toArray());
+
+      // an empty slice keeps the representation of the source list
+      var emptySlice = ListIntrinsics.$slice$(longs, PySlice.of(3L, 3L, 1L));
+      assertInstanceOf(long[].class, RT.backingArray(emptySlice));
+      assertEquals(0, emptySlice.size());
+    }
+
+    @Test
+    public void setSliceKeepsThePrimitiveRepresentationWhenEveryElementIsCompatible() {
+      var longs = longBackedList(0L, 1L, 2L, 3L);
+      ListIntrinsics.$setSlice$(longs, PySlice.of(1L, 3L, PyNone.INSTANCE), pyList(10L, 20L));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{0L, 10L, 20L, 3L}, longs.toArray());
+
+      var doubles = doubleBackedList(0.5d, 1.5d, 2.5d, 3.5d);
+      ListIntrinsics.$setSlice$(doubles, PySlice.of(1L, 3L, PyNone.INSTANCE), pyList(10.5d, 20.5d));
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{0.5d, 10.5d, 20.5d, 3.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void setSlicePromotesOnIncompatibleElements() {
+      var longs = longBackedList(0L, 1L, 2L);
+      ListIntrinsics.$setSlice$(longs, PySlice.of(1L, 2L, PyNone.INSTANCE), pyList("a"));
+      assertInstanceOf(Object[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{0L, "a", 2L}, longs.toArray());
+
+      var doubles = doubleBackedList(0.5d, 1.5d);
+      ListIntrinsics.$setSlice$(doubles, PySlice.of(1L, 2L, PyNone.INSTANCE), pyList(10L));
+      assertInstanceOf(Object[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{0.5d, 10L}, doubles.toArray());
+    }
+
+    @Test
+    public void setSliceCanResizeAPrimitiveBackedList() {
+      var longs = longBackedList(0L, 1L, 2L, 3L);
+      ListIntrinsics.$setSlice$(longs, PySlice.of(1L, 3L, PyNone.INSTANCE), pyList(10L, 20L, 30L));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{0L, 10L, 20L, 30L, 3L}, longs.toArray());
+
+      var doubles = doubleBackedList(0.5d, 1.5d, 2.5d);
+      ListIntrinsics.$setSlice$(doubles, PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE),
+          pyList(9.5d));
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{9.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void deleteSliceKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(0L, 1L, 2L, 3L, 4L);
+      ListIntrinsics.$deleteSlice$(longs, PySlice.of(1L, 3L, PyNone.INSTANCE));
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{0L, 3L, 4L}, longs.toArray());
+
+      var doubles = doubleBackedList(0.5d, 1.5d, 2.5d, 3.5d);
+      ListIntrinsics.$deleteSlice$(doubles, PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, 2L));
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d, 3.5d}, doubles.toArray());
+
+      // deleting every element resets to the empty array
+      ListIntrinsics.$deleteSlice$(doubles, PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE));
+      assertSame(RT.backingArray(pyList()), RT.backingArray(doubles));
+    }
+  }
+
+  @Nested
+  public final class SpecializedCopyRemoveSort {
+    @Test
+    public void copyPreservesTheSourceRepresentation() {
+      var copy = (PyList<?>) _copy_(longBackedList(1L, 2L));
+      assertInstanceOf(long[].class, RT.backingArray(copy));
+      assertArrayEquals(new Object[]{1L, 2L}, copy.toArray());
+
+      var doubleCopy = (PyList<?>) _copy_(doubleBackedList(1.5d));
+      assertInstanceOf(double[].class, RT.backingArray(doubleCopy));
+
+      var objectCopy = (PyList<?>) _copy_(pyList("a"));
+      assertInstanceOf(Object[].class, RT.backingArray(objectCopy));
+
+      var emptyCopy = (PyList<?>) _copy_(pyList());
+      assertSame(RT.backingArray(pyList()), RT.backingArray(emptyCopy));
+    }
+
+    @Test
+    public void reverseKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(1L, 2L, 3L);
+      _reverse_(longs);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{3L, 2L, 1L}, longs.toArray());
+
+      var doubles = doubleBackedList(1.5d, 2.5d);
+      _reverse_(doubles);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{2.5d, 1.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void sortKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(3L, 1L, 2L);
+      _sort_(longs);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 2L, 3L}, longs.toArray());
+
+      var doubles = doubleBackedList(3.5d, 1.5d, 2.5d);
+      _sort_(doubles);
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d, 2.5d, 3.5d}, doubles.toArray());
+    }
+
+    @Test
+    public void removeKeepsThePrimitiveRepresentation() {
+      var longs = longBackedList(1L, 2L, 1L);
+      _remove_(longs, 2L);
+      assertInstanceOf(long[].class, RT.backingArray(longs));
+      assertArrayEquals(new Object[]{1L, 1L}, longs.toArray());
+
+      // removing the last element resets to the empty array
+      _remove_(longs, 1L);
+      _remove_(longs, 1L);
+      assertSame(RT.backingArray(pyList()), RT.backingArray(longs));
+    }
+
+    @Test
+    public void popKeepsThePrimitiveRepresentation() {
+      var doubles = doubleBackedList(1.5d, 2.5d);
+      assertEquals(2.5d, _pop_(doubles));
+      assertInstanceOf(double[].class, RT.backingArray(doubles));
+      assertArrayEquals(new Object[]{1.5d}, doubles.toArray());
     }
   }
 

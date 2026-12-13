@@ -17,6 +17,13 @@ import java.util.Objects;
 /// These methods are the semantic boundary between PyList's storage operations and the rest of
 /// the runtime. Index arguments here are already converted to a Java long; converting arbitrary
 /// Python objects (including bool and BigInteger) belongs in the generic item-operation layer.
+///
+/// The intrinsics that receive or produce elements dispatch on the backing-array representation
+/// ({@code long[]}, {@code double[]} or {@code Object[]}) and on the runtime class of the
+/// incoming elements using pattern-matching switch statements, so a list made of Longs or of
+/// finite Doubles keeps a primitive backing array. A {@code double[]} never contains NaN: a NaN
+/// is always routed to the generic Object path, which promotes the backing array while
+/// preserving the original reference.
 public final class ListIntrinsics {
   private ListIntrinsics() {
     throw new AssertionError("no instances");
@@ -34,24 +41,194 @@ public final class ListIntrinsics {
 
   /// Python `list[index]` for an index already represented as a long.
   @Intrinsic
+  @SuppressWarnings("unchecked")
   public static <E> E $get$(PyList<E> list, long index) {
-    return list.get(checkedIndex(index, list.size()));
+    var position = checkedIndex(index, list.size());
+    switch (RT.backingArray(list)) {
+      case long[] array -> {
+        return (E) (Long) array[position];
+      }
+      case double[] array -> {
+        return (E) (Double) array[position];
+      }
+      case Object[] array -> {
+        return (E) array[position];
+      }
+      default -> throw new AssertionError("unexpected backing array");
+    }
   }
 
   /// Python `list[index] = value`.
   /// Returns Python None for use by the generic assignment intrinsic.
   @Intrinsic
   public static <E> Object $set$(PyList<E> list, long index, E value) {
-    list.set(checkedAssignmentIndex(index, list.size()), value);
-    return PyNone.INSTANCE;
+    var position = checkedAssignmentIndex(index, list.size());
+    switch (RT.backingArray(list)) {
+      case long[] _ -> {
+        switch (value) {
+          case Long l -> {
+            list.set(position, l);
+            return PyNone.INSTANCE;
+          }
+          // Any other value promotes the list to an Object[].
+          default -> {
+            list.set(position, value);
+            return PyNone.INSTANCE;
+          }
+        }
+      }
+      case double[] _ -> {
+        switch (value) {
+          case Double d -> {
+            // A NaN never enters a double[]: the generic path promotes the list while
+            // preserving the original reference.
+            if (Double.isNaN(d)) {
+              list.set(position, value);
+              return PyNone.INSTANCE;
+            }
+            list.set(position, d);
+            return PyNone.INSTANCE;
+          }
+          default -> {
+            list.set(position, value);
+            return PyNone.INSTANCE;
+          }
+        }
+      }
+      case Object[] _ -> {
+        list.set(position, value);
+        return PyNone.INSTANCE;
+      }
+      default -> throw new AssertionError("unexpected backing array");
+    }
+
   }
 
   /// Python `del list[index]`.
-  /// Returns Python None for use by the generic deletion intrinsic.
+  /// Returns Python None for use by the generic deletion intrinsic; the representation-aware
+  /// removal (no null write into a primitive array, reset to EMPTY_ARRAY when empty) is done by
+  /// PyList.remove.
   @Intrinsic
   public static Object $delete$(PyList<?> list, long index) {
     list.remove(checkedAssignmentIndex(index, list.size()));
     return PyNone.INSTANCE;
+  }
+
+  /// Python list.append(value), selecting the backing-array representation from the value.
+  ///
+  /// This is the reference implementation of the dispatch strategy: the backing array decides
+  /// between the long, double and generic storage operations. A Long uses the long fast path, a
+  /// finite Double the double fast path, a NaN or any other value the generic path which
+  /// promotes the backing array. An EMPTY_ARRAY backing array adopts the representation of the
+  /// first appended value; an explicitly allocated backing array keeps the representation
+  /// requested by PyList.withCapacity.
+  @Intrinsic
+  public static <E> void $append$(PyList<E> list, E value) {
+    Objects.requireNonNull(value);
+    switch (RT.backingArray(list)) {
+      case long[] _ -> {
+        switch (value) {
+          case Long l -> {
+            list.append(l);
+            return;
+          }
+          // Any other value promotes the list to an Object[].
+          default -> {
+            list.append(value);
+            return;
+          }
+        }
+      }
+      case double[] _ -> {
+        switch (value) {
+          case Double d -> {
+            // A NaN never enters a double[]: the generic path promotes the list while
+            // preserving the original reference.
+            if (Double.isNaN(d)) {
+              list.append(value);
+              return;
+            }
+            list.append(d);
+            return;
+          }
+          default -> {
+            list.append(value);
+            return;
+          }
+        }
+      }
+      case Object[] array -> {
+        if (array.length != 0) {
+          list.append(value);
+          return;
+        }
+        // EMPTY_ARRAY: the first appended value selects the representation.
+        switch (value) {
+          case Long l -> list.append(l);
+          case Double d -> {
+              if (Double.isNaN(d)) {
+                list.append(value);
+                return;
+              }
+              list.append(d);
+              return;
+            }
+            default -> {
+              list.append(value);
+              return;
+            }
+          }
+      }
+      default -> throw new AssertionError("unexpected backing array");
+    }
+  }
+
+  /// Python list.insert(index, value) for an index already represented as a long, clamped like
+  /// Python insert does.
+  /// Returns Python None for use by the generic method intrinsic.
+  @Intrinsic
+  public static <E> Object $insert$(PyList<E> list, long index, E value) {
+    Objects.requireNonNull(value);
+    var size = list.size();
+    var position = index < 0
+        ? Math.max(0L, index + size)
+        : Math.min(index, size);
+    switch (RT.backingArray(list)) {
+      case long[] _ -> {
+        switch (value) {
+          case Long l -> {
+            list.insert((int) position, l);
+            return PyNone.INSTANCE;
+          }
+          // Any other value promotes the list to an Object[].
+          default -> {
+            list.insert((int) position, value);
+            return PyNone.INSTANCE;
+          }
+        }
+      }
+      case double[] _ -> {
+        switch (value) {
+          case Double d -> {
+            if (Double.isNaN(d)) {
+              list.insert((int) position, value);
+              return PyNone.INSTANCE;
+            }
+            list.insert((int) position, d);
+            return PyNone.INSTANCE;
+          }
+          default -> {
+            list.insert((int) position, value);
+            return PyNone.INSTANCE;
+          }
+        }
+      }
+      case Object[] _ -> {
+        list.insert((int) position, value);
+        return PyNone.INSTANCE;
+      }
+      default -> throw new AssertionError("unexpected backing array");
+    }
   }
 
   /// Python list + list. The result is always a distinct mutable list.
@@ -61,10 +238,26 @@ public final class ListIntrinsics {
     if (totalSize > Integer.MAX_VALUE) {
       throw tooLarge();
     }
-    var result = new PyList<E>((int) totalSize);
-    result.appendAll(left);
-    result.appendAll(right);
-    return result;
+    switch (RT.backingArray(left)) {
+      case long[] _ -> {
+        switch (RT.backingArray(right)) {
+          case long[] _ -> {
+            return concatWith(long.class, left, right, (int) totalSize);
+          }
+          default -> { return concatOfObjects(left, right); }
+        }
+      }
+      case double[] _ -> {
+        switch (RT.backingArray(right)) {
+          case double[] _ -> {
+            return concatWith(double.class, left, right, (int) totalSize);
+          }
+          default -> { return concatOfObjects(left, right); }
+        }
+      }
+      case Object[] _ -> { return concatOfObjects(left, right); }
+      default -> throw new AssertionError("unexpected backing array");
+    }
   }
 
   /// Python list * count. The result is always a distinct mutable list, including count == 1.
@@ -77,17 +270,20 @@ public final class ListIntrinsics {
       throw tooLarge();
     }
     var totalSize = (int) (list.size() * count);
-    var result = new PyList<E>(totalSize);
-    for (var repetition = 0; repetition < (int) count; repetition++) {
-      result.appendAll(list);
+    switch (RT.backingArray(list)) {
+      case long[] _ -> { return repeatWith(long.class, list, count, totalSize); }
+      case double[] _ -> { return repeatWith(double.class, list, count, totalSize); }
+      case Object[] _ -> { return repeatWith(Object.class, list, count, totalSize); }
+      default -> throw new AssertionError("unexpected backing array");
     }
-    return result;
   }
 
   /// Python list += iterable. The receiver is mutated and returned.
   ///
-  /// PyList is handled directly so self-extension takes a finite snapshot. Other currently
-  /// supported iterables use the shared iterator protocol (tuple and str today).
+  /// PyList is handled directly so self-extension takes a finite snapshot and the receiver
+  /// keeps a compatible primitive representation (see PyList.appendAll). Other currently
+  /// supported iterables use the shared iterator protocol (tuple and str today), appending each
+  /// item through the specialized append dispatch.
   @Intrinsic
   public static PyList<Object> $iadd$(PyList<Object> list, Object iterable) {
     switch (iterable) {
@@ -96,7 +292,7 @@ public final class ListIntrinsics {
         var iterator = IteratorIntrinsics.$iterator$(iterable);
         Object item;
         while ((item = IteratorIntrinsics.$next$(iterator)) != null) {
-          list.append(item);
+          $append$(list, item);
         }
       }
     }
@@ -123,37 +319,87 @@ public final class ListIntrinsics {
     return false;
   }
 
+  /// Python list[slice]; the result preserves the backing representation of the source list.
   @Intrinsic
+  @SuppressWarnings("unchecked")
   public static <E> PyList<E> $slice$(PyList<E> list, PySlice slice) {
     var resolved = slice.resolve(list.size());
-    var result = new PyList<E>((int) resolved.count());
-    var pos = resolved.start();
-    for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
-      result.append(list.get((int) pos));
+    switch (RT.backingArray(list)) {
+      case long[] array -> {
+        var result = PyList.<E>withCapacity(long.class, (int) resolved.count());
+        var pos = resolved.start();
+        for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
+          result.append(array[(int) pos]);
+        }
+        return result;
+      }
+      case double[] array -> {
+        var result = PyList.<E>withCapacity(double.class, (int) resolved.count());
+        var pos = resolved.start();
+        for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
+          result.append(array[(int) pos]);
+        }
+        return result;
+      }
+      case Object[] array -> {
+        var result = PyList.<E>withCapacity(Object.class, (int) resolved.count());
+        var pos = resolved.start();
+        for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
+          result.append((E) array[(int) pos]);
+        }
+        return result;
+      }
+      default -> throw new AssertionError("unexpected backing array");
     }
-    return result;
   }
 
+  /// Python `list[slice] = iterable`; the primitive representations are preserved when every
+  /// assigned element is compatible, otherwise the list is promoted to an {@code Object[]}.
   @Intrinsic
   public static Object $setSlice$(PyList<Object> list, PySlice slice, Object iterable) {
     var items = toItems(iterable);                       // snapshot: l[:] = l is safe
     var resolved = slice.resolve(list.size());
     if (resolved.step() == 1) {
       var from = (int) resolved.start();
-      list.splice(from, from + (int) resolved.count(), items);  // count == 0 inserts at `from`, as CPython
-    } else {
-      if (items.length != resolved.count()) {
-        throw new PyValueError("attempt to assign sequence of size " + items.length
-            + " to extended slice of size " + resolved.count());
+      var to = from + (int) resolved.count();
+      switch (RT.backingArray(list)) {
+        case long[] _ -> {
+          var longItems = asLongArray(items);
+          if (longItems != null) {
+            list.splice(from, to, longItems);
+            return PyNone.INSTANCE;
+          }
+          list.splice(from, to, items);                // promotes to an Object[]
+          return PyNone.INSTANCE;
+        }
+        case double[] _ -> {
+          var doubleItems = asDoubleArray(items);
+          if (doubleItems != null) {
+            list.splice(from, to, doubleItems);
+            return PyNone.INSTANCE;
+          }
+          list.splice(from, to, items);                // promotes to an Object[]
+          return PyNone.INSTANCE;
+        }
+        case Object[] _ -> {
+          list.splice(from, to, items);
+          return PyNone.INSTANCE;
+        }
+        default -> throw new AssertionError("unexpected backing array");
       }
-      var pos = resolved.start();
-      for (var i = 0; i < items.length; i++, pos += resolved.step()) {
-        list.set((int) pos, items[i]);
-      }
+    }
+    if (items.length != resolved.count()) {
+      throw new PyValueError("attempt to assign sequence of size " + items.length
+          + " to extended slice of size " + resolved.count());
+    }
+    var pos = resolved.start();
+    for (var i = 0; i < items.length; i++, pos += resolved.step()) {
+      $set$(list, pos, items[i]);
     }
     return PyNone.INSTANCE;
   }
 
+  /// Python `del list[slice]`; the primitive representations are preserved.
   @Intrinsic
   @SuppressWarnings("unchecked")
   public static <E> Object $deleteSlice$(PyList<E> list, PySlice slice) {
@@ -162,23 +408,49 @@ public final class ListIntrinsics {
       return PyNone.INSTANCE;
     }
     if (resolved.step() == 1) {
-      list.splice((int) resolved.start(), (int) (resolved.start() + resolved.count()), (E[]) new Object[0]);
+      list.deleteRange((int) resolved.start(), (int) (resolved.start() + resolved.count()));
       return PyNone.INSTANCE;
     }
-    var items = (E[]) list.toArray();
-    var removed = new boolean[items.length];
+    var removed = new boolean[list.size()];
     var pos = resolved.start();
     for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
       removed[(int) pos] = true;
     }
-    var kept = (E[]) new Object[items.length - (int) resolved.count()];
-    for (int i = 0, k = 0; i < items.length; i++) {
-      if (!removed[i]) {
-        kept[k++] = items[i];
+    var size = list.size();
+    var keptLength = size - (int) resolved.count();
+    switch (RT.backingArray(list)) {
+      case long[] array -> {
+        var kept = new long[keptLength];
+        for (int i = 0, k = 0; i < size; i++) {
+          if (!removed[i]) {
+            kept[k++] = array[i];
+          }
+        }
+        list.splice(0, size, kept);
+        return PyNone.INSTANCE;
       }
+      case double[] array -> {
+        var kept = new double[keptLength];
+        for (int i = 0, k = 0; i < size; i++) {
+          if (!removed[i]) {
+            kept[k++] = array[i];
+          }
+        }
+        list.splice(0, size, kept);
+        return PyNone.INSTANCE;
+      }
+      case Object[] array -> {
+        var kept = new Object[keptLength];
+        for (int i = 0, k = 0; i < size; i++) {
+          if (!removed[i]) {
+            kept[k++] = array[i];
+          }
+        }
+        list.splice(0, size, (E[]) kept);
+        return PyNone.INSTANCE;
+      }
+      default -> throw new AssertionError("unexpected backing array");
     }
-    list.splice(0, items.length, kept);
-    return PyNone.INSTANCE;
   }
 
 
@@ -216,8 +488,7 @@ public final class ListIntrinsics {
 
 
   public static <E> Object _append_(PyList<E> list, E item) {
-    Objects.requireNonNull(item);
-    list.append(item);
+    $append$(list, item);  //FIXME
     return PyNone.INSTANCE;
   }
 
@@ -272,17 +543,12 @@ public final class ListIntrinsics {
         stop == PyNone.INSTANCE ? list.size() : ItemIntrinsics.$toIndex$(stop, "list"));
   }
 
-  public static <E> Object _insert_(PyList<? super E> list, Object indexObject, E value) {
+  public static Object _insert_(PyList<Object> list, Object indexObject, Object value) {
+    //FIXME
     Objects.requireNonNull(list);
     Objects.requireNonNull(indexObject);
     Objects.requireNonNull(value);
-    var index = ItemIntrinsics.$toIndex$(indexObject, "list");
-    var size = list.size();
-    var position = index < 0
-        ? Math.max(0L, index + size)
-        : Math.min(index, size);
-    list.insert((int) position, value);
-    return PyNone.INSTANCE;
+    return $insert$(list, ItemIntrinsics.$toIndex$(indexObject, "list"), value);
   }
 
   public static Object _pop_(PyList<?> list) {
@@ -307,13 +573,14 @@ public final class ListIntrinsics {
     throw new PyValueError("list.remove(x): " + StringIntrinsics.$repr$(value) + " not in list");
   }
 
-  public static <E> Object _reverse_(PyList<E> list) {
+  public static Object _reverse_(PyList<Object> list) {
+    //FIXME
     Objects.requireNonNull(list);
     for (int left = 0, right = list.size() - 1; left < right; left++, right--) {
       var a = list.get(left);
       var b = list.get(right);
-      list.set(left, b);
-      list.set(right, a);
+      $set$(list, left, b);
+      $set$(list, right, a);
     }
     return PyNone.INSTANCE;
   }
@@ -334,6 +601,59 @@ public final class ListIntrinsics {
 
 
   // -- helpers
+
+  /// The items as longs, or null if any item is not a Long.
+  private static long[] asLongArray(Object[] items) {
+    var longs = new long[items.length];
+    for (var i = 0; i < items.length; i++) {
+      switch (items[i]) {
+        case Long l -> longs[i] = l;
+        default -> { return null; }
+      }
+    }
+    return longs;
+  }
+
+  /// The items as doubles, or null if any item is not a finite Double (a NaN forces the
+  /// generic Object representation).
+  private static double[] asDoubleArray(Object[] items) {
+    var doubles = new double[items.length];
+    for (var i = 0; i < items.length; i++) {
+      switch (items[i]) {
+        case Double d -> {
+          if (Double.isNaN(d)) {
+            return null;
+          }
+          doubles[i] = d;
+        }
+        default -> { return null; }
+      }
+    }
+    return doubles;
+  }
+
+  private static <E> PyList<E> concatWith(Class<?> elementType, PyList<? extends E> left,
+                                          PyList<? extends E> right, int totalSize) {
+    var result = PyList.<E>withCapacity(elementType, totalSize);
+    result.appendAll(left);
+    result.appendAll(right);
+    return result;
+  }
+
+  private static <E> PyList<E> concatOfObjects(PyList<? extends E> left, PyList<? extends E> right) {
+    var result = new PyList<E>();
+    result.appendAll(left);
+    result.appendAll(right);
+    return result;
+  }
+
+  private static <E> PyList<E> repeatWith(Class<?> elementType, PyList<? extends E> list,
+                                          long count, int totalSize) {
+    var result = PyList.<E>withCapacity(elementType, totalSize);
+    result.appendAll(list);
+    result.repeatInPlace(count);
+    return result;
+  }
 
   private static Object pop(PyList<?> list, long index) {
     var size = list.size();

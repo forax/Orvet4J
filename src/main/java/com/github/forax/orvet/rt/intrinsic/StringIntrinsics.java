@@ -1132,7 +1132,7 @@ public final class StringIntrinsics {
   }
 
   private static PyList<String> reverseList(PyList<String> source) {
-    var result = new PyList<String>(source.size());
+    var result = PyList.<String>withCapacity(Object.class, source.size());
     for (var i = source.size() - 1; i >= 0; i--) {
       result.append(source.get(i));
     }

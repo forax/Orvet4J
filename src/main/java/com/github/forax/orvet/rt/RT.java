@@ -42,6 +42,14 @@ public final class RT {
     return new PyFunction(code, new Object[0], defaults);
   }
 
+  /// Returns the backing array of a list (a {@code long[]}, a {@code double[]} or an
+  /// {@code Object[]}) for representation dispatch.
+  ///
+  /// This is the entry point used by ListIntrinsics for all backing-array dispatch.
+  public static Object backingArray(PyList<?> list) {
+    return list.backingArray();
+  }
+
   /// Imports a Python module through the runtime of the running execution: the module is
   /// imported in the sub-interpreter created for the current execution, so the same module
   /// name can resolve to different module objects in two different executions.
