@@ -162,7 +162,7 @@ public final class PyList<E> {
   /// initializes one.
   public void append(long value) {
     checkOwner();
-    if (Array.getLength(elements) == 0) {
+    if (elements == EMPTY_ARRAY) {
       var elements = new long[4];
       elements[0] = value;
       this.elements = elements;
@@ -184,7 +184,7 @@ public final class PyList<E> {
   /// initializes one. A NaN would break the double representation invariant.
   public void append(double value) {
     checkOwner();
-    if (Array.getLength(elements) == 0) {
+    if (elements == EMPTY_ARRAY) {
       var elements = new double[4];
       elements[0] = value;
       this.elements = elements;
