@@ -166,20 +166,23 @@ public final class ListIntrinsics {
         }
         // EMPTY_ARRAY: the first appended value selects the representation.
         switch (value) {
-          case Long l -> list.append(l);
+          case Long l -> {
+            list.append(l);
+            return;
+          }
           case Double d -> {
-              if (Double.isNaN(d)) {
-                list.append(value);
-                return;
-              }
-              list.append(d);
-              return;
-            }
-            default -> {
+            if (Double.isNaN(d)) {
               list.append(value);
               return;
             }
+            list.append(d);
+            return;
           }
+          default -> {
+            list.append(value);
+            return;
+          }
+        }
       }
       default -> throw new AssertionError("unexpected backing array");
     }
