@@ -1,8 +1,11 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.intrinsic.ComparisonIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ContainmentIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.HashingIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ItemIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
@@ -17,6 +20,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -96,5 +100,86 @@ public final class PyDictViewTest {
     assertFalse(ContainmentIntrinsics.$in$(TupleIntrinsics.fromArray("a", 9L), items));
     assertEquals("dict_keys(['a', 'b'])", StringIntrinsics.$repr$(keys));
     assertEquals(PyType.DICT_KEYS, TypeIntrinsics.$type$(keys));
+  }
+
+  @Test
+  public void recursiveViewReprUsesEllipsis() {
+    var values = new PyDict<String, Object>();
+    values.put("x", DictIntrinsics._values_(values));
+    assertEquals("{'x': dict_values([...])}", StringIntrinsics.$repr$(values));
+
+    var items = new PyDict<String, Object>();
+    items.put("x", DictIntrinsics._items_(items));
+    assertEquals("{'x': dict_items([('x', ...)])}", StringIntrinsics.$repr$(items));
+  }
+
+  @Test
+  public void keysAndItemsAreSetLikeForEquality() {
+    var dict = dictOf("a", 1L, "b", 2L);
+    var sameKeysOtherOrder = dictOf("b", 20L, "a", 10L);
+
+    // two distinct view objects of the same dict, and the same view object
+    var keys = DictIntrinsics._keys_(dict);
+    assertTrue(ComparisonIntrinsics.$eq$(keys, DictIntrinsics._keys_(dict)));
+    assertTrue(ComparisonIntrinsics.$eq$(keys, keys));
+    assertFalse(ComparisonIntrinsics.$ne$(keys, DictIntrinsics._keys_(dict)));
+
+    // order and values are irrelevant for keys
+    assertTrue(ComparisonIntrinsics.$eq$(keys, DictIntrinsics._keys_(sameKeysOtherOrder)));
+    // different key, different size
+    assertFalse(ComparisonIntrinsics.$eq$(keys, DictIntrinsics._keys_(dictOf("a", 1L, "c", 2L))));
+    var smaller = new PyDict<String, Object>();
+    smaller.put("a", 1L);
+    assertFalse(ComparisonIntrinsics.$eq$(keys, DictIntrinsics._keys_(smaller)));
+
+    // items compare keys and values, order is irrelevant
+    var items = DictIntrinsics._items_(dict);
+    assertTrue(ComparisonIntrinsics.$eq$(items, DictIntrinsics._items_(dictOf("b", 2L, "a", 1L))));
+    assertFalse(ComparisonIntrinsics.$eq$(items, DictIntrinsics._items_(sameKeysOtherOrder)));
+
+    // keys and items are never equal here (the keys are not pairs), nor is a view equal to a non-view
+    assertFalse(ComparisonIntrinsics.$eq$(keys, items));
+    assertFalse(ComparisonIntrinsics.$eq$(keys, "a"));
+    assertFalse(ComparisonIntrinsics.$eq$("a", keys));
+  }
+
+  @Test
+  public void valuesCompareByIdentity() {
+    var dict = dictOf("a", 1L, "b", 2L);
+    var values = DictIntrinsics._values_(dict);
+
+    assertTrue(ComparisonIntrinsics.$eq$(values, values));
+    // dict_values is not set-like: two views of the same dict are different objects
+    assertFalse(ComparisonIntrinsics.$eq$(values, DictIntrinsics._values_(dict)));
+    assertFalse(ComparisonIntrinsics.$eq$(values, DictIntrinsics._keys_(dict)));
+  }
+
+  @Test
+  public void keysAndItemsAreUnhashable() {
+    var dict = dictOf("a", 1L, "b", 2L);
+    var keys = DictIntrinsics._keys_(dict);
+    var items = DictIntrinsics._items_(dict);
+
+    var keysError = assertThrows(PyTypeError.class, () -> HashingIntrinsics.$hash$(keys));
+    assertEquals("unhashable type: 'dict_keys'", keysError.getMessage());
+    var itemsError = assertThrows(PyTypeError.class, () -> HashingIntrinsics.$hash$(items));
+    assertEquals("unhashable type: 'dict_items'", itemsError.getMessage());
+
+    // and so a view can not be used as a dictionary key
+    var target = new PyDict<>();
+    assertThrows(PyTypeError.class, () -> target.put(keys, 1L));
+  }
+
+  @Test
+  public void valuesHashByIdentity() {
+    var dict = dictOf("a", 1L, "b", 2L);
+    var values = DictIntrinsics._values_(dict);
+
+    assertEquals(HashingIntrinsics.$hash$(values), HashingIntrinsics.$hash$(values));
+
+    var target = new PyDict<>();
+    target.put(values, 1L);
+    assertEquals(1L, target.get(values));
+    assertNull(target.get(DictIntrinsics._values_(dict)));  // different object, not equal
   }
 }
