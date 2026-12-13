@@ -579,7 +579,7 @@ public final class PyListTest {
 
     @Test
     public void primitiveSetAndInsertWork() {
-      var list = new PyList<Object>();
+      var list = new PyList<Long>();
       list.append(1L);
       list.append(3L);
 
@@ -590,7 +590,7 @@ public final class PyListTest {
       assertInstanceOf(long[].class, RT.backingArray(list));
       assertArrayEquals(new Object[]{0L, 1L, 2L, 10L}, list.toArray());
 
-      var doubles = new PyList<Object>();
+      var doubles = new PyList<Double>();
       doubles.append(1.5d);
       doubles.set(0, 2.5d);
       doubles.insert(0, 0.5d);
@@ -601,11 +601,11 @@ public final class PyListTest {
 
     @Test
     public void primitiveOperationsRejectAnIncompatibleRepresentation() {
-      var longs = new PyList<Object>();
+      var longs = new PyList<Long>();
       longs.append(1L);
-      var doubles = new PyList<Object>();
+      var doubles = new PyList<Double>();
       doubles.append(1.5d);
-      var objects = new PyList<Object>();
+      var objects = new PyList<String>();
       objects.append("value");
 
       // the primitive operations must not silently convert an incompatible backing array

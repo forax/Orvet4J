@@ -64,11 +64,11 @@ public final class ListIntrinsics {
   public static <E> Object $set$(PyList<E> list, long index, E value) {
     var position = checkedAssignmentIndex(index, list.size());
     switch (RT.backingArray(list)) {
-      case long[] _ -> {
+      case long[] array -> {
         switch (value) {
           case Long l -> {
             var lValue = (long) l;
-            list.set(position, lValue);
+            array[position] = lValue;
             return PyNone.INSTANCE;
           }
           // Any other value promotes the list to an Object[].
@@ -78,7 +78,7 @@ public final class ListIntrinsics {
           }
         }
       }
-      case double[] _ -> {
+      case double[] array -> {
         switch (value) {
           case Double d -> {
             // A NaN never enters a double[]: the generic path promotes the list while
@@ -88,7 +88,7 @@ public final class ListIntrinsics {
               list.set(position, value);
               return PyNone.INSTANCE;
             }
-            list.set(position, dValue);
+            array[position] = dValue;
             return PyNone.INSTANCE;
           }
           default -> {
