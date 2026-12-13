@@ -6,22 +6,22 @@ import com.github.forax.orvet.rt.PyFunction;
 
 import java.io.IOException;
 
-// On an old Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz
+// On my MacBook Air
 //time $JAVA_HOME/bin/java --enable-preview -cp target/orvet4j-0.1.jar com.github.forax.orvet.perf.NBodyMain
 //-0.169075164
 //-0.169059907
 //
-//real	0m33.731s
-//user	0m39.167s
-//sys	0m1.541s
+//real    0m21.042s
+//user    0m21.961s
+//sys     0m0.331s
 //
 //time python3 src/main/resources/com/github/forax/orvet/perf/nbody.py 50000000
 //-0.169075164
 //-0.169059907
 //
-//real	6m11.844s
-//user	6m11.688s
-//sys	0m0.009s
+//real    2m50.113s
+//user    2m49.643s
+//sys     0m0.417s
 public final class NBodyMain {
 
   private static ModuleContext run(String source) {

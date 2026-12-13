@@ -107,5 +107,5 @@ def main(n, ref='sun'):
     advance(0.01, n)
     report_energy()
 
-#if __name__ == '__main__':
-#    main(int(sys.argv[1]))
+if __name__ == '__main__':
+    main(int(sys.argv[1]))
