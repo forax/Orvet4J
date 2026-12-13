@@ -32,7 +32,7 @@ public final class NBodyMain {
 
   static void main() {
     String source;
-    try(var input = NBodyMain.class.getResourceAsStream("nbody.py")) {
+    try(var input = NBodyMain.class.getResourceAsStream("nbody2.py")) {
       if (input == null) {
         throw new AssertionError("nbody.py not found");
       }
