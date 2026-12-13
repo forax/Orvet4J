@@ -56,14 +56,14 @@ final class Builtins {
           variadic("tuple"),
           variadic("list"),
           fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
-          fixed("dict_keys", 0),
-          fixed("dict_values", 0),
-          fixed("dict_items", 0),
+          variadicAndKeywordRest("dict_keys"),
+          variadicAndKeywordRest("dict_values"),
+          variadicAndKeywordRest("dict_items"),
           variadic("range"),
           variadic("slice"),
           fixed("NoneType", 0),
           fixed("function", 0),
-          fixed("builtin_function_or_method", 0),
+          variadicAndKeywordRest("builtin_function_or_method"),
           specialized("type", 0, TypeIntrinsics.class, Object.class, "object")
       };
       var constructorFunctions = new HashMap<String, PyFunction>();
@@ -490,6 +490,33 @@ final class Builtins {
   @SuppressWarnings("unused")
   public static Object _NoneType_() {
     return PyNone.INSTANCE;
+  }
+
+  // Types that can not be instantiated from Python. CPython rejects the call whatever the
+  // arguments are, so these accept any positional and keyword arguments and always fail the same way.
+
+  @SuppressWarnings("unused")
+  public static Object _dict_keys_(Object[] args, PyDict<Object, Object> kwargs) {
+    throw cannotCreateInstances("dict_keys");
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _dict_values_(Object[] args, PyDict<Object, Object> kwargs) {
+    throw cannotCreateInstances("dict_values");
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _dict_items_(Object[] args, PyDict<Object, Object> kwargs) {
+    throw cannotCreateInstances("dict_items");
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _builtin_function_or_method_(Object[] args, PyDict<Object, Object> kwargs) {
+    throw cannotCreateInstances("builtin_function_or_method");
+  }
+
+  private static PyTypeError cannotCreateInstances(String typeName) {
+    return new PyTypeError("cannot create '" + typeName + "' instances");
   }
 
   @SuppressWarnings("unused")

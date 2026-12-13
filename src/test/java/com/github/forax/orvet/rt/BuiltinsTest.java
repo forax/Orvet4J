@@ -1774,4 +1774,33 @@ public final class BuiltinsTest {
       assertRaises(PyTypeError.class, "print(1, unknown=True)");
     }
   }
+
+  @Nested
+  public final class NonInstantiableTypesTest {
+    private static void assertCannotCreate(String typeName, String call) {
+      var error = assertThrows(PyTypeError.class, () -> run(call), call);
+      assertEquals("cannot create '" + typeName + "' instances", error.getMessage(), call);
+    }
+
+    @Test
+    public void dictViewsCanNotBeCreated() {
+      assertCannotCreate("dict_keys", "d = {}\ntype(d.keys())()");
+      assertCannotCreate("dict_values", "d = {}\ntype(d.values())()");
+      assertCannotCreate("dict_items", "d = {}\ntype(d.items())()");
+    }
+
+    @Test
+    public void argumentsDoNotChangeTheError() {
+      // like CPython, the arguments are never looked at
+      assertCannotCreate("dict_keys", "d = {'a': 1}\ntype(d.keys())(d)");
+      assertCannotCreate("dict_values", "d = {'a': 1}\ntype(d.values())(1, 2, 3)");
+      assertCannotCreate("dict_items", "d = {'a': 1}\ntype(d.items())(x=1)");
+    }
+
+    @Test
+    public void builtinFunctionsCanNotBeCreated() {
+      assertCannotCreate("builtin_function_or_method", "type(len)()");
+      assertCannotCreate("builtin_function_or_method", "type(len)(len)");
+    }
+  }
 }
