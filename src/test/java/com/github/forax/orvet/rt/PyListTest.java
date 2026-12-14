@@ -584,8 +584,8 @@ public final class PyListTest {
       list.appendLong(3L);
 
       list.setLong(1, 2L);
-      list.insert(0, 0L);
-      list.insert(3, 10L);
+      list.insertLong(0, 0L);
+      list.insertLong(3, 10L);
 
       assertInstanceOf(long[].class, RT.backingArray(list));
       assertArrayEquals(new Object[]{0L, 1L, 2L, 10L}, list.toArray());
@@ -593,7 +593,7 @@ public final class PyListTest {
       var doubles = new PyList<Double>();
       doubles.appendDouble(1.5d);
       doubles.setDouble(0, 2.5d);
-      doubles.insert(0, 0.5d);
+      doubles.insertDouble(0, 0.5d);
 
       assertInstanceOf(double[].class, RT.backingArray(doubles));
       assertArrayEquals(new Object[]{0.5d, 2.5d}, doubles.toArray());
@@ -611,13 +611,13 @@ public final class PyListTest {
       // the primitive operations must not silently convert an incompatible backing array
       assertThrows(IllegalStateException.class, () -> longs.appendDouble(1.5d));
       assertThrows(IllegalStateException.class, () -> longs.setDouble(0, 1.5d));
-      assertThrows(IllegalStateException.class, () -> longs.insert(0, 1.5d));
+      assertThrows(IllegalStateException.class, () -> longs.insertDouble(0, 1.5d));
       assertThrows(IllegalStateException.class, () -> doubles.appendLong(1L));
       assertThrows(IllegalStateException.class, () -> doubles.setLong(0, 1L));
       assertThrows(IllegalStateException.class, () -> objects.appendLong(1L));
       assertThrows(IllegalStateException.class, () -> objects.appendDouble(1.5d));
       assertThrows(IllegalStateException.class, () -> objects.setLong(0, 1L));
-      assertThrows(IllegalStateException.class, () -> objects.insert(0, 1L));
+      assertThrows(IllegalStateException.class, () -> objects.insertLong(0, 1L));
 
       assertArrayEquals(new Object[]{1L}, longs.toArray());
       assertArrayEquals(new Object[]{1.5d}, doubles.toArray());

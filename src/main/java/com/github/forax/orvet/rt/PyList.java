@@ -262,7 +262,7 @@ public final class PyList<E> {
   ///
   /// The backing array must already be a {@code long[]}, except for {@code EMPTY_ARRAY} which
   /// initializes one.
-  public void insert(int index, long value) {
+  public void insertLong(int index, long value) {
     checkOwner();
     if (index < 0 || index > size) {
       throw new IndexOutOfBoundsException("index: " + index + ", size: " + size);
@@ -290,7 +290,7 @@ public final class PyList<E> {
   ///
   /// The backing array must already be a {@code double[]}, except for {@code EMPTY_ARRAY} which
   /// initializes one.
-  public void insert(int index, double value) {
+  public void insertDouble(int index, double value) {
     checkOwner();
     if (index < 0 || index > size) {
       throw new IndexOutOfBoundsException("index: " + index + ", size: " + size);

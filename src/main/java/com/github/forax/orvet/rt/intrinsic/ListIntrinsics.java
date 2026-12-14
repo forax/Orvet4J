@@ -178,19 +178,19 @@ public final class ListIntrinsics {
   public static <E> Object $insert$(PyList<E> list, long index, E value) {
     Objects.requireNonNull(value);
     var size = list.size();
-    var position = index < 0
+    var position = (int) (index < 0
         ? Math.max(0L, index + size)
-        : Math.min(index, size);
+        : Math.min(index, size));
     switch (RT.backingArray(list)) {
       case long[] _ -> {
         switch (value) {
           case Long l -> {
-            list.insert((int) position, l);
+            list.insertLong(position, l);
             return PyNone.INSTANCE;
           }
           // Any other value promotes the list to an Object[].
           default -> {
-            list.insert((int) position, value);
+            list.insert(position, value);
             return PyNone.INSTANCE;
           }
         }
@@ -198,17 +198,17 @@ public final class ListIntrinsics {
       case double[] _ -> {
         switch (value) {
           case Double d -> {
-            list.insert((int) position, d);
+            list.insertDouble(position, d);
             return PyNone.INSTANCE;
           }
           default -> {
-            list.insert((int) position, value);
+            list.insert(position, value);
             return PyNone.INSTANCE;
           }
         }
       }
       case Object[] _ -> {
-        list.insert((int) position, value);
+        list.insert(position, value);
         return PyNone.INSTANCE;
       }
       default -> throw new AssertionError("unexpected backing array");
