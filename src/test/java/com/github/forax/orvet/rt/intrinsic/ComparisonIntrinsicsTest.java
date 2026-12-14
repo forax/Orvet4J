@@ -219,6 +219,26 @@ public final class ComparisonIntrinsicsTest {
     }
 
     @Test
+    public void sameOrEqOfNaNsUsesTheBitPattern() {
+      var nan = (Double) TypeIntrinsics.NaNGenerator.nextNaN();
+      var otherNaN = (Double) TypeIntrinsics.NaNGenerator.nextNaN();
+
+      // two boxings of the same NaN bit pattern act like the same object,
+      // a NaN with a different payload is a different NaN
+      assertTrue(ComparisonIntrinsics.$sameOrEq$(nan, Double.longBitsToDouble(
+          Double.doubleToRawLongBits(nan))));
+      assertFalse(ComparisonIntrinsics.$sameOrEq$(nan, otherNaN));
+
+      // regular equality is unaffected: NaN is never equal to NaN
+      assertFalse(ComparisonIntrinsics.$eq$(nan, Double.longBitsToDouble(
+          Double.doubleToRawLongBits(nan))));
+      assertFalse(ComparisonIntrinsics.$eq$(nan, otherNaN));
+
+      // non-NaN values are not affected by the bit-pattern shortcut
+      assertFalse(ComparisonIntrinsics.$sameOrEq$(0.5, 0.6));
+    }
+
+    @Test
     public void orderingWithUnconvertibleTypeThrows() {
       assertThrows(PyUnconvertibleError.class,
           () -> ComparisonIntrinsics.$lt$(new Object(), 1L));

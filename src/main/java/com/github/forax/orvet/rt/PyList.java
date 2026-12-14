@@ -18,8 +18,8 @@ import java.util.RandomAccess;
 /// Elements are canonical runtime values: Java null is never stored (use PyNone.INSTANCE).
 ///
 /// The backing array is specialized: it is always a {@code long[]} (only Long values), a
-/// {@code double[]} (only finite Double values, a NaN forces the generic representation) or an
-/// {@code Object[]} (everything else). Choosing a representation is a specialization decision,
+/// {@code double[]} (only Double values, NaN included) or an {@code Object[]} (everything else).
+/// Choosing a representation is a specialization decision,
 /// so it belongs to the callers of the typed operations (ListIntrinsics): the primitive
 /// operations never silently convert an incompatible backing array, while the generic
 /// operations promote the storage to an {@code Object[]}. An {@code Object[]} is never
@@ -138,7 +138,7 @@ public final class PyList<E> {
   }
 
   /// Raw zero-based Java update of a double. The backing array must already be a
-  /// {@code double[]}; a NaN would break the double representation invariant.
+  /// {@code double[]}.
   public void set(int index, double value) {
     checkOwner();
     Objects.checkIndex(index, size);
@@ -181,7 +181,7 @@ public final class PyList<E> {
   /// Appends a double, keeping the {@code double} representation.
   ///
   /// The backing array must already be a {@code double[]}, except for {@code EMPTY_ARRAY} which
-  /// initializes one. A NaN would break the double representation invariant.
+  /// initializes one.
   public void append(double value) {
     checkOwner();
     if (elements == EMPTY_ARRAY) {
@@ -290,7 +290,7 @@ public final class PyList<E> {
   /// Inserts at a raw Java index in [0, size], keeping the {@code double} representation.
   ///
   /// The backing array must already be a {@code double[]}, except for {@code EMPTY_ARRAY} which
-  /// initializes one. A NaN would break the double representation invariant.
+  /// initializes one.
   public void insert(int index, double value) {
     checkOwner();
     if (index < 0 || index > size) {
@@ -532,7 +532,7 @@ public final class PyList<E> {
   /// Replaces [from, to) with the given doubles, keeping the {@code double} representation.
   ///
   /// The backing array must already be a {@code double[]}, except for {@code EMPTY_ARRAY} which
-  /// adopts the double representation. A NaN would break the double representation invariant.
+  /// adopts the double representation.
   public void splice(int from, int to, double[] items) {
     Objects.requireNonNull(items);
     checkOwner();
@@ -561,7 +561,7 @@ public final class PyList<E> {
     }
   }
 
-  /// Returns the backing array (a {@code long[]}, a {@code double[]} or an {@code Object[]}) for
+  /// Returns the backing array (a `long[]`, a `double[]` or an `Object[]`) for
   /// representation dispatch.
   ///
   /// ListIntrinsics reaches the raw storage through {@link RT#backingArray}; the owner check

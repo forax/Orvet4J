@@ -21,9 +21,9 @@ import java.util.Objects;
 /// The intrinsics that receive or produce elements dispatch on the backing-array representation
 /// ({@code long[]}, {@code double[]} or {@code Object[]}) and on the runtime class of the
 /// incoming elements using pattern-matching switch statements, so a list made of Longs or of
-/// finite Doubles keeps a primitive backing array. A {@code double[]} never contains NaN: a NaN
-/// is always routed to the generic Object path, which promotes the backing array while
-/// preserving the original reference.
+/// Doubles (NaN included) keeps a primitive backing array. A NaN is stored in a {@code double[]}
+/// by its bit pattern: the runtime gives each NaN a distinct bit pattern (see NaNGenerator), so
+/// NaN identity is preserved without promoting the backing array (see ComparisonIntrinsics).
 public final class ListIntrinsics {
   private ListIntrinsics() {
     throw new AssertionError("no instances");
@@ -81,14 +81,7 @@ public final class ListIntrinsics {
       case double[] array -> {
         switch (value) {
           case Double d -> {
-            // A NaN never enters a double[]: the generic path promotes the list while
-            // preserving the original reference.
-            var dValue = (double) d;
-            if (Double.isNaN(dValue)) {
-              list.set(position, value);
-              return PyNone.INSTANCE;
-            }
-            array[position] = dValue;
+            array[position] = (double) d;
             return PyNone.INSTANCE;
           }
           default -> {
@@ -120,7 +113,7 @@ public final class ListIntrinsics {
   ///
   /// This is the reference implementation of the dispatch strategy: the backing array decides
   /// between the long, double and generic storage operations. A Long uses the long fast path, a
-  /// finite Double the double fast path, a NaN or any other value the generic path which
+  /// Double (NaN included) the double fast path, any other value the generic path which
   /// promotes the backing array. An EMPTY_ARRAY backing array adopts the representation of the
   /// first appended value; an explicitly allocated backing array keeps the representation
   /// requested by PyList.withCapacity.
@@ -144,12 +137,6 @@ public final class ListIntrinsics {
       case double[] _ -> {
         switch (value) {
           case Double d -> {
-            // A NaN never enters a double[]: the generic path promotes the list while
-            // preserving the original reference.
-            if (Double.isNaN(d)) {
-              list.append(value);
-              return;
-            }
             list.append(d);
             return;
           }
@@ -171,10 +158,6 @@ public final class ListIntrinsics {
             return;
           }
           case Double d -> {
-            if (Double.isNaN(d)) {
-              list.append(value);
-              return;
-            }
             list.append(d);
             return;
           }
@@ -215,10 +198,6 @@ public final class ListIntrinsics {
       case double[] _ -> {
         switch (value) {
           case Double d -> {
-            if (Double.isNaN(d)) {
-              list.insert((int) position, value);
-              return PyNone.INSTANCE;
-            }
             list.insert((int) position, d);
             return PyNone.INSTANCE;
           }
@@ -619,18 +598,12 @@ public final class ListIntrinsics {
     return longs;
   }
 
-  /// The items as doubles, or null if any item is not a finite Double (a NaN forces the
-  /// generic Object representation).
+  /// The items as doubles, or null if any item is not a Double.
   private static double[] asDoubleArray(Object[] items) {
     var doubles = new double[items.length];
     for (var i = 0; i < items.length; i++) {
       switch (items[i]) {
-        case Double d -> {
-          if (Double.isNaN(d)) {
-            return null;
-          }
-          doubles[i] = d;
-        }
+        case Double d -> doubles[i] = d;
         default -> { return null; }
       }
     }

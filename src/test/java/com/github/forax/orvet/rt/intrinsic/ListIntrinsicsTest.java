@@ -1458,7 +1458,7 @@ public final class ListIntrinsicsTest {
     return list;
   }
 
-  /// A list whose first appended value is a finite Double, backed by a double[].
+  /// A list whose first appended value is a Double, backed by a double[].
   private static PyList<Object> doubleBackedList(double... values) {
     var list = pyList();
     for (var value : values) {
@@ -1480,7 +1480,7 @@ public final class ListIntrinsicsTest {
     }
 
     @Test
-    public void appendingAFiniteDoubleToAnEmptyListSelectsADoubleBackingArray() {
+    public void appendingADoubleToAnEmptyListSelectsADoubleBackingArray() {
       var list = pyList();
 
       ListIntrinsics.$append$(list, 0.5d);
@@ -1490,14 +1490,16 @@ public final class ListIntrinsicsTest {
     }
 
     @Test
-    public void appendingNaNToAnEmptyListSelectsAnObjectBackingArray() {
-      Object nan = Double.NaN;
+    public void appendingNaNToAnEmptyListSelectsADoubleBackingArray() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = pyList();
 
       ListIntrinsics.$append$(list, nan);
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
-      assertSame(nan, list.get(0));
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertTrue(Double.isNaN((Double) list.get(0)));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits((Double) list.get(0)));
     }
 
     @Test
@@ -1568,28 +1570,33 @@ public final class ListIntrinsicsTest {
   @Nested
   public final class SpecializedNaN {
     @Test
-    public void addingNaNToADoubleBackedListPromotesItToAnObjectBackingArray() {
+    public void addingNaNToADoubleBackedListKeepsADoubleBackingArray() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d, 2.5d);
       assertInstanceOf(double[].class, RT.backingArray(list));
 
       ListIntrinsics.$append$(list, nan);
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
+      assertInstanceOf(double[].class, RT.backingArray(list));
       assertArrayEquals(new Object[]{1.5d, 2.5d, nan}, list.toArray());
     }
 
     @Test
-    public void theOriginalNaNReferenceIsPreservedAfterPromotion() {
+    public void theNaNPayloadIsPreservedByADoubleBackingArray() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d);
       ListIntrinsics.$append$(list, nan);
 
-      assertSame(nan, list.get(1));
+      var stored = (Double) list.get(1);
+      // the element is re-boxed from the primitive array, but the bit pattern is kept
+      assertNotSame(nan, stored);
+      assertTrue(Double.isNaN(stored));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits(stored));
     }
 
     @Test
-    public void afterPromotionNaNIsRemovedOnlyByIdentity() {
+    public void aNaNStoredInADoubleBackedListIsRemovedOnlyByIdentity() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d);
       ListIntrinsics.$append$(list, nan);
@@ -1600,32 +1607,67 @@ public final class ListIntrinsicsTest {
 
       _remove_(list, nan);
       assertArrayEquals(new Object[]{1.5d}, list.toArray());
+      assertInstanceOf(double[].class, RT.backingArray(list));
     }
 
     @Test
-    public void settingNaNIntoADoubleBackedListPromotesIt() {
+    public void aNaNStoredInADoubleBackedListIsFoundOnlyByIdentity() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list, nan);
+
+      assertEquals(1L, _count_(list, nan));
+      assertEquals(1L, _index_(list, nan));
+      assertTrue(ListIntrinsics.$in$(list, nan));
+
+      Object otherNaN = TypeIntrinsics.NaNGenerator.nextNaN();
+      assertEquals(0L, _count_(list, otherNaN));
+      assertFalse(ListIntrinsics.$in$(list, otherNaN));
+      assertThrows(PyValueError.class, () -> _index_(list, otherNaN));
+    }
+
+    @Test
+    public void listEqualityOfNaNsUsesThePayloadForDoubleBackedLists() {
+      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
+      var list1 = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list1, nan);
+      var list2 = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list2, nan);
+
+      // the same NaN payload in both lists is the same NaN
+      assertTrue(ComparisonIntrinsics.$eq$(list1, list2));
+
+      var list3 = doubleBackedList(1.5d);
+      ListIntrinsics.$append$(list3, TypeIntrinsics.NaNGenerator.nextNaN());
+      assertFalse(ComparisonIntrinsics.$eq$(list1, list3));
+    }
+
+    @Test
+    public void settingNaNIntoADoubleBackedListKeepsItDoubleBacked() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d, 2.5d);
 
       ListIntrinsics.$set$(list, 1, nan);
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
-      assertSame(nan, list.get(1));
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits((Double) list.get(1)));
     }
 
     @Test
-    public void insertingNaNIntoADoubleBackedListPromotesIt() {
+    public void insertingNaNIntoADoubleBackedListKeepsItDoubleBacked() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d);
 
       ListIntrinsics.$insert$(list, 0, nan);
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
-      assertSame(nan, list.get(0));
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits((Double) list.get(0)));
     }
 
     @Test
-    public void assigningNaNThroughAnExtendedSlicePromotesTheList() {
+    public void assigningNaNThroughAnExtendedSliceKeepsTheDoubleBackingArray() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d, 2.5d, 3.5d, 4.5d);
 
@@ -1633,13 +1675,14 @@ public final class ListIntrinsicsTest {
           PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, 2L),
           pyList(nan, 30.5d));
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
-      assertSame(nan, list.get(0));
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits((Double) list.get(0)));
       assertArrayEquals(new Object[]{nan, 2.5d, 30.5d, 4.5d}, list.toArray());
     }
 
     @Test
-    public void assigningNaNThroughAContiguousSlicePromotesTheList() {
+    public void assigningNaNThroughAContiguousSliceKeepsTheDoubleBackingArray() {
       Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d, 2.5d, 3.5d);
 
@@ -1647,8 +1690,9 @@ public final class ListIntrinsicsTest {
           PySlice.of(1L, 2L, PyNone.INSTANCE),
           pyList(nan));
 
-      assertInstanceOf(Object[].class, RT.backingArray(list));
-      assertSame(nan, list.get(1));
+      assertInstanceOf(double[].class, RT.backingArray(list));
+      assertEquals(Double.doubleToRawLongBits((Double) nan),
+          Double.doubleToRawLongBits((Double) list.get(1)));
     }
   }
 

@@ -26,6 +26,10 @@ import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.typeName;
 /// Numeric comparisons are exact (an int is never converted to double to be compared). Container
 /// comparisons use a reference-equality shortcut on elements, as CPython does. Top-level NaN
 /// equality still returns false, even when the same boxed Double object is compared with itself.
+/// Because a NaN can be stored in a primitive {@code double[]} is re-boxed on each access, the
+/// reference shortcut is extended with a bit-pattern shortcut: the runtime gives each NaN a
+/// distinct bit pattern (see NaNGenerator), so the bit pattern emulates the object address and
+/// two NaNs with the same bits are the same NaN for container comparisons.
 public final class ComparisonIntrinsics {
   private ComparisonIntrinsics() {
     throw new AssertionError();
@@ -133,6 +137,18 @@ public final class ComparisonIntrinsics {
     switch (left) {
       case PyForeignObject foreign -> {
         return ForeignIntrinsics.sameOrEqual(foreign, left, right);
+      }
+      case Double l -> {
+        switch (right) {
+          case Double r -> {
+            var lValue = (double) l;
+            var rValue = (double) r;
+            return (Double.isNaN(lValue)
+                && Double.doubleToRawLongBits(lValue) == Double.doubleToRawLongBits(rValue))
+                || lValue == rValue;
+          }
+          default -> { return equalsGeneric(left, right); }
+        }
       }
       default -> {
         switch (right) {
