@@ -9,6 +9,7 @@ import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 
@@ -223,18 +224,22 @@ public final class ListIntrinsics {
       throw tooLarge();
     }
     switch (RT.backingArray(left)) {
-      case long[] _ -> {
+      case long[] leftArray -> {
         switch (RT.backingArray(right)) {
-          case long[] _ -> {
-            return concatWith(long.class, left, right, (int) totalSize);
+          case long[] rightArray -> {
+            var newArray = Arrays.copyOf(leftArray, (int) totalSize);
+            System.arraycopy(rightArray, 0, newArray, left.size(), right.size());
+            return RT.wrapList(newArray, newArray.length);
           }
           default -> { return concatOfObjects(left, right); }
         }
       }
-      case double[] _ -> {
+      case double[] leftArray -> {
         switch (RT.backingArray(right)) {
-          case double[] _ -> {
-            return concatWith(double.class, left, right, (int) totalSize);
+          case double[] rightArray -> {
+            var newArray = Arrays.copyOf(leftArray, (int) totalSize);
+            System.arraycopy(rightArray, 0, newArray, left.size(), right.size());
+            return RT.wrapList(newArray, newArray.length);
           }
           default -> { return concatOfObjects(left, right); }
         }
@@ -253,11 +258,30 @@ public final class ListIntrinsics {
     if (count > Integer.MAX_VALUE / (long) list.size()) {
       throw tooLarge();
     }
-    var totalSize = (int) (list.size() * count);
+    var originalSize = list.size();
+    var totalSize = (int) (originalSize * count);
     switch (RT.backingArray(list)) {
-      case long[] _ -> { return repeatWith(long.class, list, count, totalSize); }
-      case double[] _ -> { return repeatWith(double.class, list, count, totalSize); }
-      case Object[] _ -> { return repeatWith(Object.class, list, count, totalSize); }
+      case long[] array -> {
+        var newArray = Arrays.copyOf(array, totalSize);
+        for (var repetition = 1; repetition < count; repetition++) {
+          System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
+        }
+        return RT.wrapList(newArray, newArray.length);
+      }
+      case double[] array -> {
+        var newArray = Arrays.copyOf(array, totalSize);
+        for (var repetition = 1; repetition < count; repetition++) {
+          System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
+        }
+        return RT.wrapList(newArray, newArray.length);
+      }
+      case Object[] array -> {
+        var newArray = Arrays.copyOf(array, totalSize);
+        for (var repetition = 1; repetition < count; repetition++) {
+          System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
+        }
+        return RT.wrapList(newArray, newArray.length);
+      }
       default -> throw new AssertionError("unexpected backing array");
     }
   }
@@ -310,7 +334,7 @@ public final class ListIntrinsics {
     var resolved = slice.resolve(list.size());
     switch (RT.backingArray(list)) {
       case long[] array -> {
-        var result = PyList.<E>withCapacity(long.class, (int) resolved.count());
+        var result = PyList.<E>ofLongs((int) resolved.count());
         var pos = resolved.start();
         for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
           result.appendLong(array[(int) pos]);
@@ -318,7 +342,7 @@ public final class ListIntrinsics {
         return result;
       }
       case double[] array -> {
-        var result = PyList.<E>withCapacity(double.class, (int) resolved.count());
+        var result = PyList.<E>ofDoubles((int) resolved.count());
         var pos = resolved.start();
         for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
           result.appendDouble(array[(int) pos]);
@@ -326,7 +350,7 @@ public final class ListIntrinsics {
         return result;
       }
       case Object[] array -> {
-        var result = PyList.<E>withCapacity(Object.class, (int) resolved.count());
+        var result = PyList.<E>ofObjects((int) resolved.count());
         var pos = resolved.start();
         for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
           result.append((E) array[(int) pos]);
@@ -608,14 +632,6 @@ public final class ListIntrinsics {
       }
     }
     return doubles;
-  }
-
-  private static <E> PyList<E> concatWith(Class<?> elementType, PyList<? extends E> left,
-                                          PyList<? extends E> right, int totalSize) {
-    var result = PyList.<E>withCapacity(elementType, totalSize);
-    result.appendAll(left);
-    result.appendAll(right);
-    return result;
   }
 
   private static <E> PyList<E> concatOfObjects(PyList<? extends E> left, PyList<? extends E> right) {

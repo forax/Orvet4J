@@ -3,6 +3,7 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
+import java.lang.reflect.Array;
 import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -49,6 +50,12 @@ public final class PyList<E> {
     this.elements = elements;
     this.owner = Thread.currentThread();
     super();
+  }
+
+  static <E> PyList<E> wrap(Object array, int size) {
+    var list = new PyList<E>(array);
+    list.size = size;
+    return list;
   }
 
   /// Creates a list by copying the supplied elements.

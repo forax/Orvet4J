@@ -17,8 +17,8 @@ public final class PyListTest {
     @Test
     public void newListsAreEmpty() {
       var empty = new PyList<Object>();
-      var zeroCapacity = PyList.withCapacity(Object.class, 0);
-      var initialCapacity = PyList.withCapacity(Object.class, 8);
+      var zeroCapacity = PyList.ofObjects(0);
+      var initialCapacity = PyList.ofObjects(8);
 
       for (var list : List.of(empty, zeroCapacity, initialCapacity)) {
         assertEquals(0, list.size());
@@ -30,13 +30,13 @@ public final class PyListTest {
     @Test
     public void negativeInitialCapacityIsRejected() {
       assertThrows(IllegalArgumentException.class,
-          () -> PyList.withCapacity(Object.class, -1));
+          () -> PyList.ofObjects(-1));
     }
 
     @Test
     public void excessiveInitialCapacityIsRejected() {
       assertThrows(UnimplementedFeatureError.class,
-          () -> PyList.withCapacity(Object.class, Integer.MAX_VALUE));
+          () -> PyList.ofObjects(Integer.MAX_VALUE));
     }
 
     @Test
@@ -656,20 +656,20 @@ public final class PyListTest {
 
     @Test
     public void withCapacityAllocatesTheRequestedRepresentation() {
-      assertInstanceOf(long[].class, RT.backingArray(PyList.withCapacity(long.class, 8)));
-      assertInstanceOf(double[].class, RT.backingArray(PyList.withCapacity(double.class, 8)));
-      assertInstanceOf(Object[].class, RT.backingArray(PyList.withCapacity(Object.class, 8)));
+      assertInstanceOf(long[].class, RT.backingArray(PyList.ofLongs(8)));
+      assertInstanceOf(double[].class, RT.backingArray(PyList.ofDoubles( 8)));
+      assertInstanceOf(Object[].class, RT.backingArray(PyList.ofObjects(8)));
 
       // an explicitly allocated backing array must respect the requested representation
-      var longs = PyList.withCapacity(long.class, 8);
+      var longs = PyList.ofLongs(8);
       longs.appendLong(1L);
       assertInstanceOf(long[].class, RT.backingArray(longs));
 
-      var doubles = PyList.withCapacity(double.class, 8);
+      var doubles = PyList.ofDoubles(8);
       doubles.appendDouble(1.5d);
       assertInstanceOf(double[].class, RT.backingArray(doubles));
 
-      var objects = PyList.withCapacity(Object.class, 8);
+      var objects = PyList.ofObjects(8);
       objects.append("kept generic");
       assertInstanceOf(Object[].class, RT.backingArray(objects));
     }
