@@ -124,7 +124,7 @@ public final class ListIntrinsics {
       case long[] _ -> {
         switch (value) {
           case Long l -> {
-            list.append(l);
+            list.appendLong(l);
             return;
           }
           // Any other value promotes the list to an Object[].
@@ -137,7 +137,7 @@ public final class ListIntrinsics {
       case double[] _ -> {
         switch (value) {
           case Double d -> {
-            list.append(d);
+            list.appendDouble(d);
             return;
           }
           default -> {
@@ -154,11 +154,11 @@ public final class ListIntrinsics {
         // EMPTY_ARRAY: the first appended value selects the representation.
         switch (value) {
           case Long l -> {
-            list.append(l);
+            list.appendLong(l);
             return;
           }
           case Double d -> {
-            list.append(d);
+            list.appendDouble(d);
             return;
           }
           default -> {
@@ -313,7 +313,7 @@ public final class ListIntrinsics {
         var result = PyList.<E>withCapacity(long.class, (int) resolved.count());
         var pos = resolved.start();
         for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
-          result.append(array[(int) pos]);
+          result.appendLong(array[(int) pos]);
         }
         return result;
       }
@@ -321,7 +321,7 @@ public final class ListIntrinsics {
         var result = PyList.<E>withCapacity(double.class, (int) resolved.count());
         var pos = resolved.start();
         for (var i = 0L; i < resolved.count(); i++, pos += resolved.step()) {
-          result.append(array[(int) pos]);
+          result.appendDouble(array[(int) pos]);
         }
         return result;
       }

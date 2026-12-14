@@ -585,7 +585,7 @@ public final class StringIntrinsicsTest {
     @Test
     public void selfReferentialListNextToOtherElements() {
       var list = new PyList<>();
-      list.append(1L);
+      list.appendLong(1L);
       list.append(list);
       list.append("x");
 

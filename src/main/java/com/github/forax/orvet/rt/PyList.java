@@ -3,7 +3,6 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
-import java.lang.reflect.Array;
 import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -128,7 +127,7 @@ public final class PyList<E> {
   }
 
   /// Raw zero-based Java update of a long. The backing array must already be a {@code long[]}.
-  public void set(int index, long value) {
+  public void setLong(int index, long value) {
     checkOwner();
     Objects.checkIndex(index, size);
     if (!(elements instanceof long[] array)) {
@@ -139,7 +138,7 @@ public final class PyList<E> {
 
   /// Raw zero-based Java update of a double. The backing array must already be a
   /// {@code double[]}.
-  public void set(int index, double value) {
+  public void setDouble(int index, double value) {
     checkOwner();
     Objects.checkIndex(index, size);
     if (!(elements instanceof double[] array)) {
@@ -160,7 +159,7 @@ public final class PyList<E> {
   ///
   /// The backing array must already be a {@code long[]}, except for {@code EMPTY_ARRAY} which
   /// initializes one.
-  public void append(long value) {
+  public void appendLong(long value) {
     checkOwner();
     if (elements == EMPTY_ARRAY) {
       var elements = new long[4];
@@ -182,7 +181,7 @@ public final class PyList<E> {
   ///
   /// The backing array must already be a {@code double[]}, except for {@code EMPTY_ARRAY} which
   /// initializes one.
-  public void append(double value) {
+  public void appendDouble(double value) {
     checkOwner();
     if (elements == EMPTY_ARRAY) {
       var elements = new double[4];

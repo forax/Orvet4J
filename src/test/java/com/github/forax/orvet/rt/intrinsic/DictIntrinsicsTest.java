@@ -1000,7 +1000,7 @@ public final class DictIntrinsicsTest {
       assertSame(list, dict.get("a"));
 
       // The classic "group by" idiom: the returned list is the stored list.
-      ((PyList<Object>) _setdefault_(dict, "a", new PyList<>())).append(1L);
+      ((PyList<Object>) _setdefault_(dict, "a", new PyList<>())).appendLong(1L);
 
       assertEquals(1, list.size());
       assertEquals(dictOf("a", new PyList<>(1L)), dict);
