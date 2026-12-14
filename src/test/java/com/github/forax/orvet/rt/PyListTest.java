@@ -675,15 +675,6 @@ public final class PyListTest {
     }
 
     @Test
-    public void withCapacityRejectsUnsupportedElementClassesAndNegativeCapacities() {
-      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(String.class, 4));
-      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(int.class, 4));
-      assertThrows(NullPointerException.class, () -> PyList.withCapacity(null, 4));
-      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(long.class, -1));
-      assertThrows(IllegalArgumentException.class, () -> PyList.withCapacity(double.class, -1));
-    }
-
-    @Test
     public void mixedRepresentationListsAreEqualsByValue() {
       var longBacked = new PyList<Object>();
       longBacked.appendLong(1L);

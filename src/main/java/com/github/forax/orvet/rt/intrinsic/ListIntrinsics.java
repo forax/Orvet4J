@@ -641,14 +641,6 @@ public final class ListIntrinsics {
     return result;
   }
 
-  private static <E> PyList<E> repeatWith(Class<?> elementType, PyList<? extends E> list,
-                                          long count, int totalSize) {
-    var result = PyList.<E>withCapacity(elementType, totalSize);
-    result.appendAll(list);
-    result.repeatInPlace(count);
-    return result;
-  }
-
   private static Object pop(PyList<?> list, long index) {
     var size = list.size();
     if (size == 0) {

@@ -76,31 +76,6 @@ public final class PyList<E> {
     super();
   }
 
-  /// Creates an empty list backed by an array of the requested representation.
-  ///
-  /// {@code elementType} must be {@code long.class}, {@code double.class} or {@code Object.class}
-  /// and the capacity must be non-negative. The requested representation is respected until an
-  /// incompatible generic operation promotes the backing array to an {@code Object[]}.
-  public static <E> PyList<E> withCapacity(Class<?> elementType, int initialCapacity) {
-    Objects.requireNonNull(elementType);
-    if (initialCapacity < 0) {
-      throw new IllegalArgumentException("negative initial capacity: " + initialCapacity);
-    }
-    if (initialCapacity > MAX_ARRAY_SIZE) {
-      throw tooLarge();
-    }
-    if (elementType == long.class) {
-      return new PyList<>((Object) new long[initialCapacity]);
-    }
-    if (elementType == double.class) {
-      return new PyList<>((Object) new double[initialCapacity]);
-    }
-    if (elementType == Object.class) {
-      return new PyList<>((Object) new Object[initialCapacity]);
-    }
-    throw new IllegalArgumentException("unsupported element type: " + elementType);
-  }
-
   public static <E> PyList<E> ofLongs(int initialCapacity) {
     if (initialCapacity < 0) {
       throw new IllegalArgumentException("negative initial capacity: " + initialCapacity);
