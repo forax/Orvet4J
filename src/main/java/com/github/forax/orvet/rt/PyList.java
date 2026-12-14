@@ -94,6 +94,36 @@ public final class PyList<E> {
     throw new IllegalArgumentException("unsupported element type: " + elementType);
   }
 
+  public static <E> PyList<E> ofLongs(int initialCapacity) {
+    if (initialCapacity < 0) {
+      throw new IllegalArgumentException("negative initial capacity: " + initialCapacity);
+    }
+    if (initialCapacity > MAX_ARRAY_SIZE) {
+      throw tooLarge();
+    }
+    return new PyList<>(new long[initialCapacity]);
+  }
+
+  public static <E> PyList<E> ofDoubles(int initialCapacity) {
+    if (initialCapacity < 0) {
+      throw new IllegalArgumentException("negative initial capacity: " + initialCapacity);
+    }
+    if (initialCapacity > MAX_ARRAY_SIZE) {
+      throw tooLarge();
+    }
+    return new PyList<>(new double[initialCapacity]);
+  }
+
+  public static <E> PyList<E> ofObjects(int initialCapacity) {
+    if (initialCapacity < 0) {
+      throw new IllegalArgumentException("negative initial capacity: " + initialCapacity);
+    }
+    if (initialCapacity > MAX_ARRAY_SIZE) {
+      throw tooLarge();
+    }
+    return new PyList<E>(new Object[initialCapacity]);
+  }
+
   /// Current number of elements.
   public int size() {
     checkOwner();
