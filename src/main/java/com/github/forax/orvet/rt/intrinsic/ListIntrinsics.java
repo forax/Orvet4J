@@ -218,6 +218,7 @@ public final class ListIntrinsics {
 
   /// Python list + list. The result is always a distinct mutable list.
   @Intrinsic
+  @SuppressWarnings("unchecked")
   public static <E> PyList<E> $concat$(PyList<? extends E> left, PyList<? extends E> right) {
     var totalSize = (long) left.size() + right.size();
     if (totalSize > Integer.MAX_VALUE) {
@@ -229,7 +230,7 @@ public final class ListIntrinsics {
           case long[] rightArray -> {
             var newArray = Arrays.copyOf(leftArray, (int) totalSize);
             System.arraycopy(rightArray, 0, newArray, left.size(), right.size());
-            return RT.wrapList(newArray, newArray.length);
+            return (PyList<E>) PyList.wrapLongs(newArray);
           }
           default -> { return concatOfObjects(left, right); }
         }
@@ -239,7 +240,7 @@ public final class ListIntrinsics {
           case double[] rightArray -> {
             var newArray = Arrays.copyOf(leftArray, (int) totalSize);
             System.arraycopy(rightArray, 0, newArray, left.size(), right.size());
-            return RT.wrapList(newArray, newArray.length);
+            return (PyList<E>) PyList.wrapDoubles(newArray);
           }
           default -> { return concatOfObjects(left, right); }
         }
@@ -251,6 +252,7 @@ public final class ListIntrinsics {
 
   /// Python list * count. The result is always a distinct mutable list, including count == 1.
   @Intrinsic
+  @SuppressWarnings("unchecked")
   public static <E> PyList<E> $repeat$(PyList<? extends E> list, long count) {
     if (count <= 0 || list.isEmpty()) {
       return new PyList<>();
@@ -266,21 +268,21 @@ public final class ListIntrinsics {
         for (var repetition = 1; repetition < count; repetition++) {
           System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
         }
-        return RT.wrapList(newArray, newArray.length);
+        return (PyList<E>) PyList.wrapLongs(newArray);
       }
       case double[] array -> {
         var newArray = Arrays.copyOf(array, totalSize);
         for (var repetition = 1; repetition < count; repetition++) {
           System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
         }
-        return RT.wrapList(newArray, newArray.length);
+        return (PyList<E>) PyList.wrapDoubles(newArray);
       }
       case Object[] array -> {
         var newArray = Arrays.copyOf(array, totalSize);
         for (var repetition = 1; repetition < count; repetition++) {
           System.arraycopy(array, 0, newArray, repetition * originalSize, originalSize);
         }
-        return RT.wrapList(newArray, newArray.length);
+        return (PyList<E>) PyList.wrapObjects(newArray);
       }
       default -> throw new AssertionError("unexpected backing array");
     }

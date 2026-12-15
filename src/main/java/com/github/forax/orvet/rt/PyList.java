@@ -3,7 +3,6 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 
-import java.lang.reflect.Array;
 import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -52,10 +51,11 @@ public final class PyList<E> {
     super();
   }
 
-  static <E> PyList<E> wrap(Object array, int size) {
-    var list = new PyList<E>(array);
-    list.size = size;
-    return list;
+  private PyList(Object elements, int size) {
+    this.elements = elements;
+    this.size = size;
+    this.owner = Thread.currentThread();
+    super();
   }
 
   /// Creates a list by copying the supplied elements.
@@ -104,6 +104,35 @@ public final class PyList<E> {
       throw tooLarge();
     }
     return new PyList<E>(new Object[initialCapacity]);
+  }
+
+  /// Wrap an existing array,
+  /// This is not thread-safe to modify that array by another thread.
+  public static PyList<Long> wrapLongs(long... values) {
+    if (values.length == 0) {
+      return new PyList<Long>(EMPTY_ARRAY);
+    }
+    return new PyList<>(values, values.length);
+  }
+
+  /// Wrap an existing array,
+  /// This is not thread-safe to modify that array by another thread.
+  public static PyList<Double> wrapDoubles(double... values) {
+    if (values.length == 0) {
+      return new PyList<Double>(EMPTY_ARRAY);
+    }
+    return new PyList<>(values, values.length);
+  }
+
+  /// Wrap an existing array,
+  /// This array should not contain any null value.
+  /// This is not thread-safe to modify that array by another thread.
+  @SafeVarargs
+  public static <E> PyList<E> wrapObjects(E... values) {
+    if (values.length == 0) {
+      return new PyList<E>(EMPTY_ARRAY);
+    }
+    return new PyList<>(values, values.length);
   }
 
   /// Current number of elements.

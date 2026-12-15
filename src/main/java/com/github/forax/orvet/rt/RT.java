@@ -50,10 +50,6 @@ public final class RT {
     return list.backingArray();
   }
 
-  public static <E> PyList<E> wrapList(Object backingArray, int size) {
-    return PyList.wrap(backingArray, size);
-  }
-
   /// Imports a Python module through the runtime of the running execution: the module is
   /// imported in the sub-interpreter created for the current execution, so the same module
   /// name can resolve to different module objects in two different executions.
