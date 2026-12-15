@@ -57,7 +57,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Function arguments | Positional arguments, positional-only parameters, one `*args` parameter, keyword arguments,<br/> keyword-only parameters, default values and `**kwargs` for user-defined functions |
 | Numeric types | Integers, arbitrary-precision integer arithmetic, floating-point values and mixed integer/float arithmetic |
 | Operators | Arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts and augmented assignments |
-| Comparisons | Equality, ordering, chained comparisons and membership |
+| Comparisons | Equality, identity, ordering, chained comparisons and membership |
 | Boolean expressions | `and`, `or`, `not`, conditional expressions and truth-value testing |
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
@@ -90,7 +90,6 @@ The following Python features are currently outside the supported subset:
 - `try` / `except` / `finally`, `raise`, `assert` and `with`.
 - Bytes literals and t-strings.
 - `*` / `**` argument unpacking at call sites and starred tuple/list display expressions.
-- `is` and `is not` comparisons.
 
 Imports of Python modules are supported through the CPython foreign object integration described below.
 

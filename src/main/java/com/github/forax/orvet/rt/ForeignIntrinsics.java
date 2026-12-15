@@ -255,6 +255,18 @@ public final class ForeignIntrinsics {
     return invokeBoolOperator2(foreign, ForeignPythonRuntime.OpKind.GE, left, right);
   }
 
+  /// Python identity comparison. Unlike [#sameOrEqual], this never falls back to equality.
+  public static boolean is(PyForeignObject foreign, Object left, Object right) {
+    if (left == right) {
+      return true;
+    }
+    try {
+      return (Boolean) invokeOperator2(foreign, OpKind.IS, left, right);
+    } catch (PyUnconvertibleError _) {
+      return false;  // the other operand has no Python representation
+    }
+  }
+
   /// Identity-aware equality: Java reference identity first (two references to the same
   /// wrapper denote the same Python object), then Python identity `is` (two different
   /// wrappers can represent the same underlying CPython object), then Python equality.

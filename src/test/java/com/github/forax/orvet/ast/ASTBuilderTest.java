@@ -137,6 +137,9 @@ public final class ASTBuilderTest {
     assertAst("a >= b\n", "(block (expr (compare a >= b)))");
     assertAst("a in b\n", "(block (expr (compare a in b)))");
     assertAst("a not in b\n", "(block (expr (compare a not in b)))");
+    assertAst("a is b\n", "(block (expr (compare a is b)))");
+    assertAst("a is not b\n", "(block (expr (compare a is not b)))");
+    assertAst("a is b is c\n", "(block (expr (compare a is b is c)))");
     assertAst("a < b <= c\n", "(block (expr (compare a < b <= c)))");
     assertAst("a == b != c\n", "(block (expr (compare a == b != c)))");
   }
@@ -396,8 +399,6 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedExpressions() {
     assertUnsupported("x = lambda: 1\n", "lambda", 1, 4);
-    assertUnsupported("a is b\n", "is", 1, 2);
-    assertUnsupported("a is not b\n", "is not", 1, 2);
     assertUnsupported("x = {1, 2}\n", "set display", 1, 4);
     assertUnsupported("x = [i for i in y]\n", "list comprehension", 1, 4);
     assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);

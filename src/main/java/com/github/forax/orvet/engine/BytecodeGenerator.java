@@ -782,6 +782,12 @@ public final class BytecodeGenerator {
           mv.visitInsn(ICONST_1);
           mv.visitInsn(IXOR);
         }
+        case IS -> intrinsic(COMPARISON, "$is$", BINARY_BOOL);
+        case IS_NOT -> {
+          intrinsic(COMPARISON, "$is$", BINARY_BOOL);
+          mv.visitInsn(ICONST_1);
+          mv.visitInsn(IXOR);
+        }
       }
     }
 

@@ -405,6 +405,16 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
+    public void identityComparisons() {
+      assertEquals(true, eval("x = None is None", "x"));
+      assertEquals(false, eval("x = None is not None", "x"));
+      assertEquals(true, eval("a = []\nb = a\nx = a is b", "x"));
+      assertEquals(false, eval("x = [] is []", "x"));
+      assertEquals(true, eval("x = [] is not []", "x"));
+      assertEquals(true, eval("a = []\nb = a\nc = a\nx = a is b is c", "x"));
+    }
+
+    @Test
     public void comparisonChainsEvaluateEachOperandOnce() {
       assertEquals(true, eval("x = 1 < 2 < 3 < 4", "x"));
       assertEquals(false, eval("x = 1 < 2 < 3 > 4", "x"));

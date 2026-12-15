@@ -28,7 +28,8 @@ public sealed interface Expr {
   }
 
   enum CompareOperator {
-    EQ("=="), NE("!="), LT("<"), LE("<="), GT(">"), GE(">="), IN("in"), NOT_IN("not in");
+    EQ("=="), NE("!="), LT("<"), LE("<="), GT(">"), GE(">="),
+    IN("in"), NOT_IN("not in"), IS("is"), IS_NOT("is not");
 
     private final String symbol;
     CompareOperator(String symbol) { this.symbol = symbol; }

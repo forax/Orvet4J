@@ -133,6 +133,28 @@ public final class ComparisonIntrinsics {
   }
 
   @Intrinsic
+  public static boolean $is$(Object left, Object right) {
+    if (left == right) {
+      return true;
+    }
+    switch (left) {
+      case PyForeignObject foreign -> {
+        return ForeignIntrinsics.is(foreign, left, right);
+      }
+      default -> {
+        switch (right) {
+          case PyForeignObject foreign -> {
+            return ForeignIntrinsics.is(foreign, left, right);
+          }
+          default -> {
+            return false;
+          }
+        }
+      }
+    }
+  }
+
+  @Intrinsic
   public static boolean $sameOrEq$(Object left, Object right) {
     switch (left) {
       case PyForeignObject foreign -> {

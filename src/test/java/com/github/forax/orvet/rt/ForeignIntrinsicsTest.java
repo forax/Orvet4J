@@ -307,6 +307,9 @@ public final class ForeignIntrinsicsTest {
 
         // two different wrappers around the same underlying Python object
         assertNotSame(sharedA, sharedB, "the two wrappers are distinct Java objects");
+        assertTrue(ComparisonIntrinsics.$is$(sharedA, sharedB),
+            "is must use Python identity, not Java wrapper identity");
+        assertFalse(ComparisonIntrinsics.$is$(probe, other), "equal values are not identical");
         assertTrue(ComparisonIntrinsics.$sameOrEq$(sharedA, sharedB),
             "the identity must come from Python `is`, not Java ==");
         assertTrue(ComparisonIntrinsics.$eq$(sharedA, sharedB));

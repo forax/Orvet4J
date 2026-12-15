@@ -848,8 +848,8 @@ public final class ASTBuilder {
         case Gte_bitwise_orContext _ -> Expr.CompareOperator.GE;
         case In_bitwise_orContext _ -> Expr.CompareOperator.IN;
         case Notin_bitwise_orContext _ -> Expr.CompareOperator.NOT_IN;
-        case Isnot_bitwise_orContext c -> throw unsupported("is not", c);
-        case Is_bitwise_orContext c -> throw unsupported("is", c);
+        case Isnot_bitwise_orContext _ -> Expr.CompareOperator.IS_NOT;
+        case Is_bitwise_orContext _ -> Expr.CompareOperator.IS;
         default -> throw new AssertionError(op.getText());
       });
       rest.add(expr(op.getChild(op.getChildCount() - 1)));
