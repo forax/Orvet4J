@@ -467,15 +467,11 @@ public final class ListIntrinsics {
   private static final Object[] EMPTY = new Object[0];
 
   static PyFunction method(String name, String... parameterNames) {
-    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class,
-        name, 0,
-        EMPTY, parameterNames);
+    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class, name, 0, EMPTY, 0, parameterNames);
   }
 
   static PyFunction method(String name, int flags, Object[] defaults, String... parameterNames) {
-    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class,
-        name, flags,
-        defaults, parameterNames);
+    return RT.defineMethodFunction(ListIntrinsics.class, PyList.class, name, flags, defaults, 0, parameterNames);
   }
 
   public static Map<String, PyFunction> methodMap() {

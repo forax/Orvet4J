@@ -10,6 +10,7 @@ import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
+import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -1931,7 +1932,7 @@ public final class BytecodeGeneratorTest {
 
     @Test
     public void bigIntegerIndexRaisesIndexError() {
-      assertThrows(PyIndexError.class,
+      assertThrows(PyOverflowError.class,
           () -> eval("x = [1]; y = x[9223372036854775808]", "y"));
     }
   }

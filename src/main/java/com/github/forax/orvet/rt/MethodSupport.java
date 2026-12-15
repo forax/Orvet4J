@@ -7,6 +7,7 @@ import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.ListIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandle;
@@ -51,6 +52,9 @@ final class MethodSupport {
       protected MethodTable computeValue(Class<?> type) {
         if (type == String.class) {
           return new MethodTable(StringIntrinsics.class, StringIntrinsics.methodMap());
+        }
+        if (PyTuple.class.isAssignableFrom(type)) {
+          return new MethodTable(TupleIntrinsics.class, TupleIntrinsics.methodMap());
         }
         if (type == PyList.class) {
           return new MethodTable(ListIntrinsics.class, ListIntrinsics.methodMap());
@@ -189,6 +193,7 @@ final class MethodSupport {
     private FunctionAndTest findFunction(Object receiver) {
       return switch (receiver) {
         case PyForeignObject foreign -> findForeignMethod(foreign);
+        case PyTuple _ -> findInIntrinsicClass(receiver);
         case String _ -> findInIntrinsicClass(receiver);
         case PyList<?> _ -> findInIntrinsicClass(receiver);
         case PyDict<?, ?> _ -> findInIntrinsicClass(receiver);

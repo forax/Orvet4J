@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
+import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyTuple.PyTuple1;
@@ -7,9 +8,12 @@ import com.github.forax.orvet.rt.PyTuple.PyTuple2;
 import com.github.forax.orvet.rt.PyTuple.PyTuple3;
 import com.github.forax.orvet.rt.PyTuple.PyTuple4;
 import com.github.forax.orvet.rt.PyTuple.PyTupleN;
+import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
+import com.github.forax.orvet.rt.error.PyValueError;
 
 import java.util.Arrays;
+import java.util.Map;
 
 /// Python tuple operations for every tuple shape.
 public final class TupleIntrinsics {
@@ -170,6 +174,113 @@ public final class TupleIntrinsics {
     }
   }
 
+  // -- tuple.count(value), tuple.index(value, start=0, stop=sys.maxsize)
+
+  public static long count(PyTuple tuple, Object value) {
+    return switch (tuple) {
+      case PyTuple1 t -> ComparisonIntrinsics.$sameOrEq$(t.item0(), value) ? 1L : 0L;
+      case PyTuple2 t ->
+          (ComparisonIntrinsics.$sameOrEq$(t.item0(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item1(), value) ? 1L : 0L);
+      case PyTuple3 t ->
+          (ComparisonIntrinsics.$sameOrEq$(t.item0(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item1(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item2(), value) ? 1L : 0L);
+      case PyTuple4 t ->
+          (ComparisonIntrinsics.$sameOrEq$(t.item0(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item1(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item2(), value) ? 1L : 0L) +
+          (ComparisonIntrinsics.$sameOrEq$(t.item3(), value) ? 1L : 0L);
+      case PyTupleN t -> tupleNCount(t, value);
+    };
+  }
+
+  public static long index(PyTuple tuple, Object value, long start, long stop) {
+    return switch (tuple) {
+      case PyTuple1 t -> {
+        var from = normalizeStart(start, 1);
+        var to = normalizeStop(stop, 1);
+        if (from <= 0 && 0 < to && ComparisonIntrinsics.$sameOrEq$(t.item0(), value)) {
+          yield 0L;
+        }
+        throw tupleIndexNotFound();
+      }
+      case PyTuple2 t -> {
+        var from = normalizeStart(start, 2);
+        var to = normalizeStop(stop, 2);
+        if (from <= 0 && 0 < to && ComparisonIntrinsics.$sameOrEq$(t.item0(), value)) {
+          yield 0L;
+        }
+        if (from <= 1 && 1 < to && ComparisonIntrinsics.$sameOrEq$(t.item1(), value)) {
+          yield 1L;
+        }
+        throw tupleIndexNotFound();
+      }
+      case PyTuple3 t -> {
+        var from = normalizeStart(start, 3);
+        var to = normalizeStop(stop, 3);
+        if (from <= 0 && 0 < to && ComparisonIntrinsics.$sameOrEq$(t.item0(), value)) {
+          yield 0L;
+        }
+        if (from <= 1 && 1 < to && ComparisonIntrinsics.$sameOrEq$(t.item1(), value)) {
+          yield 1L;
+        }
+        if (from <= 2 && 2 < to && ComparisonIntrinsics.$sameOrEq$(t.item2(), value)) {
+          yield 2L;
+        }
+        throw tupleIndexNotFound();
+      }
+      case PyTuple4 t -> {
+        var from = normalizeStart(start, 4);
+        var to = normalizeStop(stop, 4);
+        if (from <= 0 && 0 < to && ComparisonIntrinsics.$sameOrEq$(t.item0(), value)) {
+          yield 0L;
+        }
+        if (from <= 1 && 1 < to && ComparisonIntrinsics.$sameOrEq$(t.item1(), value)) {
+          yield 1L;
+        }
+        if (from <= 2 && 2 < to && ComparisonIntrinsics.$sameOrEq$(t.item2(), value)) {
+          yield 2L;
+        }
+        if (from <= 3 && 3 < to && ComparisonIntrinsics.$sameOrEq$(t.item3(), value)) {
+          yield 3L;
+        }
+        throw tupleIndexNotFound();
+      }
+      case PyTupleN t -> tupleNIndex(t, value, start, stop);
+    };
+  }
+
+
+  // -- method table
+
+  private static final Object[] EMPTY = new Object[0];
+
+  private static PyFunction method(String name, int flags, Object[] defaults,
+                                   int positionalOnlyCount, String... parameterNames) {
+    return RT.defineMethodFunction(TupleIntrinsics.class, PyTuple.class,
+        name, flags, defaults, positionalOnlyCount, parameterNames);
+  }
+
+  public static Map<String, PyFunction> methodMap() {
+    return Map.of(
+        "count", method("count", 0, EMPTY, 2, "self", "value"),
+        "index", method("index", 0, new Object[] { 0L, Long.MAX_VALUE }, 4,
+            "self", "value", "start", "stop")
+    );
+  }
+
+  public static Object _count_(PyTuple tuple, Object value) {
+    return count(tuple, value);
+  }
+
+  public static Object _index_(PyTuple tuple, Object value, Object start, Object stop) {
+    return index(tuple, value,
+        ItemIntrinsics.$toIndex$(start, "tuple"),
+        ItemIntrinsics.$toIndex$(stop, "tuple"));
+  }
+
+
   // TupleIntrinsics
   @Intrinsic
   public static PyTuple $slice$(PyTuple tuple, PySlice slice) {
@@ -191,6 +302,49 @@ public final class TupleIntrinsics {
 
 
   // -- helpers
+
+  private static long tupleNCount(PyTupleN tuple, Object value) {
+    var count = 0L;
+    for (var i = 0; i < tuple.itemCount(); i++) {
+      if (ComparisonIntrinsics.$sameOrEq$(tuple.itemAt(i), value)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private static long tupleNIndex(PyTupleN tuple, Object value, long start, long stop) {
+    var size = tuple.itemCount();
+    var from = normalizeStart(start, size);
+    var to = normalizeStop(stop, size);
+    for (var i = from; i < to; i++) {
+      if (ComparisonIntrinsics.$sameOrEq$(tuple.itemAt((int) i), value)) {
+        return i;
+      }
+    }
+    throw tupleIndexNotFound();
+  }
+
+  private static long normalizeStart(long start, int size) {
+    if (start < 0) {
+      start += size;
+      if (start < 0) {
+        start = 0;
+      }
+    }
+    return start;
+  }
+
+  private static long normalizeStop(long stop, int size) {
+    if (stop < 0) {
+      return stop + size;
+    }
+    return Math.min(stop, size);
+  }
+
+  private static PyValueError tupleIndexNotFound() {
+    return new PyValueError("tuple.index(x): x not in tuple");
+  }
 
   private static boolean tupleNContains(PyTupleN tuple, Object item) {
     for (var i = 0; i < tuple.itemCount(); i++) {

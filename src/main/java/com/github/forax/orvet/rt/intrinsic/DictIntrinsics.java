@@ -2,7 +2,6 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
-import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyTuple;
@@ -94,21 +93,15 @@ public final class DictIntrinsics {
   private static final Object MISSING = new Object();
 
   static PyFunction method(String name, String... parameterNames) {
-    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class,
-        name, 0,
-        EMPTY, parameterNames);
+    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class, name, 0, EMPTY, 0, parameterNames);
   }
 
   static PyFunction method(String name, int flags, Object[] defaults, String... parameterNames) {
-    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class,
-        name, flags,
-        defaults, parameterNames);
+    return RT.defineMethodFunction(DictIntrinsics.class, PyDict.class, name, flags, defaults, 0, parameterNames);
   }
 
   static PyFunction methodFactory(String name, int flags, Class<?> receiverClass, Object[] defaults, String... parameterNames) {
-    return RT.defineMethodFunction(DictIntrinsics.class, receiverClass,
-        name, flags,
-        defaults, parameterNames);
+    return RT.defineMethodFunction(DictIntrinsics.class, receiverClass, name, flags, defaults, 0, parameterNames);
   }
 
   public static Map<String, PyFunction> methodMap() {

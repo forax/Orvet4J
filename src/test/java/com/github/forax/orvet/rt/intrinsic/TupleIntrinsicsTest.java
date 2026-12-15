@@ -10,6 +10,7 @@ import com.github.forax.orvet.rt.PyTuple.PyTuple4;
 import com.github.forax.orvet.rt.PyTuple.PyTupleN;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyIndexError;
+import com.github.forax.orvet.rt.error.PyValueError;
 import org.junit.jupiter.api.Test;
 
 import java.lang.invoke.MethodHandle;
@@ -144,6 +145,45 @@ public final class TupleIntrinsicsTest {
   public void repetitionTooLargeForAJavaArray() {
     assertThrows(OutOfMemoryError.class, () -> $repeat$(fromArray(1L, 2L), Long.MAX_VALUE));
     assertThrows(OutOfMemoryError.class, () -> $repeat$(fromArray(1L), Integer.MAX_VALUE + 1L));
+  }
+
+  @Test
+  public void countWorksForEveryTupleShapeAndUsesPythonEquality() {
+    var tuples = List.of(
+        fromArray(),
+        fromArray(1L),
+        fromArray(1L, 1L),
+        fromArray(1L, 2L, 1L),
+        fromArray(1L, 2L, 1L, 2L),
+        fromArray(1L, 2L, 1L, 2L, 1L),
+        new PyTupleN(new Object[]{1L, 2L, 1L}));
+    var expected = new long[]{0, 1, 2, 2, 2, 3, 2};
+
+    for (var i = 0; i < tuples.size(); i++) {
+      assertEquals(expected[i], count(tuples.get(i), 1L));
+    }
+
+    // bool, int and float values compare equal in Python.
+    assertEquals(3L, count(fromArray(1L, true, 1.0, 2L), 1L));
+    assertEquals(0L, count(fromArray(1L, 2L), 99L));
+  }
+
+  @Test
+  public void indexSupportsPythonStartStopNormalization() {
+    var tuple = fromArray(10L, 20L, 10L, 30L, 10L);
+
+    assertEquals(0L, index(tuple, 10L, 0L, Long.MAX_VALUE));
+    assertEquals(2L, index(tuple, 10L, 1L, Long.MAX_VALUE));
+    assertEquals(4L, index(tuple, 10L, -2L, Long.MAX_VALUE));
+    assertEquals(2L, index(tuple, 10L, -4L, -1L));
+    assertEquals(0L, index(tuple, 10L, Long.MIN_VALUE, -1L));
+    assertEquals(0L, index(tuple, 10L, -99L, Long.MAX_VALUE));
+
+    var error = assertThrows(PyValueError.class, () -> index(tuple, 10L, 3L, 4L));
+    assertEquals("tuple.index(x): x not in tuple", error.getMessage());
+    assertThrows(PyValueError.class, () -> index(tuple, 10L, 4L, 4L));
+    assertThrows(PyValueError.class, () -> index(tuple, 10L, 0L, -10L));
+    assertThrows(PyValueError.class, () -> index(tuple, 10L, Long.MAX_VALUE, Long.MAX_VALUE));
   }
 
   @Test

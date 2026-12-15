@@ -1,15 +1,11 @@
 package com.github.forax.orvet.rt;
 
-import com.github.forax.orvet.rt.intrinsic.UnpackIntrinsics;
-
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 /// Contains all bootstrap methods entry points
 public final class RT {
@@ -34,11 +30,15 @@ public final class RT {
     return loader.define(className, bytes);
   }
 
+  /// Defines an intrinsic-backed method and the number of leading positional-only parameters.
+  /// The receiver is included in {@code positionalOnlyCount}.
   public static PyFunction defineMethodFunction(Class<?> intrinsicsClass, Class<?> receiverClass, String name,
-                                                 int flags, Object[] defaults, String... parameterNames) {
-    List<String> parameters = List.of(parameterNames);
-    PyFunction.CodeContext context = new PyFunction.MethodContext(intrinsicsClass, receiverClass);
-    var code = PyFunction.Code.builtin(name, parameters, flags, defaults.length, 0, parameters.size(), context);
+                                                 int flags, Object[] defaults, int positionalOnlyCount,
+                                                 String... parameterNames) {
+    var parameters = List.of(parameterNames);
+    var context = new PyFunction.MethodContext(intrinsicsClass, receiverClass);
+    var code = PyFunction.Code.builtin(name, parameters, flags, defaults.length,
+        positionalOnlyCount, parameters.size(), context);
     return new PyFunction(code, new Object[0], defaults);
   }
 

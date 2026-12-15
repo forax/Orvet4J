@@ -8,7 +8,7 @@ import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
-import com.github.forax.orvet.rt.error.PyIndexError;
+import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
 import java.math.BigInteger;
@@ -113,15 +113,20 @@ public final class ItemIntrinsics {
     throw typeError("'" + typeName(container) + "' object doesn't support item deletion");
   }
 
-  /// Converts Long and Boolean to long.
-  /// A BigInteger raises IndexError("cannot fit 'int' into an index-sized integer").
-  /// Anything else raises TypeError("list indices must be integers or slices, not str").
+  /// Converts Long, Boolean and an in-range BigInteger to long.
+  /// An out-of-range BigInteger raises OverflowError. Anything else raises TypeError.
   @Intrinsic
   public static long $toIndex$(Object index, String name) {
     return switch (index) {
       case Long l -> l;
       case Boolean b -> b ? 1L : 0L;
-      case BigInteger _ -> throw new PyIndexError("cannot fit 'int' into an index-sized integer");
+      case BigInteger b -> {
+        try {
+          yield b.longValueExact();
+        } catch (ArithmeticException e) {
+          throw new PyOverflowError("cannot fit 'int' into an index-sized integer", e);
+        }
+      }
       default -> throw typeError(name + " indices must be integers or slices, not " + typeName(index));
     };
   }

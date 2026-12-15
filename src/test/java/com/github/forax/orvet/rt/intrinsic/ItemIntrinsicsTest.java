@@ -3,7 +3,7 @@ package com.github.forax.orvet.rt.intrinsic;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyTuple;
-import com.github.forax.orvet.rt.error.PyIndexError;
+import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -143,8 +143,19 @@ public final class ItemIntrinsicsTest {
         }
 
         @Test
-        public void bigIntegerRaisesIndexError() {
-            assertThrows(PyIndexError.class, () -> $toIndex$(BigInteger.ONE, "list"));
+        public void inRangeBigIntegerIsConverted() {
+            assertEquals(1L, $toIndex$(BigInteger.ONE, "list"));
+            assertEquals(Long.MIN_VALUE, $toIndex$(BigInteger.valueOf(Long.MIN_VALUE), "list"));
+            assertEquals(Long.MAX_VALUE, $toIndex$(BigInteger.valueOf(Long.MAX_VALUE), "list"));
+        }
+
+        @Test
+        public void outOfRangeBigIntegerRaisesOverflowError() {
+            var tooLarge = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE);
+            var tooSmall = BigInteger.valueOf(Long.MIN_VALUE).subtract(BigInteger.ONE);
+
+            assertThrows(PyOverflowError.class, () -> $toIndex$(tooLarge, "list"));
+            assertThrows(PyOverflowError.class, () -> $toIndex$(tooSmall, "list"));
         }
 
         @Test

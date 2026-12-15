@@ -238,7 +238,7 @@ Intrinsic entry points are public static methods annotated `@Intrinsic`, with na
 | `ArithmeticIntrinsics` | numeric/string/tuple/list arithmetic, unary and bitwise operations, shifts and augmented assignment |
 | `ComparisonIntrinsics` | equality, inequality, ordering, comparison chains and identity-or-equality helper |
 | `HashingIntrinsics` | hashes for supported canonical values and explicit NaN policy |
-| `TupleIntrinsics` | tuple factories, size/get/concat/repeat/membership/slicing |
+| `TupleIntrinsics` | tuple factories, size/get/concat/repeat/membership/slicing/count/index |
 | `ListIntrinsics` | list construction, size/get/set/delete/concat/repeat/in-place operations/membership/slicing |
 | `DictIntrinsics` | dict construction, size/get/set/delete/membership/equality and selected dict methods |
 | `ItemIntrinsics` | `len`, generic get/set/delete item, index conversion and subscripting |
