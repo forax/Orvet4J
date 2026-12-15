@@ -66,6 +66,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Other types | `None`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries and ranges |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
+| Exceptions | `raise expr`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |
 
 Some implementation details are worth noting:
 
@@ -74,6 +75,13 @@ Some implementation details are worth noting:
 - Lists and dictionaries are mutable; everything else is immutable.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
+- Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...); matching uses
+  the JVM exception tables, so Java inheritance provides the Python subclass matching.
+- A bare `raise`, `raise ... from ...` and `except*` are rejected; an `except ... as name` alias is
+  deleted after its handler, so using it afterwards is a semantic error and capturing it in a nested
+  function is rejected.
+- `return`, `break` and `continue` inside a `finally` block are rejected (CPython 3.14,
+  which only emits a `SyntaxWarning`).
 - The runtime is designed for concurrency (no GIL); mutable objects are confined to their owner thread,
   and global bindings have volatile semantics.
 
@@ -87,7 +95,8 @@ The following Python features are currently outside the supported subset:
 - Set operations and set literals.
 - List, dictionary and set comprehensions.
 - `from ... import ...`, relative imports and import alias stores.
-- `try` / `except` / `finally`, `raise`, `assert` and `with`.
+- Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
+  classes, `assert` and `with`.
 - Bytes literals and t-strings.
 - `*` / `**` argument unpacking at call sites and starred tuple/list display expressions.
 

@@ -41,6 +41,7 @@ public final class ScopeAnalyzer {
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
+    private final LinkedHashSet<String> aliases;
     private final LinkedHashMap<String, Integer> assignmentCounts;
     private final LinkedHashSet<String> loopAssigned;
     private final ArrayList<FunctionScope> children;
@@ -53,6 +54,7 @@ public final class ScopeAnalyzer {
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
+      this.aliases = new LinkedHashSet<>();
       this.assignmentCounts = new LinkedHashMap<>();
       this.loopAssigned = new LinkedHashSet<>();
       this.children = new ArrayList<>();
@@ -63,6 +65,17 @@ public final class ScopeAnalyzer {
     private void addParam(Stmt.FunctionDef.Param param) {
       locals.add(param.name());
       params.add(param.name());
+    }
+
+    /// An exception alias is a local binding created by `except ... as name`; it is deleted
+    /// after its handler, so it can not be captured by a nested function.
+    private void addAlias(String name) {
+      locals.add(name);
+      aliases.add(name);
+    }
+
+    private boolean isAlias(String name) {
+      return aliases.contains(name);
     }
 
     private void recordAssignment(String name, boolean inLoop) {
@@ -147,7 +160,7 @@ public final class ScopeAnalyzer {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
     var module = new FunctionScope(/*parent=*/null, /*function=*/null);  // never escapes
-    collectStatements(stmts, module, /*inLoop=*/false);
+    collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module);
     checkEffectivelyFinal(module);
     checkDefiniteAssignment(stmts, module);
@@ -178,17 +191,20 @@ public final class ScopeAnalyzer {
       parent.children.add(scope);
       parent.childByDef.put(function, scope);
     }
-    collectStatements(function.body().stmts(), scope, /*inLoop=*/false);
+    // a nested function body is not part of a surrounding finalizer of the enclosing function
+    collectStatements(function.body().stmts(), scope, /*inLoop=*/false, /*finallyDepth=*/0);
     return scope;
   }
 
-  private static void collectStatements(List<Stmt> stmts, FunctionScope scope, boolean inLoop) {
+  private static void collectStatements(List<Stmt> stmts, FunctionScope scope,
+                                        boolean inLoop, int finallyDepth) {
     for (var stmt : stmts) {
-      collectStatement(stmt, scope, inLoop);
+      collectStatement(stmt, scope, inLoop, finallyDepth);
     }
   }
 
-  private static void collectStatement(Stmt stmt, FunctionScope scope, boolean inLoop) {
+  private static void collectStatement(Stmt stmt, FunctionScope scope,
+                                       boolean inLoop, int finallyDepth) {
     switch (stmt) {
       case Stmt.Assign(var targets, _, _, _) -> {
         for (var target : targets) {
@@ -196,19 +212,22 @@ public final class ScopeAnalyzer {
         }
       }
       case Stmt.AugAssign(var target, _, _, _, _) -> collectTargetBinding(target, scope, inLoop);
-      case Stmt.Del _, Stmt.ExprStmt _, Stmt.Return _, Stmt.Break _, Stmt.Continue _ -> { }
+      case Stmt.Del _, Stmt.ExprStmt _ -> { }
+      case Stmt.Return _ -> rejectTransferInFinally("'return'", finallyDepth, stmt);
+      case Stmt.Break _ -> rejectTransferInFinally("'break'", finallyDepth, stmt);
+      case Stmt.Continue _ -> rejectTransferInFinally("'continue'", finallyDepth, stmt);
       case Stmt.If(_, var body, var orElse, _, _) -> {
-        collectStatements(body.stmts(), scope, inLoop);
-        collectStatements(orElse.stmts(), scope, inLoop);
+        collectStatements(body.stmts(), scope, inLoop, finallyDepth);
+        collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
       case Stmt.While(_, var body, var orElse, _, _) -> {
-        collectStatements(body.stmts(), scope, /*inLoop=*/true);
-        collectStatements(orElse.stmts(), scope, inLoop);
+        collectStatements(body.stmts(), scope, /*inLoop=*/true, finallyDepth);
+        collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
       case Stmt.For(var target, _, var body, var orElse, _, _) -> {
         collectTargetBinding(target, scope, /*inLoop=*/true);
-        collectStatements(body.stmts(), scope, /*inLoop=*/true);
-        collectStatements(orElse.stmts(), scope, inLoop);
+        collectStatements(body.stmts(), scope, /*inLoop=*/true, finallyDepth);
+        collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
       case Stmt.FunctionDef def -> {
         scope.locals.add(def.name());
@@ -222,6 +241,28 @@ public final class ScopeAnalyzer {
           scope.recordAssignment(name, inLoop);
         }
       }
+      case Stmt.Raise _ -> { }
+      case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+        collectStatements(body.stmts(), scope, inLoop, finallyDepth);
+        for (var handler : handlers) {
+          handler.alias().ifPresent(name -> {
+            scope.addAlias(name);
+            scope.recordAssignment(name, inLoop);
+          });
+          collectStatements(handler.body().stmts(), scope, inLoop, finallyDepth);
+        }
+        orElse.ifPresent(b -> collectStatements(b.stmts(), scope, inLoop, finallyDepth));
+        finallyBody.ifPresent(b -> collectStatements(b.stmts(), scope, inLoop, finallyDepth + 1));
+      }
+    }
+  }
+
+  /// `return`, `break` and `continue` inside a `finally` block are rejected, even when the
+  /// break or the continue would target a loop declared inside the finalizer; this is
+  /// deliberately stricter than CPython 3.14, which only emits a SyntaxWarning.
+  private static void rejectTransferInFinally(String construct, int finallyDepth, Stmt stmt) {
+    if (finallyDepth > 0) {
+      throw new SemanticErrorException(construct + " inside a 'finally' block", stmt.line(), stmt.column());
     }
   }
 
@@ -298,6 +339,20 @@ public final class ScopeAnalyzer {
         resolveStatements(def.body().stmts(), scope.inner(def));
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
+      case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope);
+      case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+        // the exception type names are compiler metadata, they resolve no variable
+        resolveStatements(body.stmts(), scope);
+        for (var handler : handlers) {
+          resolveStatements(handler.body().stmts(), scope);
+        }
+        if (orElse.isPresent()) {
+          resolveStatements(orElse.get().stmts(), scope);
+        }
+        if (finallyBody.isPresent()) {
+          resolveStatements(finallyBody.get().stmts(), scope);
+        }
+      }
     }
   }
 
@@ -583,6 +638,13 @@ public final class ScopeAnalyzer {
           if (name.equals(s.name())) {
             continue;
           }
+          // an exception alias is deleted after its handler, so a nested function can not
+          // capture it (a local variable of the nested function with the same name is not
+          // a capture, it never reaches `frees`)
+          if (scope.isAlias(name)) {
+            throw new SemanticErrorException("exception alias '" + name
+                + "' can not be captured by '" + s.name() + "'", s.line(), s.column());
+          }
           if (scope.locals.contains(name) && !assigned.contains(name)) {
             throw new SemanticErrorException(
                 "variable '" + name + "' is captured by '" + s.name()
@@ -602,7 +664,71 @@ public final class ScopeAnalyzer {
         }
         return Optional.of(out);
       }
+      case Stmt.Raise(var exception, _, _) -> {
+        checkExpr(exception, scope, assigned);
+        return Optional.empty();  // a raise completes abruptly
+      }
+      case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+        // normal completion of the protected body
+        var bodyResult = checkStmts(body.stmts(), scope, new LinkedHashSet<>(assigned), loop);
+
+        // the states of the normally completing paths; a handler input state starts from the
+        // incoming state, because an exception can occur before any assignment of the body
+        var paths = new ArrayList<Set<String>>();
+        if (bodyResult.isPresent()) {
+          if (orElse.isPresent()) {
+            // the else block runs only after a normal completion of the protected body
+            var elseResult = checkStmts(orElse.get().stmts(), scope, bodyResult.get(), loop);
+            if (elseResult.isPresent()) {
+              paths.add(elseResult.get());
+            }
+          } else {
+            paths.add(bodyResult.get());
+          }
+        }
+        for (var handler : handlers) {
+          var handlerIn = new LinkedHashSet<>(assigned);
+          var alias = handler.alias();
+          if (alias.isPresent()) {
+            handlerIn.add(alias.get());
+          }
+          var handlerResult = checkStmts(handler.body().stmts(), scope, handlerIn, loop);
+          if (handlerResult.isPresent()) {
+            var state = handlerResult.get();
+            // the alias is deleted after its handler, so it is not assigned anymore
+            if (alias.isPresent()) {
+              state.remove(alias.get());
+            }
+            paths.add(state);
+          }
+        }
+        var merged = merge(paths);
+
+        // the finalizer also runs on the exceptional path, where only the incoming state is
+        // guaranteed, so only its own assignments are added to the normal state
+        if (merged != null && finallyBody.isPresent()) {
+          var finallyResult = checkStmts(finallyBody.get().stmts(), scope, new LinkedHashSet<>(assigned), null);
+          if (finallyResult.isEmpty()) {
+            return Optional.empty();  // a finalizer that never completes normally
+          }
+          merged.addAll(finallyResult.get());
+        }
+        return merged == null ? Optional.empty() : Optional.of(merged);
+      }
     }
+  }
+
+  /// The intersection of the normally completing paths of a statement, or null if no path
+  /// completes normally.
+  private static LinkedHashSet<String> merge(List<Set<String>> paths) {
+    if (paths.isEmpty()) {
+      return null;
+    }
+    var merged = new LinkedHashSet<>(paths.getFirst());
+    for (var i = 1; i < paths.size(); i++) {
+      merged.retainAll(paths.get(i));
+    }
+    return merged;
   }
 
   /// Post-state of a loop: `elseResult ∩ (∩ break-states)`.

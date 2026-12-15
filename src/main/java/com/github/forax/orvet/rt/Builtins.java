@@ -1,7 +1,17 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.PyFunction.Code;
+import com.github.forax.orvet.rt.error.PyArithmeticError;
+import com.github.forax.orvet.rt.error.PyAttributeError;
+import com.github.forax.orvet.rt.error.PyBaseException;
+import com.github.forax.orvet.rt.error.PyException;
+import com.github.forax.orvet.rt.error.PyImportError;
+import com.github.forax.orvet.rt.error.PyIndexError;
+import com.github.forax.orvet.rt.error.PyKeyError;
+import com.github.forax.orvet.rt.error.PyLookupError;
+import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -99,6 +109,23 @@ final class Builtins {
           specialized("repr", CLINIC_FIXED, StringIntrinsics.class, String.class, "object"),
           fixedWithDefaults("round", CLINIC_FIXED, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
           fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
+
+          // Exception constructors: ordinary builtin callables backed by the Java constructors
+          // of the runtime exception classes; they are not Python exception type objects
+          exceptionConstructor("BaseException"),
+          exceptionConstructor("Exception"),
+          exceptionConstructor("ArithmeticError"),
+          exceptionConstructor("OverflowError"),
+          exceptionConstructor("ZeroDivisionError"),
+          exceptionConstructor("LookupError"),
+          exceptionConstructor("IndexError"),
+          exceptionConstructor("KeyError"),
+          exceptionConstructor("AttributeError"),
+          exceptionConstructor("ImportError"),
+          exceptionConstructor("NameError"),
+          exceptionConstructor("RuntimeError"),
+          exceptionConstructor("TypeError"),
+          exceptionConstructor("ValueError"),
 
           // -- Not yet implemented --
 
@@ -204,6 +231,12 @@ final class Builtins {
           null);
       return new PyFunction(code, EMPTY, EMPTY);
     }
+
+    /// An exception constructor: `ValueError("invalid value")` creates a PyValueError.
+    /// The message is optional and defaults to the empty string.
+    private static PyFunction exceptionConstructor(String name) {
+      return fixedWithDefaults(name, CLINIC_FIXED, 1, 1, new Object[] { "" }, "message");
+    }
   }
 
   private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
@@ -264,6 +297,40 @@ final class Builtins {
     return MethodType.methodType(returnType, types);
   }
 
+
+  // -- Exception constructors
+
+  // The message is converted with str(), so `ValueError(42)` prints '42' like CPython;
+  // full BaseException.args compatibility is postponed.
+
+  @SuppressWarnings("unused")
+  public static Object _BaseException_(Object message) { return new PyBaseException(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _Exception_(Object message) { return new PyException(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ArithmeticError_(Object message) { return new PyArithmeticError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _OverflowError_(Object message) { return new PyOverflowError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ZeroDivisionError_(Object message) { return new PyZeroDivisionError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _LookupError_(Object message) { return new PyLookupError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _IndexError_(Object message) { return new PyIndexError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _KeyError_(Object message) { return new PyKeyError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _AttributeError_(Object message) { return new PyAttributeError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ImportError_(Object message) { return new PyImportError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _NameError_(Object message) { return new PyNameError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _RuntimeError_(Object message) { return new PyRuntimeError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _TypeError_(Object message) { return new PyTypeError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ValueError_(Object message) { return new PyValueError(StringIntrinsics.$str$(message)); }
 
   // -- Builtins
 

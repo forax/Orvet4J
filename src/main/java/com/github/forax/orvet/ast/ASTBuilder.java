@@ -39,9 +39,13 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.Double_starred_kvpairCo
 import com.github.forax.orvet.grammar.antlr.PythonParser.Double_starred_kvpairsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Elif_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Else_blockContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Except_blockContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Except_star_blockContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.ExpressionsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Eq_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ExpressionContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.FactorContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Finally_blockContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.File_inputContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.For_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.FstringContext;
@@ -214,6 +218,10 @@ public final class ASTBuilder {
     return new UnsupportedSyntaxException(feature, token.getLine(), token.getCharPositionInLine());
   }
 
+  private static UnsupportedSyntaxException unsupported(String feature, int line, int column) {
+    return new UnsupportedSyntaxException(feature, line, column);
+  }
+
   private static SyntaxErrorException syntaxError(String reason, ParseTree where) {
     var token = token(where);
     return new SyntaxErrorException(reason, token.getLine(), token.getCharPositionInLine());
@@ -306,7 +314,7 @@ public final class ASTBuilder {
       case Star_expressionsContext c -> out.add(new Stmt.ExprStmt(starExpressions(c), line(c), column(c)));
       case Return_stmtContext c -> out.add(returnStmt(c));
       case Import_stmtContext c -> out.add(importStmt(c));
-      case Raise_stmtContext c -> throw unsupported("raise", c);
+      case Raise_stmtContext c -> out.add(raiseStmt(c));
       case Pass_stmtContext _ -> { }
       case Del_stmtContext c -> out.add(delStmt(c));
       case Yield_stmtContext c -> throw unsupported("yield", c);
@@ -522,7 +530,7 @@ public final class ASTBuilder {
       }
       case With_stmtContext c -> throw unsupported("with", c);
       case For_stmtContext c -> out.add(forStmt(c));
-      case Try_stmtContext c -> throw unsupported("try", c);
+      case Try_stmtContext c -> out.add(tryStmt(c));
       case While_stmtContext c -> out.add(whileStmt(c));
       case Match_stmtContext c -> throw unsupported("match", c);
       default -> throw new AssertionError(ctx.getText());
@@ -732,6 +740,111 @@ public final class ASTBuilder {
   private Block elseBlock(ParserRuleContext loop) {
     var elseBlock = one(loop, Else_blockContext.class);
     return elseBlock == null ? emptyBlock(loop) : block(one(elseBlock, BlockContext.class));
+  }
+
+  /// {@code raise expression}; a bare raise and {@code raise ... from ...} are rejected.
+  private Stmt raiseStmt(Raise_stmtContext ctx) {
+    var expression = one(ctx, ExpressionContext.class);
+    if (expression == null) {
+      throw unsupported("bare raise", ctx);
+    }
+    if (has(ctx, "from")) {
+      throw unsupported("exception chaining", terminal(ctx, "from"));
+    }
+    return new Stmt.Raise(expression(expression), line(ctx), column(ctx));
+  }
+
+  /// A {@code try} statement: an optional list of {@code except} handlers, an optional
+  /// {@code else} and an optional {@code finally}.
+  ///
+  /// {@code except*} and exception expressions that are not statically recognized builtin
+  /// exception names are rejected.
+  private Stmt tryStmt(Try_stmtContext ctx) {
+    var starBlock = one(ctx, Except_star_blockContext.class);
+    if (starBlock != null) {
+      throw unsupported("except*", starBlock);
+    }
+    var body = block(one(ctx, BlockContext.class));
+
+    var handlers = new ArrayList<Stmt.ExceptHandler>();
+    ParserRuleContext bareExcept = null;
+    for (var exceptBlock : all(ctx, Except_blockContext.class)) {
+      if (bareExcept != null) {
+        throw syntaxError("default 'except:' must be last", bareExcept);
+      }
+      handlers.add(exceptHandler(exceptBlock));
+      if (handlers.getLast().names().isEmpty()) {
+        bareExcept = exceptBlock;
+      }
+    }
+
+    var elseBlock = one(ctx, Else_blockContext.class);
+    var orElse = elseBlock == null ?
+        Optional.<Block>empty() :
+        Optional.of(block(one(elseBlock, BlockContext.class)));
+    var finallyBlock = one(ctx, Finally_blockContext.class);
+    var finallyBody = finallyBlock == null ?
+        Optional.<Block>empty() :
+        Optional.of(block(one(finallyBlock, BlockContext.class)));
+
+    return new Stmt.Try(body, List.copyOf(handlers), orElse, finallyBody, line(ctx), column(ctx));
+  }
+
+  /// One {@code except} clause: either bare, or a builtin exception name, a tuple of builtin
+  /// exception names or an unparenthesized list of builtin exception names,
+  /// with an optional alias after {@code as}.
+  private Stmt.ExceptHandler exceptHandler(Except_blockContext ctx) {
+    var exceptionCtx = one(ctx, ExpressionContext.class);
+    var exceptionsCtx = one(ctx, ExpressionsContext.class);
+    var names = exceptionCtx != null ?
+      exceptionNamesFromExpr(expression(exceptionCtx)) :
+      exceptionsCtx != null ?
+          exceptionNamesFromExprContexts(all(exceptionsCtx, ExpressionContext.class)) :
+          List.<Expr.Name>of();  // bare except
+    var alias = one(ctx, NameContext.class);  // the alias, the exception names are nested deeper
+    var body = block(one(ctx, BlockContext.class));
+    return new Stmt.ExceptHandler(names, Optional.ofNullable(alias).map(ASTBuilder::identifier),
+        body, line(ctx), column(ctx));
+  }
+
+  /// The exception types of one exception expression: a builtin exception name or a tuple of
+  /// builtin exception names.
+  private List<Expr.Name> exceptionNamesFromExpr(Expr exception) {
+    return switch (exception) {
+      case Expr.Name name -> List.of(name);
+      case Expr.TupleDisplay(var elements, var line, var column) -> {
+        if (elements.isEmpty()) {
+          throw unsupported("empty exception tuple", line, column);
+        }
+        yield exceptionNamesFromExprs(elements);
+      }
+      default -> throw unsupported("dynamic exception expression", exception.line(), exception.column());
+    };
+  }
+
+  /// The exception types of a comma separated list of exception expressions
+  /// (a tuple without parentheses, Python 3.14).
+  private List<Expr.Name> exceptionNamesFromExprContexts(List<ExpressionContext> expressions) {
+    var names = new ArrayList<Expr.Name>(expressions.size());
+    for (var expressionContext : expressions) {
+      names.add(asExceptionName(expression(expressionContext)));
+    }
+    return names;
+  }
+
+  private List<Expr.Name> exceptionNamesFromExprs(List<Expr> exprs) {
+    var names = new ArrayList<Expr.Name>(exprs.size());
+    for (var expr : exprs) {
+      names.add(asExceptionName(expr));
+    }
+    return names;
+  }
+
+  private Expr.Name asExceptionName(Expr expr) {
+    if (!(expr instanceof Expr.Name name)) {
+      throw unsupported("dynamic exception expression", expr.line(), expr.column());
+    }
+    return name;
   }
 
   // ---------------------------------------------------------------------------------------------

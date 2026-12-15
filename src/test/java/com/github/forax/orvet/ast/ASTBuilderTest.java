@@ -3,6 +3,9 @@ package com.github.forax.orvet.ast;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.stream.IntStream;
 
 import static java.util.stream.Collectors.*;
@@ -546,8 +549,6 @@ public final class ASTBuilderTest {
   public void unsupportedStatements() {
     assertUnsupported("class A:\n    pass\n", "class", 1, 0);
     assertUnsupported("with a:\n    pass\n", "with", 1, 0);
-    assertUnsupported("try:\n    pass\nfinally:\n    pass\n", "try", 1, 0);
-    assertUnsupported("raise x\n", "raise", 1, 0);
     assertUnsupported("assert x\n", "assert", 1, 0);
     assertUnsupported("from a import b\n", "from import", 1, 0);
     assertUnsupported("global x\n", "global", 1, 0);
@@ -739,6 +740,369 @@ public final class ASTBuilderTest {
       // an oversized nested specification is rejected as its own concatenation
       var accepted = "x = f\"{1:" + "a".repeat(MAX_UTF8_CONSTANT - 1) + "{1}}\"\n";
       ASTBuilder.createScript(accepted);
+    }
+  }
+
+  @Nested
+  public final class ExceptionStmt {
+    private static void assertAst(String expected, Script script) {
+      assertEquals(expected, ASTPrinter.print(script, false));
+    }
+
+    private static void assertUnsupported(String source, String construct, int line, int column) {
+      var e = assertThrows(UnsupportedSyntaxException.class, () -> ASTBuilder.createScript(source), source);
+      assertEquals(construct, e.construct(), source);
+      assertEquals(line, e.line(), source);
+      assertEquals(column, e.column(), source);
+    }
+
+    private static void assertSyntaxError(String source) {
+      assertThrows(SyntaxErrorException.class, () -> ASTBuilder.createScript(source), source);
+    }
+
+    // ------------------------------------------------------------------ construction helpers
+
+    private static Block block(int line, int column, Stmt... stmts) {
+      return new Block(List.of(stmts), line, column);
+    }
+
+    private static Script script(Stmt... stmts) {
+      return new Script(block(1, 1, stmts));
+    }
+
+    private static Expr.Name name(String id) {
+      return new Expr.Name(id, 1, 1);
+    }
+
+    private static Expr.Literal str(String value) {
+      return new Expr.Literal(value, 1, 1);
+    }
+
+    private static Expr.Call call(String func, Expr... args) {
+      return new Expr.Call(name(func), new Expr.CallArguments(List.of(args), List.of()), 1, 1);
+    }
+
+    private static Stmt.ExprStmt exprStmt(Expr expr) {
+      return new Stmt.ExprStmt(expr, 1, 1);
+    }
+
+    private static Stmt.ExceptHandler handler(List<Expr.Name> exceptionNames, String alias, Block body) {
+      return new Stmt.ExceptHandler(exceptionNames, Optional.ofNullable(alias), body, 1, 1);
+    }
+
+    private static Stmt.Try tryStmt(Block body, List<Stmt.ExceptHandler> handlers,
+                                    Block orElse, Block finallyBody) {
+      return new Stmt.Try(body, handlers, Optional.ofNullable(orElse), Optional.ofNullable(finallyBody), 1, 1);
+    }
+
+    // ------------------------------------------------------------------ raise
+
+    @Test
+    public void raiseOfACall() {
+      assertAst("(block (raise (call ValueError 'invalid value')))",
+          script(new Stmt.Raise(call("ValueError", str("invalid value")), 1, 1)));
+    }
+
+    @Test
+    public void raiseOfAVariable() {
+      assertAst("(block (raise error))", script(new Stmt.Raise(name("error"), 1, 1)));
+    }
+
+    @Test
+    public void raiseRequiresAnExceptionExpression() {
+      assertThrows(NullPointerException.class, () -> new Stmt.Raise(null, 1, 1));
+    }
+
+    // ------------------------------------------------------------------ handlers
+
+    @Test
+    public void simpleExcept() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError] (block (expr (call handle))))))",
+          script(tryStmt(
+              block(1, 1, exprStmt(call("operation"))),
+              List.of(handler(List.of(new Expr.Name("ValueError", 1, 1)), null, block(1, 1, exprStmt(call("handle"))))),
+              null, null)));
+    }
+
+    @Test
+    public void multipleHandlers() {
+      assertAst("""
+        (block (try (block (expr (call operation))) (except [ValueError] (block (expr (call handle_value)))) \
+        (except [TypeError] (block (expr (call handle_type))))))""",
+          script(tryStmt(
+              block(1, 1, exprStmt(call("operation"))),
+              List.of(
+                  handler(List.of(new Expr.Name("ValueError", 1, 1)), null, block(1, 1, exprStmt(call("handle_value")))),
+                  handler(List.of(new Expr.Name("TypeError", 1, 1)), null, block(1, 1, exprStmt(call("handle_type"))))),
+              null, null)));
+    }
+
+    @Test
+    public void exceptionTuple() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError TypeError] (block (expr (call handle))))))",
+          script(tryStmt(
+              block(1, 1, exprStmt(call("operation"))),
+              List.of(handler(List.of(new Expr.Name("ValueError", 1, 1), new Expr.Name("TypeError", 1, 1)), null,
+                  block(1, 1, exprStmt(call("handle"))))),
+              null, null)));
+    }
+
+    @Test
+    public void exceptionAlias() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError] as error (block (expr error)))))",
+          script(tryStmt(
+              block(1, 1, exprStmt(call("operation"))),
+              List.of(handler(List.of(new Expr.Name("ValueError", 1, 1)), "error",
+                  block(1, 1, exprStmt(name("error"))))),
+              null, null)));
+    }
+
+    @Test
+    public void bareExcept() {
+      assertAst("(block (try (block (expr (call operation))) (except [] (block (expr (call handle))))))",
+          script(tryStmt(
+              block(1, 1, exprStmt(call("operation"))),
+              List.of(handler(List.of(), null, block(1, 1, exprStmt(call("handle"))))),
+              null, null)));
+    }
+
+    @Test
+    public void exceptHandlerRequiresAllComponents() {
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.ExceptHandler(null, Optional.empty(), block(1, 1), 1, 1));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.ExceptHandler(List.of(new Expr.Name("ValueError", 1, 1)), null, block(1, 1), 1, 1));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.ExceptHandler(List.of(new Expr.Name("ValueError", 1, 1)), Optional.empty(), null, 1, 1));
+    }
+
+    @Test
+    public void exceptHandlerCopiesTheExceptionTypes() {
+      var types = new ArrayList<Expr.Name>();
+      types.add(new Expr.Name("ValueError", 1, 1));
+      var handler = new Stmt.ExceptHandler(types, Optional.empty(), block(1, 1), 1, 1);
+      types.add(new Expr.Name("TypeError", 1, 1));
+      assertEquals(List.of(new Expr.Name("ValueError", 1, 1)), handler.names());
+    }
+
+    // ------------------------------------------------------------------ else / finally
+
+    @Test
+    public void tryWithElse() {
+      var body = block(1, 1, exprStmt(call("operation")));
+      var handlers = List.of(handler(List.of(new Expr.Name("ValueError", 1, 1)), null, block(1, 1, exprStmt(call("handle")))));
+      var orElse = block(1, 1, exprStmt(call("success")));
+      assertAst("""
+        (block (try (block (expr (call operation))) (except [ValueError] (block (expr (call handle)))) \
+        (else (block (expr (call success))))))""",
+          script(tryStmt(body, handlers, orElse, null)));
+    }
+
+    @Test
+    public void tryWithFinally() {
+      var body = block(1, 1, exprStmt(call("operation")));
+      var finallyBody = block(1, 1, exprStmt(call("cleanup")));
+      assertAst("(block (try (block (expr (call operation))) (finally (block (expr (call cleanup))))))",
+          script(tryStmt(body, List.of(), null, finallyBody)));
+    }
+
+    @Test
+    public void tryWithHandlersElseAndFinally() {
+      var body = block(1, 1, exprStmt(call("operation")));
+      var handlers = List.of(handler(List.of(new Expr.Name("ValueError", 1, 1)), "error",
+          block(1, 1, exprStmt(call("handle")))));
+      var orElse = block(1, 1, exprStmt(call("success")));
+      var finallyBody = block(1, 1, exprStmt(call("cleanup")));
+      assertAst("""
+        (block (try (block (expr (call operation))) (except [ValueError] as error (block (expr (call handle)))) \
+        (else (block (expr (call success)))) (finally (block (expr (call cleanup))))))""",
+          script(tryStmt(body, handlers, orElse, finallyBody)));
+    }
+
+    @Test
+    public void tryRequiresAllComponents() {
+      var body = block(1, 1);
+      var handlers = List.of(handler(List.of(new Expr.Name("ValueError", 1, 1)), null, block(1, 1)));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.Try(null, handlers, Optional.empty(), Optional.empty(), 1, 1));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.Try(body, null, Optional.empty(), Optional.empty(), 1, 1));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.Try(body, handlers, null, Optional.empty(), 1, 1));
+      assertThrows(NullPointerException.class,
+          () -> new Stmt.Try(body, handlers, Optional.empty(), null, 1, 1));
+    }
+
+    // ------------------------------------------------------------------ positions
+
+    @Test
+    public void positions() {
+      var script = new Script(new Block(List.of(new Stmt.Try(
+          block(2, 5, new Stmt.ExprStmt(call("operation"), 2, 5)),
+          List.of(new Stmt.ExceptHandler(List.of(new Expr.Name("ValueError", 1, 1)), Optional.of("error"),
+              block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
+          Optional.empty(),
+          Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
+          1, 1)), 1, 1));
+      assertEquals("""
+        (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
+        (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
+        (finally@6:5 (block@6:5 (expr@6:5 (call@1:1 cleanup@1:1))))))""",
+          ASTPrinter.print(script, true));
+    }
+
+    // ------------------------------------------------------------------ ASTBuilder construction and rejection
+
+    @Test
+    public void raiseIsBuiltByTheBuilder() {
+      assertAst("(block (raise (call ValueError 'invalid value')))",
+          ASTBuilder.createScript("raise ValueError('invalid value')\n"));
+      assertAst("(block (raise error))", ASTBuilder.createScript("raise error\n"));
+    }
+
+    @Test
+    public void tryIsBuiltByTheBuilder() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError] (block (expr (call handle))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except ValueError:
+                handle()
+            """));
+    }
+
+    @Test
+    public void exceptionTupleAndPython314List() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError TypeError] (block (expr (call handle))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except (ValueError, TypeError):
+                handle()
+            """));
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError TypeError] (block (expr (call handle))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except ValueError, TypeError:
+                handle()
+            """));
+    }
+
+    @Test
+    public void parenthesizedSingleException() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError] (block (expr (call handle))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except (ValueError):
+                handle()
+            """));
+    }
+
+    @Test
+    public void aliasIsBuiltByTheBuilder() {
+      assertAst("(block (try (block (expr (call operation))) (except [ValueError] as error (block (expr (call print error))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except ValueError as error:
+                print(error)
+            """));
+    }
+
+    @Test
+    public void bareExceptIsBuiltByTheBuilder() {
+      assertAst("(block (try (block (expr (call operation))) (except [] (block (expr (call handle))))))",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except:
+                handle()
+            """));
+    }
+
+    @Test
+    public void elseAndFinallyAreBuiltByTheBuilder() {
+      assertAst("""
+        (block (try (block (expr (call operation))) (except [ValueError] as error (block (expr (call handle)))) \
+        (else (block (expr (call success)))) (finally (block (expr (call cleanup))))))""",
+          ASTBuilder.createScript("""
+            try:
+                operation()
+            except ValueError as error:
+                handle()
+            else:
+                success()
+            finally:
+                cleanup()
+            """));
+    }
+
+    @Test
+    public void bareRaiseIsRejected() {
+      assertUnsupported("raise\n", "bare raise", 1, 0);
+    }
+
+    @Test
+    public void raiseFromIsRejected() {
+      assertUnsupported("raise error from cause\n", "exception chaining", 1, 12);
+    }
+
+    @Test
+    public void exceptStarIsRejected() {
+      assertUnsupported("""
+        try:
+            operation()
+        except* ValueError:
+            handle()
+        """, "except*", 3, 0);
+    }
+
+    @Test
+    public void dynamicExceptionExpressionIsRejected() {
+      assertUnsupported("""
+        try:
+            operation()
+        except ValueError('x'):
+            handle()
+        """, "dynamic exception expression", 3, 7);
+      assertUnsupported("""
+        try:
+            operation()
+        except (ValueError, TypeError, 42):
+            handle()
+        """, "dynamic exception expression", 3, 31);
+      assertUnsupported("""
+        try:
+            operation()
+        except ():
+            handle()
+        """, "empty exception tuple", 3, 7);
+    }
+
+    @Test
+    public void bareExceptMustBeLast() {
+      var e = assertThrows(SyntaxErrorException.class, () -> ASTBuilder.createScript("""
+        try:
+            operation()
+        except:
+            handle()
+        except ValueError:
+            handle()
+        """));
+      assertEquals(3, e.line());
+      assertEquals(0, e.column());
+    }
+
+    @Test
+    public void listAndAliasTogetherIsASyntaxError() {
+      assertSyntaxError("""
+        try:
+            operation()
+        except ValueError, TypeError as error:
+            handle()
+        """);
     }
   }
 }

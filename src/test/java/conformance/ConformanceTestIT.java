@@ -6,6 +6,7 @@ import com.github.forax.orvet.ast.SyntaxErrorException;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
+import com.github.forax.orvet.engine.SemanticErrorException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import org.junit.jupiter.api.Assumptions;
@@ -60,7 +61,7 @@ public final class ConformanceTestIT {
       return new TestPair(pyFile, source, goldenSource, script);
     } catch (IOException e) {
       throw new IOError(e);
-    } catch(SyntaxErrorException | UnsupportedSyntaxException e) {
+    } catch(SyntaxErrorException | UnsupportedSyntaxException | SemanticErrorException e) {
       return null;
     }
   }

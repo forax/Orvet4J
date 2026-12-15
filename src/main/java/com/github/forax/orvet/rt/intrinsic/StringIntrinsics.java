@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
@@ -237,6 +238,7 @@ public final class StringIntrinsics {
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.str(foreign); }
+      case PyBaseException exception -> { return exceptionMessage(exception); }
       default -> throw unconvertible("str", value);
     }
   }
@@ -259,8 +261,24 @@ public final class StringIntrinsics {
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.repr(foreign); }
+      case PyBaseException exception -> {
+        return exceptionClassName(exception) + '(' + quoteString(exceptionMessage(exception)) + ')';
+      }
       default -> throw unconvertible("repr", value);
     }
+  }
+
+  /// The message of a runtime exception, the empty string when it has none.
+  private static String exceptionMessage(PyBaseException exception) {
+    var message = exception.getMessage();
+    return message == null ? "" : message;
+  }
+
+  /// The Python name of the exception class: the simple class name without its `Py` prefix.
+  private static String exceptionClassName(PyBaseException exception) {
+    var name = exception.getClass().getSimpleName();
+    assert name.startsWith("Py");
+    return name.substring(2);
   }
 
   /// Python's `ascii()`: the repr with the non-ASCII characters escaped.

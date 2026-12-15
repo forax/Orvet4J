@@ -1267,5 +1267,343 @@ public final class ScopeAnalyzerTest {
     }
 
     
+  // =====================================================================
+  // Exception statements
+  // =====================================================================
+
+  @Nested
+  public final class Exceptions {
+
+    @Test
+    public void exceptionAliasIsALocalOfItsScope() {
+      var result = analyze("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  print(error)
+          """);
+      assertTrue(byName(result, "f").locals().contains("error"));
+    }
+
+    @Test
+    public void exceptionAliasIsALocalAtModuleLevel() {
+      // module level: the alias is registered like an assignment target
+      assertAccepts("""
+          try:
+              operation()
+          except ValueError as error:
+              print(error)
+          """);
+    }
+
+    @Test
+    public void exceptionAliasIsNotUsableAfterItsHandler() {
+      assertRejected("""
+          try:
+              operation()
+          except ValueError as error:
+              print(error)
+
+          print(error)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void exceptionAliasIsNotUsableAfterItsHandlerInsideAFunction() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  print(error)
+              print(error)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void exceptionAliasShadowingAVariableIsStillDeletedAfterTheHandler() {
+      assertRejected("""
+          error = 1
+          try:
+              operation()
+          except ValueError as error:
+              print(error)
+          print(error)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void exceptionAliasIsUsableInNestedBlocksOfItsHandler() {
+      assertAccepts("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  if True:
+                      print(error)
+          """);
+    }
+
+    @Test
+    public void exceptionAliasOfOneHandlerIsNotVisibleInAnother() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  print(error)
+              except TypeError:
+                  print(error)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void capturingAnExceptionAliasInANestedFunctionIsRejected() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  def g():
+                      return error
+          """, "can not be captured");
+    }
+
+    @Test
+    public void capturingAnExceptionAliasThroughTwoLevelsIsRejected() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  def g():
+                      def h():
+                          return error
+          """, "can not be captured");
+    }
+
+    @Test
+    public void aLocalOfTheNestedFunctionWithTheSameNameIsNotACapture() {
+      assertAccepts("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  def g():
+                      error = 1
+                      return error
+          """);
+    }
+
+    @Test
+    public void referencingAnAliasOutsideItsHandlerFunctionIsRejectedAtTheUse() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              except ValueError as error:
+                  pass
+              def g():
+                  return error
+          """, "can not be captured");
+    }
+
+    @Test
+    public void returnInsideFinallyIsRejected() {
+      assertRejected("""
+          def f():
+              try:
+                  operation()
+              finally:
+                  return 1
+          """, "'return' inside a 'finally' block");
+    }
+
+    @Test
+    public void breakInsideFinallyIsRejected() {
+      assertRejected("""
+          while True:
+              try:
+                  operation()
+              finally:
+                  break
+          """, "'break' inside a 'finally' block");
+    }
+
+    @Test
+    public void continueInsideFinallyIsRejected() {
+      assertRejected("""
+          while True:
+              try:
+                  operation()
+              finally:
+                  continue
+          """, "'continue' inside a 'finally' block");
+    }
+
+    @Test
+    public void breakInsideALoopDeclaredInsideTheFinalizerIsRejected() {
+      assertRejected("""
+          try:
+              operation()
+          finally:
+              while True:
+                  break
+          """, "'break' inside a 'finally' block");
+    }
+
+    @Test
+    public void returnInsideANestedFunctionDeclaredInsideTheFinalizerIsValid() {
+      assertAccepts("""
+          def f():
+              try:
+                  operation()
+              finally:
+                  def g():
+                      return 1
+          """);
+    }
+
+    @Test
+    public void returnInsideANestedFunctionInsideAHandlerIsValid() {
+      assertAccepts("""
+          def f():
+              try:
+                  operation()
+              except ValueError:
+                  def g():
+                      return 1
+          """);
+    }
+
+    @Test
+    public void assignmentsOfTheBodyAreNotVisibleInHandlers() {
+      assertRejected("""
+          def f():
+              try:
+                  x = 1
+                  raise ValueError('boom')
+              except ValueError:
+                  print(x)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void assignmentsBeforeTheTryAreVisibleInHandlers() {
+      assertAccepts("""
+          def f():
+              x = 1
+              try:
+                  raise ValueError('boom')
+              except ValueError:
+                  print(x)
+          """);
+    }
+
+    @Test
+    public void assignmentsOfHandlersSurviveWhenTheHandlerIsTheOnlyNormalPath() {
+      // the body always raises into its only handler, so x is definitely assigned after the try
+      assertAccepts("""
+          def f():
+              try:
+                  raise ValueError('boom')
+              except ValueError:
+                  x = 1
+              print(x)
+          """);
+    }
+
+    @Test
+    public void assignmentsOfHandlersDoNotSurviveWhenTheBodyCompletesNormally() {
+      assertRejected("""
+          def f(c):
+              try:
+                  if c:
+                      raise ValueError('boom')
+              except ValueError:
+                  x = 1
+              print(x)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void assignmentsOfTheElseUseTheNormalCompletionStateOfTheBody() {
+      assertAccepts("""
+          def f():
+              try:
+                  x = 1
+              except ValueError:
+                  print('handler')
+              else:
+                  print(x)
+          """);
+    }
+
+    @Test
+    public void assignmentsOfTheBodyAreNotVisibleInTheElseWhenHandlersMayRun() {
+      assertRejected("""
+          def f():
+              try:
+                  x = 1
+              except ValueError:
+                  print('handler')
+              else:
+                  print(x)
+              print(x)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void anAssignmentGuaranteedByTheFinalizerSurvivesTheTryStatement() {
+      assertAccepts("""
+          def f():
+              try:
+                  operation()
+              finally:
+                  y = 1
+              print(y)
+          """);
+    }
+
+    @Test
+    public void aConditionalAssignmentOfTheFinalizerIsNotGuaranteed() {
+      assertRejected("""
+          def f(c):
+              try:
+                  operation()
+              finally:
+                  if c:
+                      y = 1
+              print(y)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void raiseExpressionVariablesAreChecked() {
+      assertRejected("""
+          def f(c):
+              if c:
+                  error = ValueError('x')
+              raise error
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void raisingAGlobalVariableIsAccepted() {
+      assertAccepts("""
+          def f():
+              raise error
+          """);
+    }
+
+    @Test
+    public void codeAfterAnUnconditionalRaiseIsUnreachable() {
+      assertAccepts("""
+          def f():
+              raise ValueError('boom')
+              return 1
+          """);
+    }
   }
-}
+}}

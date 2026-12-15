@@ -101,6 +101,47 @@ public final class BytecodeGenerator {
       BSM_PREFIX + "Ljava/lang/String;[Ljava/lang/Object;" + CALL_SITE, false);
 
   // ---------------------------------------------------------------------------------------------
+  // exceptions
+
+  private static final String ERROR_PACKAGE = "com/github/forax/orvet/rt/error/";
+
+  /// Every runtime class is named `Py` + the Python name.
+  private static final Set<String> NAMES = Set.of(
+      "BaseException",
+      "Exception",
+      "ArithmeticError",
+      "OverflowError",
+      "ZeroDivisionError",
+      "LookupError",
+      "IndexError",
+      "KeyError",
+      "AttributeError",
+      "ImportError",
+      "NameError",
+      "RuntimeError",
+      "TypeError",
+      "ValueError");
+
+  /// `true` if `name` is a statically recognized builtin exception.
+  private static boolean isException(String name) {
+    return NAMES.contains(name);
+  }
+
+  /// The JVM internal name of the runtime class of a recognized builtin exception.
+  private static String exceptionInternalName(Expr.Name expr) {
+    var name = expr.id();
+    if (!isException(name)) {
+      throw new SemanticErrorException("not a builtin exception: " + name, expr.line(), expr.column());
+    }
+    return exceptionInternalName(name);
+  }
+
+  private static String exceptionInternalName(String name) {
+    return ERROR_PACKAGE + "Py" + name;
+  }
+
+
+  // ---------------------------------------------------------------------------------------------
   // naming and types, shared with the runtime
 
   public static String functionClassName(Stmt.FunctionDef def) {
@@ -297,6 +338,16 @@ public final class BytecodeGenerator {
     private int selfSlot = -1;
     private Label breakTarget;
     private Label continueTarget;
+    /// The finalizers of the try/finally statements enclosing the code being generated,
+    /// innermost last; a return/break/continue exiting them emits a copy of each one.
+    private final ArrayList<Block> finalizers;
+    /// In lockstep with {@link #finalizers}: the state of each open try/finally, used to
+    /// split its protected ranges around the copies of its own finalizer.
+    private final ArrayList<OpenFinally> openFinallyStmts;
+    /// The size of {@link #finalizers} at the entry of the loop owning the current
+    /// break/continue target; the finalizers pushed after that point are exited by the transfer.
+    private int breakFinallyDepth;
+    private int continueFinallyDepth;
 
     Emitter(MethodVisitor mv, FunctionScopeContext context, Dictionary dictionary, Stmt.FunctionDef function, Set<String> frees) {
       this.mv = mv;
@@ -305,7 +356,22 @@ public final class BytecodeGenerator {
       this.function = function;
       this.frees = frees;
       this.slots = new HashMap<>();
+      this.finalizers = new ArrayList<>();
+      this.openFinallyStmts = new ArrayList<>();
       super();
+    }
+
+    /// A try/finally being generated: its protected range, its catch-all handler and the
+    /// intervals of the copies of its own finalizer, which must be excluded from its ranges.
+    private static final class OpenFinally {
+      final Label start;        // start of the protected range
+      final Label end;          // end of the protected range (body + handler bodies + else)
+      final ArrayList<Label[]> excluded = new ArrayList<>();  // [from, to] intervals, in order
+
+      OpenFinally(Label start, Label end) {
+        this.start = start;
+        this.end = end;
+      }
     }
 
     int allocate() { return nextSlot++; }
@@ -391,7 +457,7 @@ public final class BytecodeGenerator {
       var elements = target.elements();
       var starIndex = starIndex(elements);
       if (starIndex == -1) {
-        storeFixedSequence(elements, target.line(), target.column());
+        storeFixedSequence(elements);
       } else {
         storeStarredSequence(elements, starIndex);
       }
@@ -411,7 +477,7 @@ public final class BytecodeGenerator {
     /// and selects the native sequence or the iterator, one UNPACK_GET call site per element
     /// extracts it into its own local, then UNPACK_POST_CHECK consumes one extra iterator step
     /// to detect too many values. Only then are the targets assigned, left to right.
-    private void storeFixedSequence(List<Target> elements, int line, int column) {
+    private void storeFixedSequence(List<Target> elements) {
       var expectedSize = elements.size();
       mv.visitInvokeDynamicInsn("UNPACK", UNARY, BSM_UNPACK, expectedSize);
       var sequence = allocate();
@@ -495,15 +561,37 @@ public final class BytecodeGenerator {
         case Stmt.Del s -> delete(s);
         case Stmt.Return s -> {
           expr(s.value());
+          // an abrupt return exits every enclosing finalizer, innermost first.
+          // The value is saved and reloaded around the finalizer copies
+          if (!finalizers.isEmpty()) {
+            var result = allocate();
+            mv.visitVarInsn(ASTORE, result);
+            emitFinalizers(0);
+            mv.visitVarInsn(ALOAD, result);
+          }
           mv.visitInsn(ARETURN);
         }
-        case Stmt.Break _ -> mv.visitJumpInsn(GOTO, breakTarget);
-        case Stmt.Continue _ -> mv.visitJumpInsn(GOTO, continueTarget);
+        case Stmt.Break _ -> {
+          emitFinalizers(breakFinallyDepth);
+          mv.visitJumpInsn(GOTO, breakTarget);
+        }
+        case Stmt.Continue _ -> {
+          emitFinalizers(continueFinallyDepth);
+          mv.visitJumpInsn(GOTO, continueTarget);
+        }
         case Stmt.If s -> ifStmt(s);
         case Stmt.While s -> whileStmt(s);
         case Stmt.For s -> forStmt(s);
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
+        case Stmt.Raise s -> {
+          // the raised expression must evaluate to a Throwable; an invalid value fails
+          // through the CHECKCAST with a JVM ClassCastException (accepted divergence)  //FIXME
+          expr(s.exception());
+          mv.visitTypeInsn(CHECKCAST, "java/lang/Throwable");
+          mv.visitInsn(ATHROW);
+        }
+        case Stmt.Try s -> tryStmt(s);
       }
     }
 
@@ -522,6 +610,133 @@ public final class BytecodeGenerator {
         mv.visitMethodInsn(INVOKESTATIC, RT, "importModule", "(Ljava/lang/String;Ljava/lang/String;)" + O, false);
         storeName(item.boundName());
       }
+    }
+
+    // ------------------------------------------------------------------ try / except / finally
+
+    /// A {@code try} statement. The typed handlers are JVM exception table entries catching
+    /// the runtime class of the Python exception.
+    /// A finally is has the finalizer emitted inline on the normal completion path and
+    /// in a catch-all handler that preserves and rethrows the throwable.
+    private void tryStmt(Stmt.Try s) {
+      var tryStart = new Label();
+      var tryEnd = new Label();    // end of the range protected by the typed handlers
+      var normalEnd = new Label(); // end of the range protected by the catch-all of the finally
+
+      var finallyBody = s.finallyBody().orElse(null);
+      var openFinally = finallyBody == null ? null : new OpenFinally(tryStart, normalEnd);
+      if (finallyBody != null) {
+        finalizers.add(finallyBody);
+        openFinallyStmts.add(openFinally);
+      }
+
+      // protected body
+      mv.visitLabel(tryStart);
+      if (s.body().stmts().isEmpty()) {
+        mv.visitInsn(NOP);  // an exception table range can never be empty
+      }
+      block(s.body());
+      mv.visitLabel(tryEnd);
+
+      var elseLabel = s.orElse().isPresent() ? new Label() : null;
+      if (!s.handlers().isEmpty()) {
+        // the typed entries are registered before any handler body is emitted: a
+        // return/break/continue inside a handler body adds an excluded interval that lies
+        // after tryEnd, and a segment built from it would be an illegal range
+        var handlerLabels = new ArrayList<Label>();
+        for (var handler : s.handlers()) {
+          var handlerLabel = new Label();
+          handlerLabels.add(handlerLabel);
+          var names = handler.names();
+          var internalNames = names.isEmpty() ?
+              List.of(exceptionInternalName("BaseException")) :  // a bare except
+              names.stream().map(BytecodeGenerator::exceptionInternalName).toList();
+          for (var internalName : internalNames) {
+            registerRanges(tryStart, tryEnd, openFinally, handlerLabel, internalName);
+          }
+        }
+        // normal completion of the body skips the handler code
+        mv.visitJumpInsn(GOTO, elseLabel != null ? elseLabel : normalEnd);
+        for (var i = 0; i < s.handlers().size(); i++) {
+          var handler = s.handlers().get(i);
+          mv.visitLabel(handlerLabels.get(i));
+          var exception = allocate();   // the exception received by the handler
+          mv.visitVarInsn(ASTORE, exception);
+          // the alias is bound to the exception received by the handler
+          var alias = handler.alias();
+          if (alias.isPresent()) {
+            mv.visitVarInsn(ALOAD, exception);
+            storeName(alias.get());
+          }
+          block(handler.body());
+          mv.visitJumpInsn(GOTO, normalEnd);
+        }
+      }
+
+      // the else block runs only when the body completes normally; exceptions raised by the
+      // else are not caught by the handlers of this try, but stay protected by the finalizer
+      // of this try and by the enclosing tries
+      if (elseLabel != null) {
+        mv.visitLabel(elseLabel);
+        block(s.orElse().orElseThrow());
+      }
+      mv.visitLabel(normalEnd);
+
+      if (finallyBody != null) {
+        // the finalizer of this try is no longer active inside its own copies
+        finalizers.removeLast();
+        openFinallyStmts.removeLast();
+
+        var afterFinally = new Label();
+        var exceptionHandler = new Label();
+
+        // normal completion: the finalizer runs inline
+        block(finallyBody);
+        mv.visitJumpInsn(GOTO, afterFinally);
+
+        // exceptional completion: the finalizer runs, then the throwable is rethrown
+        mv.visitLabel(exceptionHandler);
+        var throwable = allocate();
+        mv.visitVarInsn(ASTORE, throwable);
+        block(finallyBody);
+        mv.visitVarInsn(ALOAD, throwable);
+        mv.visitInsn(ATHROW);
+
+        mv.visitLabel(afterFinally);
+        registerRanges(tryStart, normalEnd, openFinally, exceptionHandler, null);
+      }
+    }
+
+    /// The copies of every finalizer from {@code depth} (inclusive) to the innermost one, in
+    /// innermost-to-outermost order; each copy is delimited by two labels excluded from the
+    /// protected ranges of the try that owns the finalizer. A NOP before each copy keeps the
+    /// segments in front of the excluded intervals non-empty.
+    private void emitFinalizers(int depth) {
+      for (var i = finalizers.size() - 1; i >= depth; i--) {
+        mv.visitInsn(NOP);
+        var from = new Label();
+        mv.visitLabel(from);
+        block(finalizers.get(i));
+        var to = new Label();
+        mv.visitLabel(to);
+        openFinallyStmts.get(i).excluded.add(new Label[] { from, to });
+      }
+    }
+
+    /// Registers one exception table entry per segment of `[start, end]` that is not
+    /// inside one of the excluded intervals of the try; a null {@code internalName} is a
+    /// catch-all entry. The excluded intervals are appended in emission order, so they are
+    /// already sorted and disjoint.
+    private void registerRanges(Label start, Label end, OpenFinally openFinally,
+                                Label handler, String internalName) {
+      var cursor = start;
+      if (openFinally != null) {
+        for (var interval : openFinally.excluded) {
+          mv.visitTryCatchBlock(cursor, interval[0], handler, internalName);
+          cursor = interval[1];
+        }
+      }
+      mv.visitTryCatchBlock(cursor, end, handler, internalName);
     }
 
     /// Assigns a tuple display directly to its sequence target without creating a PyTuple.
@@ -654,14 +869,20 @@ public final class BytecodeGenerator {
       var end = new Label();
       var savedBreak = breakTarget;
       var savedContinue = continueTarget;
+      var savedBreakDepth = breakFinallyDepth;
+      var savedContinueDepth = continueFinallyDepth;
 
       mv.visitLabel(top);
       branch(s.test(), orElse, false);
       breakTarget = end;
       continueTarget = top;
+      breakFinallyDepth = finalizers.size();
+      continueFinallyDepth = finalizers.size();
       block(s.body());
       breakTarget = savedBreak;
       continueTarget = savedContinue;
+      breakFinallyDepth = savedBreakDepth;
+      continueFinallyDepth = savedContinueDepth;
       mv.visitJumpInsn(GOTO, top);
 
       mv.visitLabel(orElse);
@@ -680,6 +901,8 @@ public final class BytecodeGenerator {
       var end = new Label();
       var savedBreak = breakTarget;
       var savedContinue = continueTarget;
+      var savedBreakDepth = breakFinallyDepth;
+      var savedContinueDepth = continueFinallyDepth;
 
       mv.visitLabel(top);
       mv.visitVarInsn(ALOAD, iterator);
@@ -689,9 +912,13 @@ public final class BytecodeGenerator {
       storeTarget(s.target());
       breakTarget = end;
       continueTarget = top;
+      breakFinallyDepth = finalizers.size();
+      continueFinallyDepth = finalizers.size();
       block(s.body());
       breakTarget = savedBreak;
       continueTarget = savedContinue;
+      breakFinallyDepth = savedBreakDepth;
+      continueFinallyDepth = savedContinueDepth;
       mv.visitJumpInsn(GOTO, top);
 
       mv.visitLabel(exhausted);

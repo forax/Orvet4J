@@ -1,10 +1,10 @@
 package com.github.forax.orvet.ast;
 
+import com.github.forax.orvet.engine.BytecodeGenerator;
+
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -76,10 +76,12 @@ final class ASTPrinter {
       case Stmt.Return s -> node("return", l, c, expr(s.value()));
       case Stmt.Break _ -> node("break", l, c);
       case Stmt.Continue _ -> node("continue", l, c);
+      case Stmt.Raise s -> node("raise", l, c, expr(s.exception()));
       case Stmt.If s -> node("if", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.While s -> node("while", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.For s ->
           node("for", l, c, target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
+      case Stmt.Try s -> tryStmt(s);
       case Stmt.FunctionDef s -> {
         var posOnlyCount = s.positionalOnlyCount();
         var keywordOnlyStart = s.parameters().size() - s.keywordOnlyCount();
@@ -114,6 +116,25 @@ final class ASTPrinter {
                   item.line(), item.column()))
           .toList());
     };
+  }
+
+  /// {@code (try <body> (except [<types>] [as <alias>] <body>)* (else <block>)? (finally <block>)?)}.
+  /// An empty type list is a bare {@code except}.
+  private String tryStmt(Stmt.Try s) {
+    var parts = new ArrayList<String>();
+    parts.add(block(s.body()));
+    for (var handler : s.handlers()) {
+      var handlerParts = new ArrayList<String>();
+      handlerParts.add(list(handler.names(), Expr.Name::id));
+      handler.alias().ifPresent(name -> handlerParts.add("as " + name));
+      handlerParts.add(block(handler.body()));
+      parts.add(node("except", handler.line(), handler.column(), handlerParts));
+    }
+    s.orElse().ifPresent(orElse ->
+        parts.add(node("else", orElse.line(), orElse.column(), block(orElse))));
+    s.finallyBody().ifPresent(finallyBody ->
+        parts.add(node("finally", finallyBody.line(), finallyBody.column(), block(finallyBody))));
+    return node("try", s.line(), s.column(), parts);
   }
 
   private String target(Target target) {

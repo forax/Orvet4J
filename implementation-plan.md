@@ -269,6 +269,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 ### 6.1 Compiled constructs
 
 - Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for` and loop `else`.
+- Exceptions: `raise expr`, `try`/`except`,  `except ... as name` aliases, `else` and `finally`; see §7.
 - Functions: nested `def`, closures, recursion, defaults, positional-only `/`, bare `*` keyword-only parameters, `*rest`, `**kwargs`, positional calls and keyword calls.
 - Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions and truth-value testing.
 - Containers/sequences: list/dict/tuple displays, indexing, supported slicing, list slice assignment/deletion, concatenation and repetition.
@@ -287,7 +288,10 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 - set displays; list/dict/set comprehensions and generator expressions;
 - `lambda`, assignment expressions (`:=`), star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
-- classes, `with`, `try`, `raise`, `assert`, `from ... import ...`, relative imports, `global`, `nonlocal`, `match`;
+- classes, `with`, `assert`, `from ... import ...`, relative imports, `global`, `nonlocal`, `match`;
+- exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),
+  `except*`, dynamic exception expressions and non-builtin names in `except` clauses and `except ()`;
+  a bare `except` that is not the last handler is a syntax error;
 - async/await/yield constructs;
 - attribute assignment and deletion (`obj.attr = value`, `del obj.attr`; attribute *reads* are supported, see §6.1);
 - `del name`, matrix multiplication, ellipsis, t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
@@ -295,14 +299,25 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 Sequence-unpacking assignment and `for` targets (tuple-style, list-style, nested and starred) are supported.
 `*`/`**` call-site unpacking and starred tuple/list displays remain rejected by the AST builder.
 
-## 7. Runtime exceptions and semantic divergences [PARTIAL]
+## 7. Runtime exceptions and semantic divergences [IMPLEMENTED for the supported subset]
 
-Implemented Python exception classes include `PyArithmeticError`, `PyOverflowError`, `PyZeroDivisionError`, `PyLookupError`, `PyIndexError`, `PyKeyError`, `PyAttributeError`, `PyNameError`, `PyRuntimeError`, `PyTypeError` (including the `PyUnconvertibleError` subtype) and `PyValueError`. Not every class is raised by supported source constructs. There is no source-level `try`/`except`/`finally`; uncaught runtime exceptions propagate out of `Engine.run`, and Python-style traceback formatting is not implemented.
+Implemented Python exception classes include `PyBaseException`, `PyException`, `PyArithmeticError`, `PyOverflowError`, `PyZeroDivisionError`, `PyLookupError`, `PyIndexError`, `PyKeyError`, `PyAttributeError`, `PyImportError`, `PyNameError`, `PyRuntimeError`, `PyTypeError` (including the `PyUnconvertibleError` subtype) and `PyValueError`. Not every class is raised by supported source constructs. Source-level `raise` and `try`/`except`/`else`/`finally` are implemented natively on the JVM exception mechanism, without Python exception type objects, an active-exception stack or runtime completion states:
+
+- `raise expr` evaluates the expression, `CHECKCAST java/lang/Throwable` and `ATHROW`; a non-Throwable value fails through the JVM `ClassCastException` (accepted divergence from Python's `TypeError`).
+- The builtin exception constructors (`ValueError("invalid value")`, ...) are ordinary builtin callables backed by the Java constructors; the message is converted with `str()` and defaults to the empty string. Full `BaseException.args` compatibility is postponed.
+- Each `except` clause is one or several JVM exception table entries catching the runtime class of the Python exception (an exception tuple registers several entries sharing one handler); Java inheritance provides the Python subclass matching (`except ArithmeticError` catches `PyZeroDivisionError`). A bare `except` catches `PyBaseException` and must be the last handler. Exception names are restricted to the statically recognized builtin exceptions (see `BuiltinExceptions`).
+- The `else` block runs only on the normal completion path of the protected body; exceptions raised by a handler body or by the `else` block are not caught by the handlers of the same `try`, but stay protected by enclosing tries and finalizers.
+- The `finally` block is generated javac-style: a copy of the finalizer is emitted inline on the normal completion path and in a catch-all handler that preserves and rethrows the throwable; `return`/`break`/`continue` exiting the try emit their own copies from innermost to outermost finalizer. The exception table ranges are split around the copies of the own finalizer of each try, so an exception thrown by a finalizer never executes that same finalizer again and never reaches a handler of the same try, while enclosing finalizers still protect the copies.
+- An `except ... as name` alias is a local binding registered by the scope analysis and deleted (in the data-flow model) after its handler: using it afterwards is rejected, capturing it in a nested function is rejected. At module level the alias is a global binding that is not cleared, so an external Java inspection can still observe it after the handler.
+- `return`, `break` and `continue` inside a `finally` block are semantic errors, even when the `break`/`continue` would target a loop declared inside the finalizer; this is deliberately stricter than CPython 3.14, which only emits a `SyntaxWarning`.
+
+Uncaught runtime exceptions propagate out of `Engine.run` with their type and message; Python-style traceback formatting is not implemented (`Main` reports `orvet: <message>`).
 
 `UnimplementedFeatureError` is a Java-side signal for valid operations the runtime does not implement. Examples include missing builtin implementations, selected huge operations, unsupported range-slicing sizes and output-file handling in `print`. **`%` string formatting is implemented and must not be listed as an unimplemented feature.** `PyUnconvertibleError` is a dedicated `PyTypeError` subtype used when a Java value has no Orvet/Python representation (for example, when converting arguments for a CPython call or hashing a non-canonical value). Some allocation/resource failures still escape as raw JVM errors.
 
 Known deviations/limits:
 
+- `str(exception)` returns the exception message and `repr(exception)` returns `ClassName('message')`; `BaseException.args` handling is postponed.
 - `id()` synthesizes a value from Java identity hash codes; CPython identity and uniqueness semantics are not guaranteed.
 - Equality and membership at the foreign boundary have an explicit fallback for unconvertible Java-side operands: `==` and identity-or-equality return false, `!=` returns true, and membership returns false instead of attempting to pass the unsupported value into CPython.
 - Very large tuple concatenation/repetition can fail through JVM array/resource errors rather than a Python `MemoryError`-like exception.
@@ -406,11 +421,12 @@ protocols on `PyForeignObject` values are delegated to CPython.
 
 ### 10.1 Existing focused test suites
 
-- AST/compiler: `ASTBuilderTest`, `FStringTest`, `ScopeAnalyzerTest`,
+- AST/compiler: `ASTBuilderTest`, `ExceptionStmtTest`, `FStringTest`, `ScopeAnalyzerTest`,
   `BytecodeGeneratorTest`, `ConformanceTestIT`, `SpecializerTest`, `SpecializerFixtures`.
 - Runtime/functions/globals/foreign: `FunctionSupportTest`, `GlobalCallTest`,
   `MethodSupportTest`, `PyFunctionTest`, `BuiltinsTest`, `GlobalSwitchPointTest`,
-  `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`.
+  `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`,
+  `ExceptionRuntimeTest` (raise/try/finally runtime behavior and generated-bytecode inspection).
 - Values/storage: `PyListTest`, `PyDictTest`, `PyTupleTest`, `PyNoneTest`,
   `PyIteratorTest`, `PyRangeTest`, `PySliceTest`, `PyTypeTest`.
 - Intrinsics: `ArithmeticIntrinsicsTest`, `ComparisonIntrinsicsTest`, `HashingIntrinsicsTest`,

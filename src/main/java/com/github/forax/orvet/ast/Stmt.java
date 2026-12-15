@@ -59,6 +59,12 @@ public sealed interface Stmt {
 
   record Continue(int line, int column) implements Stmt {}
 
+  record Raise(Expr exception, int line, int column) implements Stmt {
+    public Raise {
+      requireNonNull(exception);
+    }
+  }
+
   /** {@code elif} is a nested {@link If} alone in {@code orElse}. */
   record If(Expr test, Block body, Block orElse, int line, int column) implements Stmt {
     public If {
@@ -83,6 +89,42 @@ public sealed interface Stmt {
       requireNonNull(iter);
       requireNonNull(body);
       requireNonNull(orElse);
+    }
+  }
+
+  /// One `except` clause of a [Try].
+  ///
+  /// An empty `names` list is a bare `except`; more than one name is
+  /// either an exception tuple or anunparenthesized list.
+  /// The names are statically recognized builtin exception names.
+  /// `alias` is the optional exception alias `except ... as alias`).
+  record ExceptHandler(
+      List<Expr.Name> names,
+      Optional<String> alias,
+      Block body,
+      int line,
+      int column
+  ) {
+    public ExceptHandler {
+      names = List.copyOf(names);
+      requireNonNull(alias);
+      requireNonNull(body);
+    }
+  }
+
+  record Try(
+      Block body,
+      List<ExceptHandler> handlers,
+      Optional<Block> orElse,
+      Optional<Block> finallyBody,
+      int line,
+      int column
+  ) implements Stmt {
+    public Try {
+      requireNonNull(body);
+      handlers = List.copyOf(handlers);
+      requireNonNull(orElse);
+      requireNonNull(finallyBody);
     }
   }
 

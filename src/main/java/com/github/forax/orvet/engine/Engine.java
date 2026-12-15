@@ -124,7 +124,16 @@ public final class Engine {
           compileModuleStatements(scopeContext, body.stmts());
           compileModuleStatements(scopeContext, orElse.stmts());
         }
-        default -> { }
+        case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+          compileModuleStatements(scopeContext, body.stmts());
+          for (var handler : handlers) {
+            compileModuleStatements(scopeContext, handler.body().stmts());
+          }
+          orElse.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
+          finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
+        }
+        case Stmt.Assign _, Stmt.AugAssign _, Stmt.Break _, Stmt.Continue _,
+             Stmt.Del _, Stmt.ExprStmt _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> {}
       }
     }
   }

@@ -18,8 +18,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
 import java.math.BigInteger;
-import java.util.Map;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,6 +42,26 @@ public final class BytecodeGeneratorTest {
     return run(source).getGlobal(global);
   }
 
+  private static String runCaptureOutput(String source) {
+    return captureOutput(() -> run(source));
+  }
+
+  /// Runs the source, capturing stdout, letting any exception propagate.
+  private static String captureOutput(Runnable action) {
+    try (var out = new ByteArrayOutputStream();
+         var printStream = new PrintStream(out)) {
+      var originalOut = System.out;
+      System.setOut(printStream);
+      try {
+        action.run();
+      } finally {
+        System.setOut(originalOut);
+      }
+      return out.toString();
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
+  }
 
 
   @Nested
@@ -3066,6 +3089,495 @@ public final class BytecodeGeneratorTest {
     @Test
     public void attributeNotFound() {
      assertThrows(PyAttributeError.class, () -> run("x = 1\ny = x.m()"));
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionRaise {
+    @Test
+    public void uncaughtRaisePropagatesWithItsMessage() {
+      var e = assertThrows(PyValueError.class, () -> run("raise ValueError('boom')\n"));
+      assertEquals("boom", e.getMessage());
+    }
+
+    @Test
+    public void raiseAVariableHoldingAThrowable() {
+      assertEquals("same object\n", runCaptureOutput("""
+          boom = ValueError('boom')
+          try:
+              raise boom
+          except ValueError as caught:
+              if caught is boom:
+                  print('same object')
+          """));
+    }
+
+    @Test
+    public void raisingANonThrowableFailsThroughTheCheckcast() {
+      assertThrows(ClassCastException.class, () -> run("raise 42\n"));
+      assertThrows(ClassCastException.class, () -> run("raise 'not an exception'\n"));
+    }
+
+    @Test
+    public void everySupportedExceptionConstructorWorks() {
+      var sources = List.of(
+          "BaseException", "Exception", "ArithmeticError", "OverflowError", "ZeroDivisionError",
+          "LookupError", "IndexError", "KeyError", "AttributeError", "ImportError",
+          "NameError", "RuntimeError", "TypeError", "ValueError");
+      for (var name : sources) {
+        var source = "try:\n    raise " + name + "('boom')\nexcept " + name + ":\n    print('caught')\n";
+        assertEquals("caught\n", runCaptureOutput(source), name);
+      }
+    }
+
+    @Test
+    public void raiseWithoutMessage() {
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              raise ValueError()
+          except ValueError:
+              print('caught')
+          """));
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionMatching {
+    @Test
+    public void javaInheritanceProvidesThePythonMatching() {
+      // ZeroDivisionError is a subclass of ArithmeticError
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              1 / 0
+          except ArithmeticError:
+              print('caught')
+          """));
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              1 / 0
+          except Exception:
+              print('caught')
+          """));
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              1 / 0
+          except:
+              print('caught')
+          """));
+    }
+
+    @Test
+    public void aMoreSpecificHandlerIsCheckedBeforeItsParent() {
+      assertEquals("specific\n", runCaptureOutput("""
+          try:
+              1 / 0
+          except ZeroDivisionError:
+              print('specific')
+          except ArithmeticError:
+              print('generic')
+          """));
+    }
+
+    @Test
+    public void handlersAreCheckedInSourceOrder() {
+      assertEquals("value\ntype\n", runCaptureOutput("""
+          def f(kind):
+              try:
+                  if kind == 0:
+                      raise ValueError('v')
+                  raise TypeError('t')
+              except ValueError:
+                  print('value')
+              except TypeError:
+                  print('type')
+          f(0)
+          f(1)
+          """));
+    }
+
+    @Test
+    public void exceptionTupleMatchesSeveralTypes() {
+      assertEquals("value\ntype\n", runCaptureOutput("""
+          def f(kind):
+              try:
+                  if kind == 0:
+                      raise ValueError('v')
+                  raise TypeError('t')
+              except (ValueError, TypeError):
+                  print(kind == 0 and 'value' or 'type')
+          f(0)
+          f(1)
+          """));
+    }
+
+    @Test
+    public void python314UnparenthesizedExceptionList() {
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              raise ValueError('v')
+          except ValueError, TypeError:
+              print('caught')
+          """));
+    }
+
+    @Test
+    public void bareExceptIsCheckedAfterTheTypedHandlers() {
+      assertEquals("typed\n", runCaptureOutput("""
+          try:
+              raise ValueError('v')
+          except ValueError:
+              print('typed')
+          except:
+              print('bare')
+          """));
+      assertEquals("bare\n", runCaptureOutput("""
+          try:
+              raise TypeError('t')
+          except ValueError:
+              print('typed')
+          except:
+              print('bare')
+          """));
+    }
+
+    @Test
+    public void anExceptionRaisedInsideAHandlerEscapesItsOwnTry() {
+      var e = assertThrows(PyTypeError.class, () -> runCaptureOutput("""
+          try:
+              raise ValueError('first')
+          except ValueError:
+              raise TypeError('second')
+          except TypeError:
+              print('not reached')
+          """));
+      assertEquals("second", e.getMessage());
+    }
+
+    @Test
+    public void anExceptionRaisedInsideAHandlerIsCaughtByAnOuterTry() {
+      assertEquals("outer\n", runCaptureOutput("""
+          try:
+              try:
+                  raise ValueError('inner')
+              except ValueError:
+                  raise TypeError('in handler')
+          except TypeError:
+              print('outer')
+          """));
+    }
+
+    @Test
+    public void nonMatchingExceptionsPropagate() {
+      var e = assertThrows(PyValueError.class, () -> run("""
+          try:
+              raise ValueError('v')
+          except TypeError:
+              print('not reached')
+          """));
+      assertEquals("v", e.getMessage());
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionAlias {
+    @Test
+    public void theAliasIsBoundInsideItsHandler() {
+      assertEquals("same object\n", runCaptureOutput("""
+          boom = ValueError('boom')
+          try:
+              raise boom
+          except ValueError as error:
+              if error is boom:
+                  print('same object')
+          """));
+    }
+
+    @Test
+    public void theAliasIsUsableInCallsInsideTheHandler() {
+      assertEquals("described\n", runCaptureOutput("""
+          def describe(e):
+              return 'described'
+          try:
+              raise ValueError('boom')
+          except ValueError as error:
+              print(describe(error))
+          """));
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionPropagation {
+    @Test
+    public void exceptionsPropagateThroughSeveralCalls() {
+      assertEquals("caught same object\n", runCaptureOutput("""
+          boom = ValueError('boom')
+          def inner():
+              raise boom
+
+          def middle():
+              inner()
+
+          def outer():
+              middle()
+
+          try:
+              outer()
+          except ValueError as error:
+              if error is boom:
+                  print('caught', 'same object')
+          """));
+    }
+
+    @Test
+    public void anUncaughtExceptionKeepsItsTypeThroughTheCalls() {
+      var e = assertThrows(PyZeroDivisionError.class, () -> run("""
+          def f():
+              return 1 / 0
+          def g():
+              return f()
+          g()
+          """));
+      assertEquals(PyZeroDivisionError.class, e.getClass());
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionElse {
+    @Test
+    public void elseRunsOnlyAfterANormalCompletionOfTheBody() {
+      assertEquals("body\nelse\n", runCaptureOutput("""
+          try:
+              print('body')
+          except ValueError:
+              print('handler')
+          else:
+              print('else')
+          """));
+    }
+
+    @Test
+    public void elseDoesNotRunAfterAnExceptionHasBeenHandled() {
+      assertEquals("handler\n", runCaptureOutput("""
+          try:
+              raise ValueError('v')
+          except ValueError:
+              print('handler')
+          else:
+              print('else')
+          """));
+    }
+
+    @Test
+    public void anExceptionRaisedByTheElseIsNotCaughtByTheHandlersOfTheSameTry() {
+      var e = assertThrows(PyValueError.class, () -> runCaptureOutput("""
+          try:
+              print('body')
+          except ValueError:
+              print('handler')
+          else:
+              raise ValueError('in else')
+          """));
+      assertEquals("in else", e.getMessage());
+    }
+
+    @Test
+    public void anExceptionRaisedByTheElseIsCaughtByAnOuterTry() {
+      assertEquals("body\nouter\n", runCaptureOutput("""
+          try:
+              try:
+                  print('body')
+              except ValueError:
+                  print('handler')
+              else:
+                  raise ValueError('in else')
+          except ValueError:
+              print('outer')
+          """));
+    }
+  }
+
+
+  @Nested
+  public final class ExceptionFinally {
+    @Test
+    public void finallyRunsOnNormalCompletion() {
+      assertEquals("body\ncleanup\n", runCaptureOutput("""
+          try:
+              print('body')
+          finally:
+              print('cleanup')
+          """));
+    }
+
+    @Test
+    public void finallyRunsOnExceptionalCompletionAndTheExceptionPropagates() {
+      var output = captureOutput(() ->
+          assertThrows(PyValueError.class,
+              () -> run("try:\n    print('body')\n    raise ValueError('boom')\nfinally:\n    print('cleanup')\n")));
+      assertEquals("body\ncleanup\n", output);
+    }
+
+    @Test
+    public void finallyRunsOnReturn() {
+      assertEquals("cleanup\n42\n", runCaptureOutput("""
+          def f():
+              try:
+                  return 42
+              finally:
+                  print('cleanup')
+          print(f())
+          """));
+    }
+
+    @Test
+    public void finallyRunsOnBreak() {
+      assertEquals("cleanup\ndone\n", runCaptureOutput("""
+          while True:
+              try:
+                  break
+              finally:
+                  print('cleanup')
+          print('done')
+          """));
+    }
+
+    @Test
+    public void finallyRunsOnContinue() {
+      assertEquals("iter\ncleanup\niter\ncleanup\ndone\n", runCaptureOutput("""
+          for i in range(2):
+              try:
+                  print('iter')
+                  continue
+              finally:
+                  print('cleanup')
+          print('done')
+          """));
+    }
+
+    @Test
+    public void aBreakThatDoesNotLeaveTheTryDoesNotRunItsFinalizerPrematurely() {
+      assertEquals("after loop\ncleanup\n", runCaptureOutput("""
+          try:
+              while True:
+                  break
+              print('after loop')
+          finally:
+              print('cleanup')
+          """));
+    }
+
+    @Test
+    public void nestedFinalizersRunFromInnermostToOutermost() {
+      assertEquals("inner\nouter\n1\n", runCaptureOutput("""
+          def f():
+              try:
+                  try:
+                      return 1
+                  finally:
+                      print('inner')
+              finally:
+                  print('outer')
+          print(f())
+          """));
+    }
+
+    @Test
+    public void anOuterFinalizerStillRunsWhenAnInnerFinalizerRaises() {
+      var output = captureOutput(() -> assertThrows(PyValueError.class, () -> run("""
+          def f():
+              try:
+                  try:
+                      return 1
+                  finally:
+                      print('inner')
+                      raise ValueError('inner boom')
+              finally:
+                  print('outer')
+          f()
+          """)));
+      assertEquals("inner\nouter\n", output);
+    }
+
+    @Test
+    public void anExceptionRaisedByAFinalizerIsNotCaughtByTheHandlersOfTheSameTry() {
+      var e = assertThrows(PyValueError.class, () -> run("""
+          try:
+              print('body')
+          except ValueError:
+              print('handler')
+          finally:
+              raise ValueError('second')
+          """));
+      assertEquals("second", e.getMessage());
+    }
+
+    @Test
+    public void anExceptionRaisedByAFinalizerPropagatesToTheEnclosingHandlers() {
+      assertEquals("body\nouter\n", runCaptureOutput("""
+          try:
+              try:
+                  print('body')
+              finally:
+                  raise ValueError('cleanup boom')
+          except ValueError:
+              print('outer')
+          """));
+    }
+
+    @Test
+    public void finalizersRunInOrderOnAnExceptionalExitOfNestedTries() {
+      var output = captureOutput(() -> assertThrows(PyValueError.class, () -> run("""
+          try:
+              try:
+                  raise ValueError('boom')
+              finally:
+                  print('inner')
+          finally:
+              print('outer')
+          """)));
+      assertEquals("inner\nouter\n", output);
+    }
+
+    @Test
+    public void returnInsideHandlersAndElseWithAFinally() {
+      assertEquals("handler cleanup\n1\nelse cleanup\n2\n", runCaptureOutput("""
+          def f(kind):
+              try:
+                  if kind == 0:
+                      raise ValueError('v')
+              except ValueError:
+                  try:
+                      return 1
+                  finally:
+                      print('handler cleanup')
+              else:
+                  try:
+                      return 2
+                  finally:
+                      print('else cleanup')
+          print(f(0))
+          print(f(1))
+          """));
+    }
+
+    @Test
+    public void breakThroughTwoNestedFinalizersRunsThemInOrder() {
+      assertEquals("inner\nouter\ndone\n", runCaptureOutput("""
+          while True:
+              try:
+                  try:
+                      break
+                  finally:
+                      print('inner')
+              finally:
+                  print('outer')
+          print('done')
+          """));
     }
   }
 
