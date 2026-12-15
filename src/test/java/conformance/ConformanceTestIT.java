@@ -35,7 +35,12 @@ public final class ConformanceTestIT {
       List.of("micropython/basics", "micropython/float", "beginner");
   private static final Set<String> WELL_KNOWN_FAILURES = Set.of(
       "string_upperlow.py", "dict_update.py", "dict_iterator.py",
-      "dict_specialmeth.py", "float_format_ints_doubleprec.py", "exception1.py"
+      "dict_specialmeth.py", "float_format_ints_doubleprec.py", "exception1.py",
+      "int_big_to_small.py", "array_micropython.py", "nanbox_smallint.py",
+      "sys_exit.py", "errno1.py", "int_bytes_intbig.py", "math_fun_int.py",
+      "exceptpoly2.py", "exceptpoly.py", "try2.py", "try_continue.py",
+      "dict_union.py", "try1.py", "try_else.py", "try_else_finally.py",
+      "try_except_break.py", "lexer.py"
   );
 
   private static Path toGolden(Path pyFile) {

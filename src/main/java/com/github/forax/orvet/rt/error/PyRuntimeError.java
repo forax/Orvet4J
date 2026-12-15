@@ -3,7 +3,7 @@ package com.github.forax.orvet.rt.error;
 import java.io.Serial;
 
 /// Runtime representation of the Python RuntimeError exception.
-public final class PyRuntimeError extends PyException {
+public sealed class PyRuntimeError extends PyException permits PyNotImplementedError, PyRecursionError {
   @Serial
   private static final long serialVersionUID = 1L;
 

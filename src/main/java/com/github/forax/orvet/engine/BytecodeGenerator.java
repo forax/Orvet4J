@@ -12,6 +12,15 @@ import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyTuple;
+import com.github.forax.orvet.rt.error.PyEOFError;
+import com.github.forax.orvet.rt.error.PyException;
+import com.github.forax.orvet.rt.error.PyIndentationError;
+import com.github.forax.orvet.rt.error.PyMemoryError;
+import com.github.forax.orvet.rt.error.PyModuleNotFoundError;
+import com.github.forax.orvet.rt.error.PyNotImplementedError;
+import com.github.forax.orvet.rt.error.PyRecursionError;
+import com.github.forax.orvet.rt.error.PySyntaxError;
+import com.github.forax.orvet.rt.error.PySystemExit;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
@@ -107,20 +116,29 @@ public final class BytecodeGenerator {
 
   /// Every runtime class is named `Py` + the Python name.
   private static final Set<String> NAMES = Set.of(
-      "BaseException",
-      "Exception",
       "ArithmeticError",
-      "OverflowError",
-      "ZeroDivisionError",
-      "LookupError",
-      "IndexError",
-      "KeyError",
+      "AssertionError",
       "AttributeError",
+      "BaseException",
+      "EOFError",
+      "Exception",
+      "IndentationError",
+      "IndexError",
       "ImportError",
+      "KeyError",
+      "LookupError",
+      "MemoryError",
+      "ModuleNotFoundError",
       "NameError",
+      "NotImplementedError",
+      "OverflowError",
+      "RecursionError",
       "RuntimeError",
+      "SyntaxError",
+      "SystemExit",
       "TypeError",
-      "ValueError");
+      "ValueError",
+      "ZeroDivisionError");
 
   /// `true` if `name` is a statically recognized builtin exception.
   private static boolean isException(String name) {

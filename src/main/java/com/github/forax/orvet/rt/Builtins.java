@@ -2,16 +2,25 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.PyFunction.Code;
 import com.github.forax.orvet.rt.error.PyArithmeticError;
+import com.github.forax.orvet.rt.error.PyAssertionError;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyBaseException;
+import com.github.forax.orvet.rt.error.PyEOFError;
 import com.github.forax.orvet.rt.error.PyException;
 import com.github.forax.orvet.rt.error.PyImportError;
+import com.github.forax.orvet.rt.error.PyIndentationError;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyLookupError;
+import com.github.forax.orvet.rt.error.PyMemoryError;
+import com.github.forax.orvet.rt.error.PyModuleNotFoundError;
 import com.github.forax.orvet.rt.error.PyNameError;
+import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyRecursionError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PySyntaxError;
+import com.github.forax.orvet.rt.error.PySystemExit;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -112,20 +121,29 @@ final class Builtins {
 
           // Exception constructors: ordinary builtin callables backed by the Java constructors
           // of the runtime exception classes; they are not Python exception type objects
-          exceptionConstructor("BaseException"),
-          exceptionConstructor("Exception"),
           exceptionConstructor("ArithmeticError"),
-          exceptionConstructor("OverflowError"),
-          exceptionConstructor("ZeroDivisionError"),
-          exceptionConstructor("LookupError"),
-          exceptionConstructor("IndexError"),
-          exceptionConstructor("KeyError"),
+          exceptionConstructor("AssertionError"),
           exceptionConstructor("AttributeError"),
+          exceptionConstructor("BaseException"),
+          exceptionConstructor("EOFError"),
+          exceptionConstructor("Exception"),
+          exceptionConstructor("IndentationError"),
+          exceptionConstructor("IndexError"),
           exceptionConstructor("ImportError"),
+          exceptionConstructor("KeyError"),
+          exceptionConstructor("LookupError"),
+          exceptionConstructor("MemoryError"),
+          exceptionConstructor("ModuleNotFoundError"),
+          exceptionConstructor("NotImplementedError"),
           exceptionConstructor("NameError"),
+          exceptionConstructor("OverflowError"),
+          exceptionConstructor("RecursionError"),
           exceptionConstructor("RuntimeError"),
+          exceptionConstructor("SyntaxError"),
+          exceptionConstructor("SystemExit"),
           exceptionConstructor("TypeError"),
           exceptionConstructor("ValueError"),
+          exceptionConstructor("ZeroDivisionError"),
 
           // -- Not yet implemented --
 
@@ -304,33 +322,52 @@ final class Builtins {
   // full BaseException.args compatibility is postponed.
 
   @SuppressWarnings("unused")
-  public static Object _BaseException_(Object message) { return new PyBaseException(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
-  public static Object _Exception_(Object message) { return new PyException(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
   public static Object _ArithmeticError_(Object message) { return new PyArithmeticError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
-  public static Object _OverflowError_(Object message) { return new PyOverflowError(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
-  public static Object _ZeroDivisionError_(Object message) { return new PyZeroDivisionError(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
-  public static Object _LookupError_(Object message) { return new PyLookupError(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
-  public static Object _IndexError_(Object message) { return new PyIndexError(StringIntrinsics.$str$(message)); }
-  @SuppressWarnings("unused")
-  public static Object _KeyError_(Object message) { return new PyKeyError(StringIntrinsics.$str$(message)); }
+  public static Object _AssertionError_(Object message) { return new PyAssertionError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _AttributeError_(Object message) { return new PyAttributeError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
+  public static Object _BaseException_(Object message) { return new PyBaseException(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _EOFError_(Object message) { return new PyEOFError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _Exception_(Object message) { return new PyException(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _IndentationError_(Object message) { return new PyIndentationError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _IndexError_(Object message) { return new PyIndexError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
   public static Object _ImportError_(Object message) { return new PyImportError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _KeyError_(Object message) { return new PyKeyError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _LookupError_(Object message) { return new PyLookupError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _MemoryError_(Object message) { return new PyMemoryError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ModuleNotFoundError_(Object message) { return new PyModuleNotFoundError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _NameError_(Object message) { return new PyNameError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
+  public static Object _NotImplementedError_(Object message) { return new PyNotImplementedError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _OverflowError_(Object message) { return new PyOverflowError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _RecursionError_(Object message) { return new PyRecursionError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
   public static Object _RuntimeError_(Object message) { return new PyRuntimeError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _SyntaxError_(Object message) { return new PySyntaxError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _SystemExit_(Object message) { return new PySystemExit(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _TypeError_(Object message) { return new PyTypeError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _ValueError_(Object message) { return new PyValueError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _ZeroDivisionError_(Object message) { return new PyZeroDivisionError(StringIntrinsics.$str$(message)); }
+
 
   // -- Builtins
 

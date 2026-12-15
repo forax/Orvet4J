@@ -1,16 +1,25 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyArithmeticError;
+import com.github.forax.orvet.rt.error.PyAssertionError;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyBaseException;
+import com.github.forax.orvet.rt.error.PyEOFError;
 import com.github.forax.orvet.rt.error.PyException;
 import com.github.forax.orvet.rt.error.PyImportError;
+import com.github.forax.orvet.rt.error.PyIndentationError;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyLookupError;
+import com.github.forax.orvet.rt.error.PyMemoryError;
+import com.github.forax.orvet.rt.error.PyModuleNotFoundError;
 import com.github.forax.orvet.rt.error.PyNameError;
+import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyRecursionError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PySyntaxError;
+import com.github.forax.orvet.rt.error.PySystemExit;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -107,9 +116,13 @@ final class ForeignSupport {
 
   private static PyBaseException fromPythonType(String typeName, String detail, JepException cause) {
     return switch (typeName) {
+      case "BaseException" -> new PyBaseException(detail, cause);
+      case "Exception" -> new PyException(detail, cause);
+      case "SystemExit" -> new PySystemExit(detail, cause);
       case "TypeError" -> new PyTypeError(detail, cause);
       case "AttributeError" -> new PyAttributeError(detail, cause);
-      case "ImportError", "ModuleNotFoundError" -> new PyImportError(detail, cause);
+      case "ImportError" -> new PyImportError(detail, cause);
+      case "ModuleNotFoundError" -> new PyModuleNotFoundError(detail, cause);
       case "ValueError" -> new PyValueError(detail, cause);
       case "IndexError" -> new PyIndexError(detail, cause);
       case "KeyError" -> new PyKeyError(detail, cause);
@@ -118,6 +131,13 @@ final class ForeignSupport {
       case "OverflowError" -> new PyOverflowError(detail, cause);
       case "ArithmeticError" -> new PyArithmeticError(detail, cause);
       case "LookupError" -> new PyLookupError(detail, cause);
+      case "AssertionError" -> new PyAssertionError(detail, cause);
+      case "EOFError" -> new PyEOFError(detail, cause);
+      case "MemoryError" -> new PyMemoryError(detail, cause);
+      case "NotImplementedError" -> new PyNotImplementedError(detail, cause);
+      case "RecursionError" -> new PyRecursionError(detail, cause);
+      case "SyntaxError" -> new PySyntaxError(detail, cause);
+      case "IndentationError" -> new PyIndentationError(detail, cause);
       case "RuntimeError" -> new PyRuntimeError(detail, cause);
       default -> null;
     };
