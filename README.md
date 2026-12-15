@@ -151,7 +151,18 @@ After building the project, run a Python script with:
 java -jar target/orvet4j-0.1.jar hello.py
 ```
 
-Use `--help` (or `-h`) to display the launcher usage.
+Use `--help` (or `-h`) to display the launcher usage. The launcher also accepts two independent options:
+
+- `--eager-analyzer` runs the complete semantic analyzer over the AST before execution.
+- `--compile-the-world` compiles the module and every function body, including nested functions,
+  without invoking the module.
+
+The options can be combined to analyze the complete AST, compile all generated code, and skip execution:
+
+```bash
+java -jar target/orvet4j-0.1.jar --eager-analyzer --compile-the-world hello.py
+```
+
 The launcher also accepts `--jmh` followed by JMH options to run benchmarks, for example:
 
 ```bash

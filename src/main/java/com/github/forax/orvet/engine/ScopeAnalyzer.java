@@ -87,6 +87,19 @@ public final class ScopeAnalyzer {
       return child;
     }
 
+    /** The function represented by this scope; the module scope has no function. */
+    public Stmt.FunctionDef definition() {
+      if (function == null) {
+        throw new IllegalStateException("the module scope has no function definition");
+      }
+      return function;
+    }
+
+    /** The scopes of functions directly nested in this function. */
+    public List<FunctionScope> children() {
+      return List.copyOf(children);
+    }
+
     Map<Stmt.FunctionDef, FunctionScope> childByDef() {
       return childByDef;
     }

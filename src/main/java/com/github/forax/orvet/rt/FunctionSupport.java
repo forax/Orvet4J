@@ -659,7 +659,7 @@ final class FunctionSupport {
     }
 
     private static MethodHandle compileBody(ModuleContext context, Stmt.FunctionDef def) {
-      var scope = context.scopeFor(def);
+      var scope = context.resolveScope(def);
       ScopeAnalyzer.checkDefiniteAssignment(scope);
 
       var dictionary = new Dictionary();

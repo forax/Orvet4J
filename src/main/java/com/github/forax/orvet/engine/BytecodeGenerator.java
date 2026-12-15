@@ -9,7 +9,6 @@ import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionAnalysis;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 import com.github.forax.orvet.rt.Dictionary;
-import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyTuple;
@@ -146,7 +145,7 @@ public final class BytecodeGenerator {
   // ---------------------------------------------------------------------------------------------
   // entry points
 
-  public static byte[] generateScript(ModuleContext context, Dictionary dictionary, Script script, String internalName) {
+  public static byte[] generateScript(FunctionScopeContext context, Dictionary dictionary, Script script, String internalName) {
     var cw = newClassWriter(internalName);
     var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, "__main__", "()V", null, null);
     mv.visitCode();
@@ -159,7 +158,7 @@ public final class BytecodeGenerator {
     return cw.toByteArray();
   }
 
-  public static byte[] generateFunction(ModuleContext context, Dictionary dictionary,
+  public static byte[] generateFunction(FunctionScopeContext context, Dictionary dictionary,
                                         Stmt.FunctionDef def, FunctionScope scope) {
     var analysis = scope.analysis();
     var captures = captureNames(def, analysis);
@@ -289,7 +288,7 @@ public final class BytecodeGenerator {
 
   private static final class Emitter {
     private final MethodVisitor mv;
-    private final ModuleContext context;
+    private final FunctionScopeContext context;
     private final Dictionary dictionary;
     private final Stmt.FunctionDef function;  // null in __main__
     private final Set<String> frees;
@@ -299,7 +298,7 @@ public final class BytecodeGenerator {
     private Label breakTarget;
     private Label continueTarget;
 
-    Emitter(MethodVisitor mv, ModuleContext context, Dictionary dictionary, Stmt.FunctionDef function, Set<String> frees) {
+    Emitter(MethodVisitor mv, FunctionScopeContext context, Dictionary dictionary, Stmt.FunctionDef function, Set<String> frees) {
       this.mv = mv;
       this.context = context;
       this.dictionary = dictionary;

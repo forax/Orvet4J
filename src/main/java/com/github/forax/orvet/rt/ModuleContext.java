@@ -1,6 +1,7 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.ast.Stmt;
+import com.github.forax.orvet.engine.FunctionScopeContext;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 
@@ -9,7 +10,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /// Everything a module owns: global cells, builtins, the registered functions and their compiled bodies.
-public final class ModuleContext implements PyFunction.CodeContext {
+public final class ModuleContext
+    implements PyFunction.CodeContext, FunctionScopeContext {
 
   // can only be get()/put() under a synchronized
   private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> scopes;
@@ -62,7 +64,8 @@ public final class ModuleContext implements PyFunction.CodeContext {
   }
 
   /// The scope of a function, resolving it now if it is a module-level function.
-  FunctionScope scopeFor(Stmt.FunctionDef def) {
+  @Override
+  public FunctionScope resolveScope(Stmt.FunctionDef def) {
     synchronized (scopes) {
       var scope = scopes.get(def);
       if (scope == null) {

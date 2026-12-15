@@ -2,6 +2,7 @@ package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.ast.Script;
+import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
@@ -12,6 +13,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 /// Facade: source -> AST -> `Script_<n>` class -> run `__main__`.
@@ -35,6 +37,12 @@ public final class Engine {
     } catch (NoSuchMethodException | IllegalAccessException e) {
       throw new AssertionError(e);
     }
+  }
+
+  /// Analyzes the complete script eagerly without executing it.
+  public static void analyze(Script script) {
+    Objects.requireNonNull(script);
+    ScopeAnalyzer.analyze(script);
   }
 
   /// Runs a program without a script directory, so no user directory is added to the
@@ -83,5 +91,52 @@ public final class Engine {
         throw new UndeclaredThrowableException(e);
       }
     });
+  }
+
+
+  /// Compiles the module and every function body, including nested functions, without
+  /// invoking the module's `__main__` method.
+  public static void compileTheWorld(FunctionScopeContext context, Script script) {
+    Objects.requireNonNull(context);
+    Objects.requireNonNull(script);
+
+    var internalName = "com/github/forax/orvet/gen/Script";
+    var dictionary = new Dictionary();
+    BytecodeGenerator.generateScript(context, dictionary, script, internalName);
+
+    compileModuleStatements(context, script.body().stmts());
+  }
+
+  private static void compileModuleStatements(FunctionScopeContext scopeContext,
+                                              List<Stmt> statements) {
+    for (var stmt : statements) {
+      switch (stmt) {
+        case Stmt.FunctionDef def -> compileTree(scopeContext, scopeContext.resolveScope(def));
+        case Stmt.If(_, var body, var orElse, _, _) -> {
+          compileModuleStatements(scopeContext, body.stmts());
+          compileModuleStatements(scopeContext, orElse.stmts());
+        }
+        case Stmt.While(_, var body, var orElse, _, _) -> {
+          compileModuleStatements(scopeContext, body.stmts());
+          compileModuleStatements(scopeContext, orElse.stmts());
+        }
+        case Stmt.For(_, _, var body, var orElse, _, _) -> {
+          compileModuleStatements(scopeContext, body.stmts());
+          compileModuleStatements(scopeContext, orElse.stmts());
+        }
+        default -> { }
+      }
+    }
+  }
+
+  private static void compileTree(FunctionScopeContext scopeContext, ScopeAnalyzer.FunctionScope scope) {
+    ScopeAnalyzer.checkDefiniteAssignment(scope);
+
+    var dictionary = new Dictionary();
+    BytecodeGenerator.generateFunction(scopeContext, dictionary, scope.definition(), scope);
+
+    for (var child : scope.children()) {
+      compileTree(scopeContext, child);
+    }
   }
 }
