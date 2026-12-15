@@ -131,6 +131,23 @@ public final class ItemIntrinsics {
     };
   }
 
+  /// Converts the slice-like `start`/`stop` bounds of the `index()` methods.
+  @Intrinsic
+  public static long $toSliceIndex$(Object index) {
+    return switch (index) {
+      case Long l -> l;
+      case Boolean b -> b ? 1L : 0L;
+      case BigInteger b -> {
+        try {
+          yield b.longValueExact();
+        } catch (ArithmeticException e) {
+          yield b.signum() > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+      }
+      default -> throw new PyTypeError("slice indices must be integers or have an __index__ method");
+    };
+  }
+
   private static PyTypeError typeError(String message) {
     return new PyTypeError(message);
   }

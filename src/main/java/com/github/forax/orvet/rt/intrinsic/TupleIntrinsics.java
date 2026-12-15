@@ -276,8 +276,8 @@ public final class TupleIntrinsics {
 
   public static Object _index_(PyTuple tuple, Object value, Object start, Object stop) {
     return index(tuple, value,
-        ItemIntrinsics.$toIndex$(start, "tuple"),
-        ItemIntrinsics.$toIndex$(stop, "tuple"));
+        ItemIntrinsics.$toSliceIndex$(start),
+        ItemIntrinsics.$toSliceIndex$(stop));
   }
 
 

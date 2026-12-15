@@ -540,13 +540,13 @@ public final class ListIntrinsics {
     Objects.requireNonNull(value);
     Objects.requireNonNull(start);
     return index(list, value,
-        ItemIntrinsics.$toIndex$(start, "list"),
+        ItemIntrinsics.$toSliceIndex$(start),
         list.size());
   }
   public static Object _index_(PyList<?> list, Object value, Object start, Object stop) {
     return index(list, value,
-        ItemIntrinsics.$toIndex$(start, "list"),
-        stop == PyNone.INSTANCE ? list.size() : ItemIntrinsics.$toIndex$(stop, "list"));
+        ItemIntrinsics.$toSliceIndex$(start),
+        ItemIntrinsics.$toSliceIndex$(stop));
   }
 
   public static Object _insert_(PyList<Object> list, Object indexObject, Object value) {
