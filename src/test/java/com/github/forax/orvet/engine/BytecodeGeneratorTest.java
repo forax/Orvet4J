@@ -3114,9 +3114,9 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
-    public void raisingANonThrowableFailsThroughTheCheckcast() {
-      assertThrows(ClassCastException.class, () -> run("raise 42\n"));
-      assertThrows(ClassCastException.class, () -> run("raise 'not an exception'\n"));
+    public void raisingANonExceptionFailsWithATypeError() {
+      assertThrows(PyTypeError.class, () -> run("raise 42\n"));
+      assertThrows(PyTypeError.class, () -> run("raise 'not an exception'\n"));
     }
 
     @Test

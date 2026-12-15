@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 
 import static com.github.forax.orvet.rt.PyFunction.CLINIC_FIXED;
 
@@ -63,6 +64,9 @@ final class Builtins {
   static final class CodeInitialization {
     static final Object MISSING = new Object();
     static final Object[] EMPTY = new Object[0];
+
+    /// names of the builtin exception classes (their constructors are registered below)
+    static final Set<String> EXCEPTION_NAMES ;
 
     static final HashMap<String, PyFunction> CONSTRUCTOR_FUNCTIONS;
     static final PyFunction[] BUILTINS_FUNCTIONS;
@@ -91,6 +95,35 @@ final class Builtins {
       }
       CONSTRUCTOR_FUNCTIONS = constructorFunctions;
 
+      // Exception constructors: ordinary builtin callables backed by the Java constructors
+      // of the runtime exception classes; they are not Python exception type objects
+      var exceptionNames = Set.of(
+          "ArithmeticError",
+          "AssertionError",
+          "AttributeError",
+          "BaseException",
+          "EOFError",
+          "Exception",
+          "IndentationError",
+          "IndexError",
+          "ImportError",
+          "KeyError",
+          "LookupError",
+          "MemoryError",
+          "ModuleNotFoundError",
+          "NotImplementedError",
+          "NameError",
+          "OverflowError",
+          "RecursionError",
+          "RuntimeError",
+          "SyntaxError",
+          "SystemExit",
+          "TypeError",
+          "ValueError",
+          "ZeroDivisionError"
+      );
+      EXCEPTION_NAMES = exceptionNames;
+
       BUILTINS_FUNCTIONS = new PyFunction[]{
           fixed("abs", CLINIC_FIXED, "x"),
           fixed("all", CLINIC_FIXED, "iterable"),
@@ -118,32 +151,6 @@ final class Builtins {
           specialized("repr", CLINIC_FIXED, StringIntrinsics.class, String.class, "object"),
           fixedWithDefaults("round", CLINIC_FIXED, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
           fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
-
-          // Exception constructors: ordinary builtin callables backed by the Java constructors
-          // of the runtime exception classes; they are not Python exception type objects
-          exceptionConstructor("ArithmeticError"),
-          exceptionConstructor("AssertionError"),
-          exceptionConstructor("AttributeError"),
-          exceptionConstructor("BaseException"),
-          exceptionConstructor("EOFError"),
-          exceptionConstructor("Exception"),
-          exceptionConstructor("IndentationError"),
-          exceptionConstructor("IndexError"),
-          exceptionConstructor("ImportError"),
-          exceptionConstructor("KeyError"),
-          exceptionConstructor("LookupError"),
-          exceptionConstructor("MemoryError"),
-          exceptionConstructor("ModuleNotFoundError"),
-          exceptionConstructor("NotImplementedError"),
-          exceptionConstructor("NameError"),
-          exceptionConstructor("OverflowError"),
-          exceptionConstructor("RecursionError"),
-          exceptionConstructor("RuntimeError"),
-          exceptionConstructor("SyntaxError"),
-          exceptionConstructor("SystemExit"),
-          exceptionConstructor("TypeError"),
-          exceptionConstructor("ValueError"),
-          exceptionConstructor("ZeroDivisionError"),
 
           // -- Not yet implemented --
 
@@ -257,6 +264,11 @@ final class Builtins {
     }
   }
 
+  /// `true` if `name` is the name of a builtin exception class (a builtin exception constructor).
+  static boolean isExceptionName(String name) {
+    return CodeInitialization.EXCEPTION_NAMES.contains(name);
+  }
+
   private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
   static final HashMap<String, Object> BUILTINS;
   static {
@@ -271,6 +283,9 @@ final class Builtins {
     }
     for(var function : CodeInitialization.BUILTINS_FUNCTIONS) {
       builtins.put(function.name(), function);
+    }
+    for(var name : CodeInitialization.EXCEPTION_NAMES) {
+      builtins.put(name, CodeInitialization.exceptionConstructor(name));
     }
     BUILTINS = builtins;
   }

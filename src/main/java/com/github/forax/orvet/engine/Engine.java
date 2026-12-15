@@ -7,6 +7,7 @@ import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.RT;
+import com.github.forax.orvet.rt.error.PySystemExit;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -85,6 +86,8 @@ public final class Engine {
       var main = compile(context, script);
       try {
         main.invokeExact();
+      } catch (PySystemExit e) {
+        // a SystemExit escaping the script terminates it normally.
       } catch (RuntimeException | Error e) {
         throw e;
       } catch (Throwable e) {

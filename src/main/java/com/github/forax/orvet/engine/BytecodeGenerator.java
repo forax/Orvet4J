@@ -603,10 +603,8 @@ public final class BytecodeGenerator {
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
         case Stmt.Raise s -> {
-          // the raised expression must evaluate to a Throwable; an invalid value fails
-          // through the CHECKCAST with a JVM ClassCastException (accepted divergence)  //FIXME
           expr(s.exception());
-          mv.visitTypeInsn(CHECKCAST, "java/lang/Throwable");
+          mv.visitMethodInsn(INVOKESTATIC, RT, "toThrowable", "(Ljava/lang/Object;)Ljava/lang/Throwable;", false);
           mv.visitInsn(ATHROW);
         }
         case Stmt.Try s -> tryStmt(s);

@@ -1,5 +1,8 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.rt.error.PyBaseException;
+import com.github.forax.orvet.rt.error.PyTypeError;
+
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandles;
@@ -61,6 +64,18 @@ public final class RT {
   public static Object importModule(String moduleName, String alias) {
     var runtime = ForeignPythonRuntimeContext.getRuntime();
     return ImportSupport.importModule(runtime, moduleName, alias == null || alias.isEmpty() ? null : alias);
+  }
+
+  /// Called by a `raise` statement to convert to a Throwable to propagate.
+  @SuppressWarnings("unused")
+  public static Throwable toThrowable(Object value) {
+    switch (value) {
+      case Throwable throwable -> { return throwable; }
+      case PyFunction function when function.isBuiltin() && Builtins.isExceptionName(function.name()) -> {
+        return (PyBaseException) function.call();
+      }
+      default -> throw new PyTypeError("exceptions must derive from BaseException");
+    }
   }
 
 

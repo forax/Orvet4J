@@ -33,14 +33,15 @@ public final class ConformanceTestIT {
   private static final Path CONFORMANCE_DIR = Path.of("target/test-classes/");
   private static final List<String> CONFORMANCE_FOLDERS =
       List.of("micropython/basics", "micropython/float", "beginner");
+  /// Tests that are known to fail, keyed by their path relative to the conformance
+  /// directory (the same name may exist in several folders, e.g. `lexer.py`).
   private static final Set<String> WELL_KNOWN_FAILURES = Set.of(
-      "string_upperlow.py", "dict_update.py", "dict_iterator.py",
-      "dict_specialmeth.py", "float_format_ints_doubleprec.py", "exception1.py",
-      "int_big_to_small.py", "array_micropython.py", "nanbox_smallint.py",
-      "sys_exit.py", "errno1.py", "int_bytes_intbig.py", "math_fun_int.py",
-      "exceptpoly2.py", "exceptpoly.py", "try2.py", "try_continue.py",
-      "dict_union.py", "try1.py", "try_else.py", "try_else_finally.py",
-      "try_except_break.py", "lexer.py"
+      "micropython/basics/dict_update.py", "micropython/basics/dict_iterator.py",
+      "micropython/basics/dict_specialmeth.py", "micropython/float/float_format_ints_doubleprec.py",
+      "micropython/basics/exception1.py", "micropython/basics/sys_exit.py",
+      "micropython/basics/errno1.py", "micropython/basics/int_bytes_intbig.py",
+      "micropython/float/math_fun_int.py", "micropython/basics/exceptpoly2.py",
+      "micropython/basics/dict_union.py", "micropython/basics/lexer.py"
   );
 
   private static Path toGolden(Path pyFile) {
@@ -65,7 +66,9 @@ public final class ConformanceTestIT {
       var goldenSource = Files.readString(goldenFile);
       return new TestPair(pyFile, source, goldenSource, script);
     } catch (IOException e) {
-      throw new IOError(e);
+      // no .golden: the reference interpreter itself does not run the test,
+      // so there is no reference output to compare with
+      return null;
     } catch(SyntaxErrorException | UnsupportedSyntaxException | SemanticErrorException e) {
       return null;
     }
@@ -114,11 +117,12 @@ public final class ConformanceTestIT {
         Assumptions.assumeTrue(false, e.getMessage());
         return;
       } catch (Throwable e) {
-        if (WELL_KNOWN_FAILURES.contains(pyFile.getFileName().toString())) {
+        var filename = CONFORMANCE_DIR.relativize(pyFile).toString();
+        if (WELL_KNOWN_FAILURES.contains(filename)) {
           Assumptions.assumeTrue(false, "WELL KNOWN FAILURE:\n" + e.getMessage());
           return;
         }
-        e.addSuppressed(new AssertionError("while executing " + pyFile.getFileName()));
+        e.addSuppressed(new AssertionError("while executing " + filename));
         throw e;
       }
 
@@ -134,15 +138,17 @@ public final class ConformanceTestIT {
       assertEquals(goldenSource, actual,
           "Output mismatch for " + pyFile.getFileName());
     } catch (Throwable e) {
-      if (WELL_KNOWN_FAILURES.contains(pyFile.getFileName().toString())) {
+      var filename = CONFORMANCE_DIR.relativize(pyFile).toString();
+      if (WELL_KNOWN_FAILURES.contains(filename)) {
         Assumptions.assumeTrue(false, "WELL KNOWN FAILURE:\n" + e.getMessage());
         return;
       }
       throw e;
     }
 
-    if (WELL_KNOWN_FAILURES.contains(pyFile.getFileName().toString())) {
-      throw new AssertionError(pyFile.getFileName() + " is not failing anymore !");
+    var filename = CONFORMANCE_DIR.relativize(pyFile).toString();
+    if (WELL_KNOWN_FAILURES.contains(filename)) {
+      throw new AssertionError(filename + " is not failing anymore !");
     }
   }
 }
