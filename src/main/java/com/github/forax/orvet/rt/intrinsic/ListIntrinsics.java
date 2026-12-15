@@ -483,7 +483,7 @@ public final class ListIntrinsics {
         Map.entry("copy", method("copy", "self")),
         Map.entry("count", method("count", "self", "value")),
         Map.entry("extend", method("extend", "self", "iterable")),
-        Map.entry("index", method("index", 0, new Object[] { 0L, PyNone.INSTANCE }, "self", "value", "start", "stop")),
+        Map.entry("index", method("index", 0, new Object[] { 0L, Long.MAX_VALUE }, "self", "value", "start", "stop")),
         Map.entry("insert", method("insert", "self", "index", "value")),
         Map.entry("pop", method("pop", 0, new Object[] { -1L }, "self", "index")),
         Map.entry("remove", method("remove", "self", "value")),
