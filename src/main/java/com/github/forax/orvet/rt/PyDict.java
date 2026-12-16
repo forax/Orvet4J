@@ -24,7 +24,7 @@ public final class PyDict<K,V> {
   private static final int MAX_TABLE_CAPACITY = 1 << 30;
   private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
-  private final Thread owner;  // should be check before any field access
+  private final Thread owner;  // should be checked before any field access
 
   // Insertion-order storage. A null key denotes a deleted entry.
   private K[] keys;
