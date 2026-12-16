@@ -166,6 +166,7 @@ final class ASTPrinter {
       case Expr.Not e -> node("not", l, c, expr(e.operand()));
       case Expr.And e -> node("and", l, c, expr(e.left()), expr(e.right()));
       case Expr.Or e -> node("or", l, c, expr(e.left()), expr(e.right()));
+      case Expr.NamedAssignment e -> node(":=", l, c, leaf(e.name(), l, c), expr(e.value()));
       case Expr.Compare e -> compare(e);
       case Expr.Conditional e -> node("conditional", l, c, expr(e.test()), expr(e.then()), expr(e.orElse()));
       case Expr.Call e -> node("call", l, c, prepend(expr(e.func()), callArguments(e.args())));

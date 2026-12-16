@@ -1145,6 +1145,11 @@ public final class BytecodeGenerator {
         }
         case Expr.And a -> shortCircuit(a.left(), a.right(), IFEQ);
         case Expr.Or o -> shortCircuit(o.left(), o.right(), IFNE);
+        case Expr.NamedAssignment a -> {
+          expr(a.value());
+          mv.visitInsn(DUP);
+          storeName(a.name());
+        }
         case Expr.Compare c -> compareValue(c);
         case Expr.Conditional c -> {
           var orElse = new Label();

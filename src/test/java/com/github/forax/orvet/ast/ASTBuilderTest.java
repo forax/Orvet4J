@@ -415,7 +415,6 @@ public final class ASTBuilderTest {
     assertUnsupported("x = {i: i for i in y}\n", "dict comprehension", 1, 4);
     assertUnsupported("x = (i for i in y)\n", "generator expression", 1, 4);
     assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
-    assertUnsupported("(y := 1)\n", "assignment expression", 1, 1);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
     assertUnsupported("await x\n", "await", 1, 0);
     assertUnsupported("x = yield\n", "yield", 1, 4);
@@ -1109,6 +1108,74 @@ public final class ASTBuilderTest {
         except ValueError, TypeError as error:
             handle()
         """);
+    }
+  }
+
+  // ---------------------------------------------------------------------------- assignment expressions
+
+  @Nested
+  public final class AssignmentExpressions {
+
+    @Test
+    public void walrusInParentheses() {
+      assertAst("x = (n := 42)\n", "(block (assign [x] (:= n 42)))");
+      assertAst("(y := 1)\n", "(block (expr (:= y 1)))");
+    }
+
+    @Test
+    public void walrusPositionIsTheTargetName() {
+      assertAstAt("x = (n := 42)\n", "(block@1:0 (assign@1:0 [x@1:0] (:=@1:5 n@1:5 42@1:10)))");
+    }
+
+    @Test
+    public void walrusInIfAndWhileTests() {
+      assertAst("if (n := f()) > 10:\n    x = n\n",
+          "(block (if (compare (:= n (call f)) > 10) (block (assign [x] n)) (block)))");
+      assertAst("while (line := read()):\n    x = line\n",
+          "(block (while (:= line (call read)) (block (assign [x] line)) (block)))");
+    }
+
+    @Test
+    public void walrusInConditionalExpression() {
+      assertAst("x = (a := 1) if flag else (b := 2)\n",
+          "(block (assign [x] (conditional flag (:= a 1) (:= b 2))))");
+    }
+
+    @Test
+    public void walrusInShortCircuitOperands() {
+      assertAst("x = flag and (n := 1)\n", "(block (assign [x] (and flag (:= n 1))))");
+      assertAst("x = flag or (n := 1)\n", "(block (assign [x] (or flag (:= n 1))))");
+    }
+
+    @Test
+    public void walrusInCallArgument() {
+      assertAst("f(n := 3)\n", "(block (expr (call f (:= n 3))))");
+    }
+
+    @Test
+    public void walrusInTupleAndListDisplays() {
+      assertAst("pair = (a := 1, b := 2)\n", "(block (assign [pair] (tuple (:= a 1) (:= b 2))))");
+      assertAst("xs = [a := 1]\n", "(block (assign [xs] (list (:= a 1))))");
+    }
+
+    @Test
+    public void walrusInSubscriptIndex() {
+      assertAst("a = xs[n := 1]\n", "(block (assign [a] (subscript xs (:= n 1))))");
+    }
+
+    @Test
+    public void nestedWalrus() {
+      assertAst("x = (a := (b := 5))\n", "(block (assign [x] (:= a (:= b 5))))");
+    }
+
+    @Test
+    public void walrusInFStringReplacementField() {
+      assertAst("s = f'{(x := 5)}'\n", "(block (assign [s] (fstring [(field (:= x 5))])))");
+    }
+
+    @Test
+    public void bareWalrusStatementIsASyntaxError() {
+      assertSyntaxError("n := 1\n");
     }
   }
 }

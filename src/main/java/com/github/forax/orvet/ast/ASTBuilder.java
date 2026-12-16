@@ -883,9 +883,15 @@ public final class ASTBuilder {
 
   private Expr namedExpression(Named_expressionContext ctx) {
     if (ctx.getChild(0) instanceof Assignment_expressionContext walrus) {
-      throw unsupported("assignment expression", walrus);
+      return assignmentExpression(walrus);
     }
     return expression((ExpressionContext) ctx.getChild(0));
+  }
+
+  /// The walrus operator, `name := value`; `name` is the only accepted target form.
+  private Expr.NamedAssignment assignmentExpression(Assignment_expressionContext ctx) {
+    var name = ctx.name();
+    return new Expr.NamedAssignment(identifier(name), expression(ctx.expression()), line(name), column(name));
   }
 
   private Expr expression(ExpressionContext ctx) {
@@ -1072,7 +1078,7 @@ public final class ASTBuilder {
         case Starred_expressionContext c ->
             throw unsupported("star-unpacking in call", c);
         case Assignment_expressionContext c ->
-            throw unsupported("assignment expression", c);
+            positional.add(assignmentExpression(c));
         case ExpressionContext c ->
             positional.add(expression(c));
         case KwargsContext c ->

@@ -3932,4 +3932,227 @@ public final class BytecodeGeneratorTest {
       assertEquals(1, error.line());
     }
   }
+
+  @Nested
+  public final class WalrusOperator {
+
+    @Test
+    public void walrusInIfTestBindsAndLeavesItsValueAsTheResult() {
+      var source = """
+          def compute():
+              return 42
+
+          if (value := compute()) > 10:
+              print(value)
+          """;
+      assertEquals("42\n", runCaptureOutput(source));
+    }
+
+    @Test
+    public void walrusResultAssignsToItsTargetAndToTheStatementTarget() {
+      var source = """
+          result = (number := 42)
+          print(number)
+          """;
+      assertEquals("42\n", runCaptureOutput(source));
+      assertEquals(42L, eval(source, "result"));
+      assertEquals(42L, eval(source, "number"));
+    }
+
+    @Test
+    public void moduleLevelWalrusCreatesAGlobalReadableFromAFunction() {
+      var source = """
+          if (n := 42) > 10:
+              pass
+
+          def read():
+              return n
+
+          r = read()
+          """;
+      assertEquals(42L, eval(source, "r"));
+    }
+
+    @Test
+    public void walrusInsideAFunctionCreatesALocalNotAGlobal() {
+      var source = """
+          def f():
+              (v := 1)
+              return v
+
+          r = f()
+          """;
+      assertEquals(1L, eval(source, "r"));
+      assertThrows(PyNameError.class, () -> run(source + "\nr = v\n"));
+    }
+
+    @Test
+    public void walrusRebindsAParameter() {
+      var source = """
+          def f(x):
+              return (x := x + 1)
+
+          r = f(5)
+          """;
+      assertEquals(6L, eval(source, "r"));
+    }
+
+    @Test
+    public void walrusValueIsEvaluatedExactlyOnce() {
+      var source = """
+          calls = []
+
+          def track():
+              calls.append(1)
+              return 7
+
+          y = (x := track()) + x
+          """;
+      assertEquals(14L, eval(source, "y"));
+      assertEquals(7L, eval(source, "x"));
+      var calls = (PyList<?>) eval(source, "calls");
+      assertEquals(1, calls.size());
+      assertEquals(1L, calls.get(0));
+    }
+
+    @Test
+    public void chainedTargetsReceiveTheWalrusValue() {
+      var source = """
+          a = b = (x := 5)
+          """;
+      assertEquals(5L, eval(source, "a"));
+      assertEquals(5L, eval(source, "b"));
+      assertEquals(5L, eval(source, "x"));
+    }
+
+    @Test
+    public void nestedWalrus() {
+      var source = """
+          x = (a := (b := 5))
+          """;
+      assertEquals(5L, eval(source, "x"));
+      assertEquals(5L, eval(source, "a"));
+      assertEquals(5L, eval(source, "b"));
+    }
+
+    @Test
+    public void walrusAsCallArgument() {
+      var source = """
+          def pair(a, b):
+              return a + b
+
+          r = pair((x := 2), 5)
+          """;
+      assertEquals(7L, eval(source, "r"));
+      assertEquals(2L, eval(source, "x"));
+    }
+
+    @Test
+    public void walrusInSubscriptIndex() {
+      var source = """
+          xs = [10, 20]
+          a = xs[n := 1]
+          """;
+      assertEquals(20L, eval(source, "a"));
+      assertEquals(1L, eval(source, "n"));
+    }
+
+    @Test
+    public void walrusInFStringReplacementField() {
+      var source = """
+          s = f'{(x := 5)}'
+          """;
+      assertEquals("5", eval(source, "s"));
+      assertEquals(5L, eval(source, "x"));
+    }
+
+    @Test
+    public void andShortCircuitSkipsTheRightOperandBinding() {
+      var source = """
+          calls = []
+
+          def track():
+              calls.append(1)
+              return 5
+
+          r = 0 and (x := track())
+          """;
+      assertEquals(0L, eval(source, "r"));
+      assertEquals(0, ((PyList<?>) eval(source, "calls")).size());
+      assertThrows(PyNameError.class, () -> run(source + "\nr = x\n"));
+    }
+
+    @Test
+    public void orShortCircuitSkipsTheRightOperandBinding() {
+      var source = """
+          calls = []
+
+          def track():
+              calls.append(1)
+              return 5
+
+          r = 0 or (x := track())
+          s = 9 or (y := track())
+          """;
+      assertEquals(5L, eval(source, "r"));
+      assertEquals(9L, eval(source, "s"));
+      var calls = (PyList<?>) eval(source, "calls");
+      assertEquals(1, calls.size());
+      assertEquals(1L, calls.get(0));
+      assertThrows(PyNameError.class, () -> run(source + "\nr = y\n"));
+    }
+
+    @Test
+    public void conditionalExpressionBindsOnlyTheTakenBranch() {
+      var source = """
+          flag = True
+          r = (x := 1) if flag else 2
+          flag = False
+          s = (y := 3) if flag else 4
+          """;
+      assertEquals(1L, eval(source, "r"));
+      assertEquals(4L, eval(source, "s"));
+      assertEquals(1L, eval(source, "x"));
+      assertThrows(PyNameError.class, () -> run(source + "\nr = y\n"));
+    }
+
+    @Test
+    public void whileLoopWithWalrusTestReadsEveryIterationValue() {
+      var source = """
+          data = [1, 0, 3]
+          out = []
+          while (item := data.pop()):
+              out.append(item)
+          """;
+      var out = (PyList<?>) eval(source, "out");
+      assertEquals(1, out.size());
+      assertEquals(3L, out.get(0));
+      var data = (PyList<?>) eval(source, "data");
+      assertEquals(1, data.size());
+      assertEquals(1L, data.get(0));
+    }
+
+    @Test
+    public void capturedWalrusLocalIsReadThroughTheClosure() {
+      var source = """
+          def outer():
+              (x := 10)
+              def inner():
+                  return x
+              return inner()
+
+          r = outer()
+          """;
+      assertEquals(10L, eval(source, "r"));
+    }
+
+    @Test
+    public void walrusInsideAssertTestBinds() {
+      var source = """
+          assert (x := 42) > 0
+          r = x
+          """;
+      assertEquals(42L, eval(source, "r"));
+    }
+  }
 }

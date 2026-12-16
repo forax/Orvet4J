@@ -210,32 +210,60 @@ public final class ScopeAnalyzer {
   private static void collectStatement(Stmt stmt, FunctionScope scope,
                                        boolean inLoop, int finallyDepth) {
     switch (stmt) {
-      case Stmt.Assign(var targets, _, _, _) -> {
+      case Stmt.Assign(var targets, var value, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
         for (var target : targets) {
-          collectTargetBinding(target, scope, inLoop);
+          collectTargetBindings(target, scope, inLoop);
         }
       }
-      case Stmt.AugAssign(var target, _, _, _, _) -> collectTargetBinding(target, scope, inLoop);
-      case Stmt.Assert _, Stmt.Del _, Stmt.ExprStmt _ -> { }
-      case Stmt.Return _ -> rejectTransferInFinally("'return'", finallyDepth, stmt);
+      case Stmt.AugAssign(var target, _, var value, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
+        collectTargetBindings(target, scope, inLoop);
+      }
+      case Stmt.Assert(var test, var message, _, _) -> {
+        collectExprBindings(test, scope, inLoop);
+        if (message.isPresent()) {
+          collectExprBindings(message.get(), scope, inLoop);
+        }
+      }
+      case Stmt.Del(var targets, _, _) -> {
+        for (var target : targets) {
+          collectExprBindings(target.value(), scope, inLoop);
+          collectExprBindings(target.index(), scope, inLoop);
+        }
+      }
+      case Stmt.ExprStmt(var expr, _, _) -> collectExprBindings(expr, scope, inLoop);
+      case Stmt.Return(var value, _, _) -> {
+        rejectTransferInFinally("'return'", finallyDepth, stmt);
+        collectExprBindings(value, scope, inLoop);
+      }
       case Stmt.Break _ -> rejectTransferInFinally("'break'", finallyDepth, stmt);
       case Stmt.Continue _ -> rejectTransferInFinally("'continue'", finallyDepth, stmt);
-      case Stmt.If(_, var body, var orElse, _, _) -> {
+      case Stmt.If(var test, var body, var orElse, _, _) -> {
+        collectExprBindings(test, scope, inLoop);
         collectStatements(body.stmts(), scope, inLoop, finallyDepth);
         collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
-      case Stmt.While(_, var body, var orElse, _, _) -> {
+      case Stmt.While(var test, var body, var orElse, _, _) -> {
+        collectExprBindings(test, scope, /*inLoop=*/true);  // the test is re-evaluated at every iteration
         collectStatements(body.stmts(), scope, /*inLoop=*/true, finallyDepth);
         collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
-      case Stmt.For(var target, _, var body, var orElse, _, _) -> {
-        collectTargetBinding(target, scope, /*inLoop=*/true);
+      case Stmt.For(var target, var iter, var body, var orElse, _, _) -> {
+        collectExprBindings(iter, scope, inLoop);  // the iterable is evaluated once, before the loop
+        collectTargetBindings(target, scope, /*inLoop=*/true);
         collectStatements(body.stmts(), scope, /*inLoop=*/true, finallyDepth);
         collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
       case Stmt.FunctionDef def -> {
         scope.locals.add(def.name());
         scope.recordAssignment(def.name(), inLoop);
+        for (var parameter : def.parameters()) {
+          var defaultExpr = parameter.defaultExpr();
+          if (defaultExpr.isPresent()) {
+            collectExprBindings(defaultExpr.get(), scope, inLoop);
+          }
+        }
         collectFunction(def, scope);
       }
       case Stmt.Import(var items, _, _) -> {
@@ -275,7 +303,7 @@ public final class ScopeAnalyzer {
     }
   }
 
-  private static void collectTargetBinding(Target target, FunctionScope scope, boolean inLoop) {
+  private static void collectTargetBindings(Target target, FunctionScope scope, boolean inLoop) {
     switch (target) {
       case Target.NameTarget(String id, _, _) -> {
         scope.locals.add(id);
@@ -284,10 +312,102 @@ public final class ScopeAnalyzer {
       case Target.SubscriptTarget _ -> { }
       case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
-          collectTargetBinding(element, scope, inLoop);
+          collectTargetBindings(element, scope, inLoop);
         }
       }
-      case Target.StarTarget(var inner, _, _) -> collectTargetBinding(inner, scope, inLoop);
+      case Target.StarTarget(var inner, _, _) -> collectTargetBindings(inner, scope, inLoop);
+    }
+  }
+
+  /// Registers the bindings that an expression performs in the current scope: the name of an
+  /// assignment expression (walrus operator) is a local of the function it appears in.
+  private static void collectExprBindings(Expr expr, FunctionScope scope, boolean inLoop) {
+    switch (expr) {
+      case Expr.NamedAssignment(var name, var value, _, _) -> {
+        scope.locals.add(name);
+        scope.recordAssignment(name, inLoop);
+        collectExprBindings(value, scope, inLoop);
+      }
+      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.BinOp(_, var left, var right, _, _) -> {
+        collectExprBindings(left, scope, inLoop);
+        collectExprBindings(right, scope, inLoop);
+      }
+      case Expr.UnaryOp(_, var operand, _, _) -> collectExprBindings(operand, scope, inLoop);
+      case Expr.Not(var operand, _, _) -> collectExprBindings(operand, scope, inLoop);
+      case Expr.And(var left, var right, _, _) -> {
+        collectExprBindings(left, scope, inLoop);
+        collectExprBindings(right, scope, inLoop);
+      }
+      case Expr.Or(var left, var right, _, _) -> {
+        collectExprBindings(left, scope, inLoop);
+        collectExprBindings(right, scope, inLoop);
+      }
+      case Expr.Compare(var first, _, var rest, _, _) -> {
+        collectExprBindings(first, scope, inLoop);
+        for (var restItem : rest) {
+          collectExprBindings(restItem, scope, inLoop);
+        }
+      }
+      case Expr.Conditional(var test, var then, var orElse, _, _) -> {
+        collectExprBindings(test, scope, inLoop);
+        collectExprBindings(then, scope, inLoop);
+        collectExprBindings(orElse, scope, inLoop);
+      }
+      case Expr.Call(var func, var args, _, _) -> {
+        collectExprBindings(func, scope, inLoop);
+        for (var arg : args.positional()) {
+          collectExprBindings(arg, scope, inLoop);
+        }
+        for (var arg : args.keywords()) {
+          collectExprBindings(arg.value(), scope, inLoop);
+        }
+      }
+      case Expr.MethodCall(var receiver, _, var args, _, _) -> {
+        collectExprBindings(receiver, scope, inLoop);
+        for (var arg : args.positional()) {
+          collectExprBindings(arg, scope, inLoop);
+        }
+        for (var arg : args.keywords()) {
+          collectExprBindings(arg.value(), scope, inLoop);
+        }
+      }
+      case Expr.Attribute(var receiver, _, _, _) -> collectExprBindings(receiver, scope, inLoop);
+      case Expr.Subscript(var value, var index, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
+        collectExprBindings(index, scope, inLoop);
+      }
+      case Expr.Slice(var lower, var upper, var step, _, _) -> {
+        collectExprBindings(lower, scope, inLoop);
+        collectExprBindings(upper, scope, inLoop);
+        collectExprBindings(step, scope, inLoop);
+      }
+      case Expr.ListDisplay(var elements, _, _) -> {
+        for (var element : elements) {
+          collectExprBindings(element, scope, inLoop);
+        }
+      }
+      case Expr.TupleDisplay(var elements, _, _) -> {
+        for (var element : elements) {
+          collectExprBindings(element, scope, inLoop);
+        }
+      }
+      case Expr.DictDisplay(var entries, _, _) -> {
+        for (var entry : entries) {
+          collectExprBindings(entry.key(), scope, inLoop);
+          collectExprBindings(entry.value(), scope, inLoop);
+        }
+      }
+      case Expr.JoinedString(var parts, _, _) -> collectFStringParts(parts, scope, inLoop);
+    }
+  }
+
+  private static void collectFStringParts(List<Expr.FStringPart> parts, FunctionScope scope, boolean inLoop) {
+    for (var part : parts) {
+      if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
+        collectExprBindings(expression, scope, inLoop);
+        collectFStringParts(formatSpec, scope, inLoop);
+      }
     }
   }
 
@@ -405,6 +525,7 @@ public final class ScopeAnalyzer {
         resolveExpr(left, scope);
         resolveExpr(right, scope);
       }
+      case Expr.NamedAssignment(_, var value, _, _) -> resolveExpr(value, scope);
       case Expr.Compare(var first, _, var rest, _, _) -> {
         resolveExpr(first, scope);
         for (var restItem : rest) {
@@ -844,11 +965,15 @@ public final class ScopeAnalyzer {
       case Expr.Not(var operand, _, _) -> checkExpr(operand, scope, assigned);
       case Expr.And(var left, var right, _, _) -> {
         checkExpr(left, scope, assigned);
-        checkExpr(right, scope, assigned);
+        checkExpr(right, scope, new LinkedHashSet<>(assigned));
       }
       case Expr.Or(var left, var right, _, _) -> {
         checkExpr(left, scope, assigned);
-        checkExpr(right, scope, assigned);
+        checkExpr(right, scope, new LinkedHashSet<>(assigned));
+      }
+      case Expr.NamedAssignment(var name, var value, _, _) -> {
+        checkExpr(value, scope, assigned);
+        assigned.add(name);  // the binding is definite once the value is evaluated
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
         checkExpr(first, scope, assigned);
@@ -858,8 +983,17 @@ public final class ScopeAnalyzer {
       }
       case Expr.Conditional(var test, var then, var orElse, _, _) -> {
         checkExpr(test, scope, assigned);
-        checkExpr(then, scope, assigned);
-        checkExpr(orElse, scope, assigned);
+        var thenState = new LinkedHashSet<>(assigned);
+        checkExpr(then, scope, thenState);
+        var elseState = new LinkedHashSet<>(assigned);
+        checkExpr(orElse, scope, elseState);
+        // only the bindings performed by both branches are definite afterward
+        var thenNew = new LinkedHashSet<>(thenState);
+        thenNew.removeAll(assigned);
+        var elseNew = new LinkedHashSet<>(elseState);
+        elseNew.removeAll(assigned);
+        thenNew.retainAll(elseNew);
+        assigned.addAll(thenNew);
       }
       case Expr.Call(var func, var args, _, _) -> {
         checkExpr(func, scope, assigned);

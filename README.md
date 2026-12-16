@@ -59,6 +59,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Operators | Arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts and augmented assignments |
 | Comparisons | Equality, identity, ordering, chained comparisons and membership |
 | Boolean expressions | `and`, `or`, `not`, conditional expressions and truth-value testing |
+| Assignment expressions | The walrus operator `name := value` |
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
 | Collections | Lists, dictionaries and tuples |

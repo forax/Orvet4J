@@ -1634,4 +1634,208 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
+
+  // =====================================================================
+  // Assignment expressions (walrus operator)
+  // =====================================================================
+
+  @Nested
+  public final class AssignmentExpressions {
+
+    @Test
+    public void walrusCreatesALocal() {
+      var result = analyze("""
+          def f():
+              if (value := compute()) > 10:
+                  return value
+          """);
+      assertTrue(byName(result, "f").locals().contains("value"));
+    }
+
+    @Test
+    public void walrusInAnyExpressionPositionCreatesALocal() {
+      var result = analyze("""
+          def f(xs):
+              total = (a := xs[0]) + (b := xs[1])
+              return f'{a} {b}'
+          """);
+      var locals = byName(result, "f").locals();
+      assertTrue(locals.contains("a"));
+      assertTrue(locals.contains("b"));
+    }
+
+    @Test
+    public void moduleLevelWalrusIsAGlobalNotACapture() {
+      var result = analyze("""
+          if (value := 42) > 10:
+              pass
+
+          def read():
+              return value
+          """);
+      assertTrue(byName(result, "read").freeVariables().isEmpty());
+    }
+
+    @Test
+    public void functionLocalWalrusIsACaptureWhenReadByNestedFunction() {
+      var result = analyze("""
+          def outer():
+              (x := 10)
+              def inner():
+                  return x
+              return inner
+          """);
+      assertEquals(Set.of("x"), byName(result, "inner").freeVariables());
+    }
+
+    @Test
+    public void walrusMakesTheNameLocalAndShadowsAnOuterLocal() {
+      var result = analyze("""
+          def outer():
+              x = 1
+              def inner():
+                  return (x := 5)
+              return inner
+          """);
+      assertTrue(byName(result, "inner").locals().contains("x"));
+      assertTrue(byName(result, "inner").freeVariables().isEmpty());
+    }
+
+    @Test
+    public void walrusInADefaultExpressionBindsInTheEnclosingScope() {
+      var result = analyze("""
+          def outer():
+              def inner(a=(x := 1)):
+                  return a
+              return x
+          """);
+      assertTrue(byName(result, "outer").locals().contains("x"));
+      assertFalse(byName(result, "inner").locals().contains("x"));
+    }
+
+    @Test
+    public void capturedWalrusAssignedTwiceIsRejected() {
+      assertRejected("""
+          def outer():
+              (x := 1)
+              if flag:
+                  (x := 2)
+              def inner():
+                  return x
+          """, "assigned 2 times");
+    }
+
+    @Test
+    public void capturedWalrusInsideALoopIsRejected() {
+      assertRejected("""
+          def outer():
+              while (x := read()):
+                  def inner():
+                      return x
+          """, "assigned inside a loop");
+    }
+
+    @Test
+    public void walrusInAndRightOperandDoesNotDefinitelyAssign() {
+      assertRejected("""
+          def f(flag):
+              x = (flag and (b := 1))
+              return b
+          """, "'b' may be used before assignment");
+    }
+
+    @Test
+    public void walrusInOrRightOperandDoesNotDefinitelyAssign() {
+      assertRejected("""
+          def f(flag):
+              x = (flag or (b := 1))
+              return b
+          """, "'b' may be used before assignment");
+    }
+
+    @Test
+    public void walrusInOneConditionalBranchDoesNotDefinitelyAssign() {
+      assertRejected("""
+          def f(flag):
+              x = (b := 1) if flag else 2
+              return b
+          """, "'b' may be used before assignment");
+    }
+
+    @Test
+    public void walrusInBothConditionalBranchesDefinitelyAssigns() {
+      assertAccepts("""
+          def f(flag):
+              x = (b := 1) if flag else (b := 2)
+              return b
+          """);
+    }
+
+    @Test
+    public void walrusInIfTestDefinitelyAssignsForBothBranches() {
+      assertAccepts("""
+          def f():
+              if (value := compute()) > 10:
+                  return value
+              return value
+          """);
+    }
+
+    @Test
+    public void walrusInWhileTestIsAssignedAfterTheLoop() {
+      assertAccepts("""
+          def f():
+              while (item := read()):
+                  pass
+              return item
+          """);
+    }
+
+    @Test
+    public void walrusValueMayReadAlreadyAssignedLocals() {
+      assertAccepts("""
+          def f():
+              x = 1
+              return (x := x + 1)
+          """);
+    }
+
+    @Test
+    public void walrusValueMayNotReadItsOwnTargetBeforeAssignment() {
+      assertRejected("""
+          def f():
+              return (x := x + 1)
+          """, "'x' may be used before assignment");
+    }
+
+    @Test
+    public void walrusBindingIsVisibleToTheStatementsAfterIt() {
+      assertAccepts("""
+          def f():
+              (x := 1)
+              return x
+          """);
+    }
+
+    @Test
+    public void walrusInADefaultExpressionMustBeAssignedBeforeItIsCaptured() {
+      assertRejected("""
+          def outer():
+              def reader():
+                  return x
+              def inner(a=(x := 1)):
+                  return a
+              return reader()
+          """, "may be unassigned at the point of definition");
+    }
+
+    @Test
+    public void walrusInAssertTestDefinitelyAssigns() {
+      assertAccepts("""
+          def f():
+              assert (value := check()) > 0
+              return value
+          """);
+    }
+  }
 }}

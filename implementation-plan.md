@@ -271,7 +271,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 - Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for` and loop `else`.
 - Exceptions: `raise expr`, `try`/`except`,  `except ... as name` aliases, `else` and `finally`; see §7.
 - Functions: nested `def`, closures, recursion, defaults, positional-only `/`, bare `*` keyword-only parameters, `*rest`, `**kwargs`, positional calls and keyword calls.
-- Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions and truth-value testing.
+- Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions, walrus operator and truth-value testing.
 - Containers/sequences: list/dict/tuple displays, indexing, supported slicing, list slice assignment/deletion, concatenation and repetition.
 - Iteration: strings, lists, tuples, dictionaries and ranges.
 - Method calls: `obj.name(...)` for the intrinsic-backed method tables in §3.3/§7; keyword arguments bind to declared method parameters. On foreign Python objects (§9), a method call is a Python attribute lookup followed by the ordinary call machinery.
@@ -286,7 +286,7 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 
 - `is` / `is not`;
 - set displays; list/dict/set comprehensions and generator expressions;
-- `lambda`, assignment expressions (`:=`), star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
+- `lambda`, star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
 - classes, `with`, `assert`, `from ... import ...`, relative imports, `global`, `nonlocal`, `match`;
 - exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),
