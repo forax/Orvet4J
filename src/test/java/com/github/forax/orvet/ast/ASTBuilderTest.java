@@ -10,6 +10,7 @@ import java.util.stream.IntStream;
 
 import static java.util.stream.Collectors.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -772,7 +773,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts));
+      return new Script(block(1, 1, stmts), false);
     }
 
     private static Expr.Name name(String id) {
@@ -948,7 +949,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1));
+          1, 1)), 1, 1), false);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1176,6 +1177,107 @@ public final class ASTBuilderTest {
     @Test
     public void bareWalrusStatementIsASyntaxError() {
       assertSyntaxError("n := 1\n");
+    }
+  }
+
+  @Nested
+  public final class WalrusFlags {
+
+    private static Stmt.FunctionDef functionDef(Script script, String name) {
+      for (var stmt : script.body().stmts()) {
+        if (stmt instanceof Stmt.FunctionDef def && def.name().equals(name)) {
+          return def;
+        }
+      }
+      throw new AssertionError("no function named '" + name + "'");
+    }
+
+    private static Stmt.FunctionDef nestedFunctionDef(Stmt.FunctionDef def) {
+      return (Stmt.FunctionDef) def.body().stmts().getFirst();
+    }
+
+    @Test
+    public void walrusInBodySetsTheFlag() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              x = (n := 42)
+              return x
+          """);
+      assertTrue(functionDef(script, "f").hasNamedAssignment());
+    }
+
+    @Test
+    public void noWalrusSetsNoFlag() {
+      var script = ASTBuilder.createScript("""
+          def f(a):
+              return a + 1
+          """);
+      var scriptWithoutFunction = ASTBuilder.createScript("x = 1\n");
+      assertFalse(functionDef(script, "f").hasNamedAssignment());
+      assertFalse(scriptWithoutFunction.hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInNestedBodyOnlyFlagsTheNestedFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              def g():
+                  return (n := 42)
+              return g
+          """);
+      assertFalse(functionDef(script, "f").hasNamedAssignment());
+      assertTrue(nestedFunctionDef(functionDef(script, "f")).hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInNestedParameterDefaultFlagsTheEnclosingFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              def g(a=(n := 42)):
+                  return a
+              return g
+          """);
+      assertTrue(functionDef(script, "f").hasNamedAssignment());
+      assertFalse(nestedFunctionDef(functionDef(script, "f")).hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInTopLevelParameterDefaultFlagsTheScript() {
+      var script = ASTBuilder.createScript("""
+          def f(a=(n := 42)):
+              return a
+          """);
+      assertFalse(functionDef(script, "f").hasNamedAssignment());
+      assertTrue(script.hasNamedAssignment());
+    }
+
+    @Test
+    public void moduleLevelWalrusFlagsTheScript() {
+      var script = ASTBuilder.createScript("""
+          if (n := 42) > 10:
+              x = n
+          """);
+      assertTrue(script.hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusAfterANestedFunctionFlagsTheEnclosingFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              def g():
+                  return 1
+              return (n := 42)
+          """);
+      assertTrue(functionDef(script, "f").hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInFStringSetsTheFlag() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              return f'{(x := 5)}'
+          """);
+      assertTrue(functionDef(script, "f").hasNamedAssignment());
     }
   }
 }

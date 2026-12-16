@@ -38,6 +38,7 @@ public final class ScopeAnalyzer {
   public static final class FunctionScope {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
+    private final boolean hasNamedAssignment;
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
@@ -48,9 +49,10 @@ public final class ScopeAnalyzer {
     // identity based, FunctionDef is a record so two identical defs are equals()
     private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> childByDef;
 
-    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function) {
+    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function, boolean hasNamedAssignment) {
       this.parent = parent;
       this.function = function;
+      this.hasNamedAssignment = hasNamedAssignment;
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
@@ -159,7 +161,7 @@ public final class ScopeAnalyzer {
   public static Map<Stmt.FunctionDef, FunctionAnalysis> analyze(Script script) {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
-    var module = new FunctionScope(/*parent=*/null, /*function=*/null);  // never escapes
+    var module = new FunctionScope(/*parent=*/null, /*function=*/null, script.hasNamedAssignment());  // never escapes
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module);
     checkEffectivelyFinal(module);
@@ -183,7 +185,7 @@ public final class ScopeAnalyzer {
   // ---------------------------------------------------------------------
 
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
-    var scope = new FunctionScope(parent, function);
+    var scope = new FunctionScope(parent, function, function.hasNamedAssignment());
     function.parameters().forEach(scope::addParam);
     if (function.rest().isPresent()) {
       scope.addParam(function.rest().get());
@@ -322,6 +324,9 @@ public final class ScopeAnalyzer {
   /// Registers the bindings that an expression performs in the current scope: the name of an
   /// assignment expression (walrus operator) is a local of the function it appears in.
   private static void collectExprBindings(Expr expr, FunctionScope scope, boolean inLoop) {
+    if (!scope.hasNamedAssignment) {
+      return;
+    }
     switch (expr) {
       case Expr.NamedAssignment(var name, var value, _, _) -> {
         scope.locals.add(name);

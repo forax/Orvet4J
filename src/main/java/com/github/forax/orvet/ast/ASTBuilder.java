@@ -165,6 +165,8 @@ public final class ASTBuilder {
   private boolean inFunction;
   private int loopDepth;
 
+  private boolean namedAssignmentSeen;
+
   private ASTBuilder(CharStream input) {
     this.input = input;
   }
@@ -179,7 +181,9 @@ public final class ASTBuilder {
     parser.removeErrorListeners();
     parser.addErrorListener(throwingErrorListener);
     var tree = parser.file_input();
-    return new Script(new ASTBuilder(input).fileInput(tree));
+    var builder = new ASTBuilder(input);
+    var body = builder.fileInput(tree);
+    return new Script(body, builder.namedAssignmentSeen);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -607,14 +611,19 @@ public final class ASTBuilder {
 
     var savedInFunction = inFunction;
     var savedLoopDepth = loopDepth;
+    var savedNamedAssignment = namedAssignmentSeen;
     inFunction = true;
     loopDepth = 0;  // a def resets the loop context
+    namedAssignmentSeen = false;  // and the walrus seen
     var body = block(one(raw, BlockContext.class));
+    var hasNamedAssignment = namedAssignmentSeen;
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
+    namedAssignmentSeen = savedNamedAssignment;
 
     return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
         Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
+        hasNamedAssignment,
         body, line(ctx), column(ctx));
   }
 
@@ -890,6 +899,7 @@ public final class ASTBuilder {
 
   /// The walrus operator, `name := value`; `name` is the only accepted target form.
   private Expr.NamedAssignment assignmentExpression(Assignment_expressionContext ctx) {
+    namedAssignmentSeen = true;
     var name = ctx.name();
     return new Expr.NamedAssignment(identifier(name), expression(ctx.expression()), line(name), column(name));
   }
