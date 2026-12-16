@@ -168,6 +168,159 @@ public final class PySet<E> {
     return result;
   }
 
+  public boolean remove(Object element) {
+    Objects.requireNonNull(element);
+    checkOwner();
+    var hash = HashingIntrinsics.$hash$(element);
+    var entryIndex = findEntryIndex(element, hash);
+    if (entryIndex < 0) {
+      throw new PyRuntimeError("KeyError: " + element);
+    }
+    removeAt(entryIndex);
+    return true;
+  }
+
+  public boolean discard(Object element) {
+    Objects.requireNonNull(element);
+    checkOwner();
+    var hash = HashingIntrinsics.$hash$(element);
+    var entryIndex = findEntryIndex(element, hash);
+    if (entryIndex < 0) {
+      return false;
+    }
+    removeAt(entryIndex);
+    return true;
+  }
+
+  public E pop() {
+    checkOwner();
+    if (size == 0) {
+      throw new PyRuntimeError("pop from an empty set");
+    }
+    var lastIndex = size - 1;
+    var removed = values[lastIndex];
+    removeAt(lastIndex);
+    return removed;
+  }
+
+  public void clear() {
+    checkOwner();
+    Arrays.fill(hashes, 0, size, 0L);
+    Arrays.fill(values, 0, size, null);
+    Arrays.fill(table, EMPTY);
+    size = 0;
+    usedSlots = 0;
+  }
+
+  public PySet<E> copy() {
+    checkOwner();
+    var copy = new PySet<E>(
+        Math.max(DEFAULT_ENTRY_CAPACITY, values.length),
+        table.length);
+    System.arraycopy(this.hashes, 0, copy.hashes, 0, this.size);
+    System.arraycopy(this.values, 0, copy.values, 0, this.size);
+    System.arraycopy(this.table, 0, copy.table, 0, this.table.length);
+    copy.size = this.size;
+    copy.usedSlots = this.usedSlots;
+    return copy;
+  }
+
+  public PySet<E> ior(PySet<? extends E> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    for (var i = 0; i < other.size; i++) {
+      add(other.values[i]);
+    }
+    return this;
+  }
+
+  public PySet<E> iand(PySet<? extends E> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    if (this == other) {
+      return this;
+    }
+    if (other.size == 0) {
+      clear();
+      return this;
+    }
+    var i = 0;
+    while (i < size) {
+      var candidate = values[i];
+      var hash = hashes[i];
+      if (other.findEntryIndex(candidate, hash) >= 0) {
+        i++;
+      } else {
+        removeAt(i);
+      }
+    }
+    return this;
+  }
+
+  public PySet<E> ixor(PySet<? extends E> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    if (this == other) {
+      clear();
+      return this;
+    }
+    // Snapshot initial size in case `other` aliases or shares backing data
+    var otherSize = other.size;
+    for (var i = 0; i < otherSize; i++) {
+      var candidate = other.values[i];
+      var hash = other.hashes[i];
+      var existing = findEntryIndex(candidate, hash);
+      if (existing >= 0) {
+        removeAt(existing);
+      } else {
+        add(candidate);
+      }
+    }
+    return this;
+  }
+
+  public PySet<E> isub(PySet<? extends E> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    if (this == other) {
+      clear();
+      return this;
+    }
+    for (var i = 0; i < other.size; i++) {
+      discard(other.values[i]);
+    }
+    return this;
+  }
+
+  private void removeAt(int entryIndex) {
+    var targetEncoded = entryIndex + 1;
+
+    // 1. Mark the slot pointing to entryIndex as DELETED and shift higher indices down by 1
+    for (var slot = 0; slot < table.length; slot++) {
+      var raw = table[slot];
+      if (raw == targetEncoded) {
+        table[slot] = DELETED;
+      } else if (raw > targetEncoded) {
+        table[slot] = raw - 1;
+      }
+    }
+
+    // 2. Shift packed hashes and values left to preserve insertion order
+    var moved = size - entryIndex - 1;
+    if (moved > 0) {
+      System.arraycopy(hashes, entryIndex + 1, hashes, entryIndex, moved);
+      System.arraycopy(values, entryIndex + 1, values, entryIndex, moved);
+    }
+
+    size--;
+    hashes[size] = 0L;
+    values[size] = null;
+  }
+
 
   /** True when the insertion-order position currently holds a live entry. */
   public boolean isLive(int entryIndex) {
