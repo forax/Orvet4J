@@ -140,7 +140,7 @@ public final class PySetTest {
   }
 
   @Test
-  public void checkOwnerThrowsPyRuntimeErrorOnForeignThread() {
+  public void checkOwnerThrowsPyRuntimeErrorOnAnotherThread() {
     var local = PySet.of("a", "b");
     var otherLocal = PySet.of("b", "c");
 
