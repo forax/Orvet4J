@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyTuple;
+import com.github.forax.orvet.rt.error.PyAssertionError;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
@@ -3129,6 +3130,39 @@ public final class BytecodeGeneratorTest {
         var source = "try:\n    raise " + name + "('boom')\nexcept " + name + ":\n    print('caught')\n";
         assertEquals("caught\n", runCaptureOutput(source), name);
       }
+    }
+
+    @Test
+    public void assertionsPassAndFailWithAssertionError() {
+      run("assert 1 + 1 == 2\n");
+      var error = assertThrows(PyAssertionError.class,
+          () -> run("assert len([1, 2]) == 3, \"unexpected size\"\n"));
+      assertEquals("unexpected size", error.getMessage());
+    }
+
+    @Test
+    public void assertionMessageIsEvaluatedOnlyWhenTheTestFails() {
+      run("""
+          def message():
+              raise ValueError('message was evaluated')
+          assert True, message()
+          """);
+    }
+
+    @Test
+    public void assertionWithoutMessageHasAnEmptyMessage() {
+      var error = assertThrows(PyAssertionError.class, () -> run("assert False\n"));
+      assertEquals("", error.getMessage());
+    }
+
+    @Test
+    public void assertionErrorCanBeCaughtByExcept() {
+      assertEquals("caught\n", runCaptureOutput("""
+          try:
+              assert False, 'boom'
+          except AssertionError:
+              print('caught')
+          """));
     }
 
     @Test

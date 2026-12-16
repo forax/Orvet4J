@@ -77,6 +77,12 @@ final class ASTPrinter {
       case Stmt.Break _ -> node("break", l, c);
       case Stmt.Continue _ -> node("continue", l, c);
       case Stmt.Raise s -> node("raise", l, c, expr(s.exception()));
+      case Stmt.Assert s -> {
+        var parts = new ArrayList<String>();
+        parts.add(expr(s.test()));
+        s.message().ifPresent(message -> parts.add(expr(message)));
+        yield node("assert", l, c, parts);
+      }
       case Stmt.If s -> node("if", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.While s -> node("while", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.For s ->

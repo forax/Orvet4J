@@ -318,7 +318,7 @@ public final class ASTBuilder {
       case Pass_stmtContext _ -> { }
       case Del_stmtContext c -> out.add(delStmt(c));
       case Yield_stmtContext c -> throw unsupported("yield", c);
-      case Assert_stmtContext c -> throw unsupported("assert", c);
+      case Assert_stmtContext c -> out.add(assertStmt(c));
       case Break_stmtContext c -> {
         if (loopDepth == 0) {
           throw syntaxError("'break' outside loop", c);
@@ -740,6 +740,13 @@ public final class ASTBuilder {
   private Block elseBlock(ParserRuleContext loop) {
     var elseBlock = one(loop, Else_blockContext.class);
     return elseBlock == null ? emptyBlock(loop) : block(one(elseBlock, BlockContext.class));
+  }
+
+  private Stmt assertStmt(Assert_stmtContext ctx) {
+    var expressions = all(ctx, ExpressionContext.class);
+    var test = expression(expressions.getFirst());
+    var message = expressions.size() == 2 ? Optional.of(expression(expressions.get(1))) : Optional.<Expr>empty();
+    return new Stmt.Assert(test, message, line(ctx), column(ctx));
   }
 
   /// {@code raise expression}; a bare raise and {@code raise ... from ...} are rejected.

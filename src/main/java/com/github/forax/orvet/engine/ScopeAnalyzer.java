@@ -185,8 +185,12 @@ public final class ScopeAnalyzer {
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
     var scope = new FunctionScope(parent, function);
     function.parameters().forEach(scope::addParam);
-    function.rest().ifPresent(scope::addParam);
-    function.keywordRest().ifPresent(scope::addParam);
+    if (function.rest().isPresent()) {
+      scope.addParam(function.rest().get());
+    }
+    if (function.keywordRest().isPresent()) {
+      scope.addParam(function.keywordRest().get());
+    }
     if (parent != null) {
       parent.children.add(scope);
       parent.childByDef.put(function, scope);
@@ -212,7 +216,7 @@ public final class ScopeAnalyzer {
         }
       }
       case Stmt.AugAssign(var target, _, _, _, _) -> collectTargetBinding(target, scope, inLoop);
-      case Stmt.Del _, Stmt.ExprStmt _ -> { }
+      case Stmt.Assert _, Stmt.Del _, Stmt.ExprStmt _ -> { }
       case Stmt.Return _ -> rejectTransferInFinally("'return'", finallyDepth, stmt);
       case Stmt.Break _ -> rejectTransferInFinally("'break'", finallyDepth, stmt);
       case Stmt.Continue _ -> rejectTransferInFinally("'continue'", finallyDepth, stmt);
@@ -245,14 +249,19 @@ public final class ScopeAnalyzer {
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         collectStatements(body.stmts(), scope, inLoop, finallyDepth);
         for (var handler : handlers) {
-          handler.alias().ifPresent(name -> {
-            scope.addAlias(name);
-            scope.recordAssignment(name, inLoop);
-          });
+          if (handler.alias().isPresent()) {
+            var alias = handler.alias().get();
+            scope.addAlias(alias);
+            scope.recordAssignment(alias, inLoop);
+          }
           collectStatements(handler.body().stmts(), scope, inLoop, finallyDepth);
         }
-        orElse.ifPresent(b -> collectStatements(b.stmts(), scope, inLoop, finallyDepth));
-        finallyBody.ifPresent(b -> collectStatements(b.stmts(), scope, inLoop, finallyDepth + 1));
+        if (orElse.isPresent()) {
+          collectStatements(orElse.get().stmts(), scope, inLoop, finallyDepth);
+        }
+        if (finallyBody.isPresent()) {
+          collectStatements(finallyBody.get().stmts(), scope, inLoop, finallyDepth + 1);
+        }
       }
     }
   }
@@ -337,6 +346,12 @@ public final class ScopeAnalyzer {
           }
         }
         resolveStatements(def.body().stmts(), scope.inner(def));
+      }
+      case Stmt.Assert(var test, var message, _, _) -> {
+        resolveExpr(test, scope);
+        if (message.isPresent()) {
+          resolveExpr(message.get(), scope);
+        }
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
       case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope);
@@ -663,6 +678,13 @@ public final class ScopeAnalyzer {
           out.add(item.boundName());
         }
         return Optional.of(out);
+      }
+      case Stmt.Assert(var test, var message, _, _) -> {
+        checkExpr(test, scope, assigned);
+        if (message.isPresent()) {
+          checkExpr(message.get(), scope, assigned);
+        }
+        return Optional.of(assigned);
       }
       case Stmt.Raise(var exception, _, _) -> {
         checkExpr(exception, scope, assigned);

@@ -65,6 +65,13 @@ public sealed interface Stmt {
     }
   }
 
+  record Assert(Expr test, Optional<Expr> message, int line, int column) implements Stmt {
+    public Assert {
+      requireNonNull(test);
+      requireNonNull(message);
+    }
+  }
+
   /** {@code elif} is a nested {@link If} alone in {@code orElse}. */
   record If(Expr test, Block body, Block orElse, int line, int column) implements Stmt {
     public If {

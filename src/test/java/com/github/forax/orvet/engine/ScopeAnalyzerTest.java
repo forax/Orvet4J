@@ -39,6 +39,34 @@ public final class ScopeAnalyzerTest {
     throw new AssertionError("no function '" + name + "' among " + names);
   }
 
+  @Nested
+  public final class AssertionExpressions {
+    @Test
+    public void assertionMessageResolvesAsAFreeVariable() {
+      var result = analyze("""
+          def outer(message):
+              def inner(test):
+                  assert test, message
+              return inner
+          """);
+      assertEquals(Set.of("message"), byName(result, "inner").freeVariables());
+    }
+
+    @Test
+    public void bothAssertionExpressionsAreCheckedForDefiniteAssignment() {
+      assertRejected("""
+          def f():
+              assert test
+              test = True
+          """, "may be used before assignment");
+      assertRejected("""
+          def f(test):
+              assert test, message
+              message = "assigned later"
+          """, "may be used before assignment");
+    }
+  }
+
   // =====================================================================
   // Pass 1 - locals, parameters, scope tree
   // =====================================================================

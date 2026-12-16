@@ -86,6 +86,13 @@ public final class ASTBuilderTest {
   }
 
   @Test
+  public void assertStatements() {
+    assertAst("assert 1 + 1 == 2\n", "(block (assert (compare (+ 1 1) == 2)))");
+    assertAst("assert len([1, 2]) == 3, \"unexpected size\"\n",
+        "(block (assert (compare (call len (list 1 2)) == 3) 'unexpected size'))");
+  }
+
+  @Test
   public void unsupportedLiterals() {
     assertUnsupported("x = ...\n", "ellipsis", 1, 4);
     assertUnsupported("x = 1j\n", "imaginary literal", 1, 4);
@@ -549,7 +556,6 @@ public final class ASTBuilderTest {
   public void unsupportedStatements() {
     assertUnsupported("class A:\n    pass\n", "class", 1, 0);
     assertUnsupported("with a:\n    pass\n", "with", 1, 0);
-    assertUnsupported("assert x\n", "assert", 1, 0);
     assertUnsupported("from a import b\n", "from import", 1, 0);
     assertUnsupported("global x\n", "global", 1, 0);
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);

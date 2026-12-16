@@ -602,6 +602,7 @@ public final class BytecodeGenerator {
         case Stmt.For s -> forStmt(s);
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
+        case Stmt.Assert s -> assertStmt(s);
         case Stmt.Raise s -> {
           expr(s.exception());
           mv.visitMethodInsn(INVOKESTATIC, RT, "toThrowable", "(Ljava/lang/Object;)Ljava/lang/Throwable;", false);
@@ -609,6 +610,28 @@ public final class BytecodeGenerator {
         }
         case Stmt.Try s -> tryStmt(s);
       }
+    }
+
+    /// Evaluate the test once; on failure, construct and throw AssertionError. The message
+    /// expression is deliberately emitted only on the failure path.
+    private void assertStmt(Stmt.Assert s) {
+      var success = new Label();
+      branch(s.test(), success, true);
+      var message = allocate();
+      if (s.message().isPresent()) {
+        expr(s.message().get());
+        intrinsic(STRING, "$str$", UNARY_STRING);
+      } else {
+        mv.visitLdcInsn("");
+      }
+      mv.visitVarInsn(ASTORE, message);
+      var error = ERROR_PACKAGE + "PyAssertionError";
+      mv.visitTypeInsn(NEW, error);
+      mv.visitInsn(DUP);
+      mv.visitVarInsn(ALOAD, message);
+      mv.visitMethodInsn(INVOKESPECIAL, error, "<init>", "(Ljava/lang/String;)V", false);
+      mv.visitInsn(ATHROW);
+      mv.visitLabel(success);
     }
 
     /// `import a.b as alias`: each item imports a module through RT.importModule, using the
