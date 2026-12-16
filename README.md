@@ -75,13 +75,9 @@ Some implementation details are worth noting:
 - Lists and dictionaries are mutable; everything else is immutable.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
-- Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...); matching uses
-  the JVM exception tables, so Java inheritance provides the Python subclass matching.
-- A bare `raise`, `raise ... from ...` and `except*` are rejected; an `except ... as name` alias is
-  deleted after its handler, so using it afterwards is a semantic error and capturing it in a nested
-  function is rejected.
-- `return`, `break` and `continue` inside a `finally` block are rejected (CPython 3.14,
-  which only emits a `SyntaxWarning`).
+- Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
+  `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
+- `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
 - The runtime is designed for concurrency (no GIL); mutable objects are confined to their owner thread,
   and global bindings have volatile semantics.
 
@@ -126,7 +122,7 @@ The following methods are supported:
 - `dict`: `clear`, `copy`, `fromkeys`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update` and `values`.
 - `tuple`: `count` and `index`.
 Methods not listed above, attribute reads on Orvet-native values, and attribute writes remain unsupported.
-Attribute reads on foreign Python objects are supported through the CPython integration described below.
+Attribute reads on foreign Python objects are supported through the CPython integration.
 
 ## CPython foreign object integration
 
@@ -148,7 +144,7 @@ You can then run the foreign runtime tests `ForeignPythonRuntimeTest` to confirm
   the first Python import and closed when the execution ends. The interpreter is confined
   to its owner thread (the thread that runs the script).
 - Foreign Python objects kept in `ModuleContext` globals (for example an imported module)
-  can not be used after the execution ends.
+  can not be used after the execution ends unless you ask for a shared interpreter.
 
 ## Using Orvet
 
@@ -160,13 +156,14 @@ After building the project, run a Python script with:
 java -jar target/orvet4j-0.1.jar hello.py
 ```
 
-Use `--help` (or `-h`) to display the launcher usage. The launcher also accepts two independent options:
+The launcher accepts the following options:
 
+- `--help` (or `-h`) to display the launcher usage.
 - `--eager-analyzer` runs the complete semantic analyzer over the AST before execution.
 - `--compile-the-world` compiles the module and every function body, including nested functions,
   without invoking the module.
 
-The options can be combined to analyze the complete AST, compile all generated code, and skip execution:
+Options can be combined, for example,  to analyze the complete AST, compile all generated code, and skip execution:
 
 ```bash
 java -jar target/orvet4j-0.1.jar --eager-analyzer --compile-the-world hello.py
@@ -257,12 +254,6 @@ java -jar target/orvet4j-0.1.jar --jmh SumLoopBenchmark
 ## Building and testing
 
 Orvet is a Maven project and targets Java 25+.
-
-Run the unit tests:
-
-```bash
-mvn test
-```
 
 Build the project:
 
