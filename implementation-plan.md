@@ -439,7 +439,7 @@ protocols on `PyForeignObject` values are delegated to CPython.
   `BytecodeGeneratorTest`, `ConformanceTestIT`, `SpecializerTest`, `SpecializerFixtures`.
 - Runtime/functions/globals/foreign: `FunctionSupportTest`, `GlobalCallTest`,
   `MethodSupportTest`, `PyFunctionTest`, `BuiltinsTest`, `GlobalSwitchPointTest`,
--  `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`.
+- `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`.
 - Values/storage: `PyListTest`, `PyDictTest`, `PyDictViewTest`, `PySetTest`, `PyTupleTest`, `PyNoneTest`,
   `PyIteratorTest`, `PyRangeTest`, `PySliceTest`, `PyTypeTest`.
 - Intrinsics: `ArithmeticIntrinsicsTest`, `ComparisonIntrinsicsTest`, `HashingIntrinsicsTest`,
