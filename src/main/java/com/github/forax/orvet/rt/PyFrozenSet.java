@@ -40,16 +40,16 @@ public final class PyFrozenSet<E> {
     return delegate.contains(element);
   }
 
-  public PySet<E> or(PySet<? extends E> other) {
-    return delegate.or(other);
+  public PyFrozenSet<E> or(PySet<? extends E> other) {
+    return new PyFrozenSet<>(delegate.or(other));
   }
 
-  public PySet<E> and(PySet<? extends E> other) {
-    return delegate.and(other);
+  public PyFrozenSet<E> and(PySet<? extends E> other) {
+    return new PyFrozenSet<>(delegate.and(other));
   }
 
-  public PySet<E> xor(PySet<? extends E> other) {
-    return delegate.xor(other);
+  public PyFrozenSet<E> xor(PySet<? extends E> other) {
+    return new PyFrozenSet<>(delegate.xor(other));
   }
 
   /// The hash of a frozenset: order-independent, so two frozensets with the same elements have

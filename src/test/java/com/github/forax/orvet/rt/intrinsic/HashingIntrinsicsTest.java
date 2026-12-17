@@ -2,8 +2,10 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyUnconvertibleError;
@@ -381,6 +383,43 @@ public final class HashingIntrinsicsTest {
         long h = hash(probe);
         assertNotEquals(-1L, h, "hash(-1) sentinel returned for " + probe);
       }
+    }
+  }
+  @Nested
+  public final class SetHashing {
+
+    @Test
+    public void mutableSetIsUnhashable() {
+      var set = PySet.of(1L, 2L);
+      var thrown = assertThrows(PyTypeError.class, () -> hash(set));
+      assertEquals("unhashable type: 'set'", thrown.getMessage());
+    }
+
+    @Test
+    public void equalFrozenSetsHaveEqualHashesRegardlessOfInsertionOrder() {
+      var first = PyFrozenSet.of(PySet.of(1L, 2L, 3L));
+      var second = PyFrozenSet.of(PySet.of(3L, 2L, 1L));
+      var numericallyEqual = PyFrozenSet.of(PySet.of(1.0d, 2.0d, 3.0d));
+
+      assertEquals(hash(first), hash(second));
+      assertEquals(hash(first), hash(numericallyEqual));
+    }
+
+    @Test
+    public void nestedFrozenSetsAndTuplesContainingFrozenSetsAreHashable() {
+      var inner = PyFrozenSet.of(PySet.of(1L, 2L));
+      var outer = PyFrozenSet.of(PySet.of(inner));
+
+      assertDoesNotThrow(() -> hash(inner));
+      assertDoesNotThrow(() -> hash(outer));
+      assertDoesNotThrow(() -> hash(pyTuple(inner)));
+    }
+
+    @Test
+    public void tuplesContainingMutableSetsRemainUnhashable() {
+      var tuple = pyTuple(PySet.of(1L, 2L));
+      var thrown = assertThrows(PyTypeError.class, () -> hash(tuple));
+      assertEquals("unhashable type: 'set'", thrown.getMessage());
     }
   }
 }

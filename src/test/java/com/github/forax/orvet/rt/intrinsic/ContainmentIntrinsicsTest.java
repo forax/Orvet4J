@@ -1,11 +1,14 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -111,5 +114,36 @@ public final class ContainmentIntrinsicsTest {
   @Test
   public void nonIterableContainerRaisesTypeError() {
     assertThrows(PyTypeError.class, () -> ContainmentIntrinsics.$in$(1L, 1L));
+  }
+
+  @Nested
+  public final class SetContainer {
+
+    @Test
+    public void containsExistingSetElementsAndEquivalentNumericValues() {
+      var set = PySet.of(1L, "alpha");
+
+      assertTrue(ContainmentIntrinsics.$in$(1L, set));
+      assertTrue(ContainmentIntrinsics.$in$(1.0d, set));
+      assertTrue(ContainmentIntrinsics.$in$("alpha", set));
+      assertFalse(ContainmentIntrinsics.$in$("missing", set));
+    }
+
+    @Test
+    public void containsExistingFrozenSetElements() {
+      var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
+
+      assertTrue(ContainmentIntrinsics.$in$(1L, frozen));
+      assertTrue(ContainmentIntrinsics.$in$(1.0d, frozen));
+      assertFalse(ContainmentIntrinsics.$in$(3L, frozen));
+    }
+
+    @Test
+    public void unhashableMembershipOperandRaisesTypeError() {
+      var set = PySet.of(1L, 2L);
+      var thrown = assertThrows(PyTypeError.class,
+          () -> ContainmentIntrinsics.$in$(PySet.of(1L), set));
+      assertEquals("unhashable type: 'set'", thrown.getMessage());
+    }
   }
 }

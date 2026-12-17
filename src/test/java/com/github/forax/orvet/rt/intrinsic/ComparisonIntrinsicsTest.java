@@ -1,8 +1,10 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyTuple.PyTuple1;
 import com.github.forax.orvet.rt.PyTuple.PyTuple2;
@@ -1077,6 +1079,64 @@ public final class ComparisonIntrinsicsTest {
           }
         }
       }
+    }
+  }
+  @Nested
+  public final class SetComparison {
+
+    @Test
+    public void setEqualityIsIndependentOfInsertionOrder() {
+      var first = PySet.of(1L, 2L, 3L);
+      var second = PySet.of(3L, 2L, 1L);
+      var different = PySet.of(1L, 2L, 4L);
+
+      assertTrue(ComparisonIntrinsics.$eq$(first, second));
+      assertFalse(ComparisonIntrinsics.$eq$(first, different));
+      assertTrue(ComparisonIntrinsics.$ne$(first, different));
+    }
+
+    @Test
+    public void setAndFrozenSetCompareEqualInBothDirections() {
+      var set = PySet.of(1L, 2L);
+      var frozen = PyFrozenSet.of(PySet.of(2L, 1L));
+
+      assertTrue(ComparisonIntrinsics.$eq$(set, frozen));
+      assertTrue(ComparisonIntrinsics.$eq$(frozen, set));
+      assertFalse(ComparisonIntrinsics.$ne$(set, frozen));
+      assertFalse(ComparisonIntrinsics.$ne$(frozen, set));
+    }
+
+    @Test
+    public void subsetAndSupersetOperatorsWorkForMutableAndFrozenSets() {
+      var small = PySet.of(1L, 2L);
+      var large = PySet.of(1L, 2L, 3L);
+      var frozenSmall = PyFrozenSet.of(PySet.of(1L, 2L));
+      var frozenLarge = PyFrozenSet.of(PySet.of(1L, 2L, 3L));
+
+      assertTrue(ComparisonIntrinsics.$lt$(small, large));
+      assertTrue(ComparisonIntrinsics.$le$(small, large));
+      assertTrue(ComparisonIntrinsics.$gt$(large, small));
+      assertTrue(ComparisonIntrinsics.$ge$(large, small));
+
+      assertTrue(ComparisonIntrinsics.$lt$(frozenSmall, frozenLarge));
+      assertTrue(ComparisonIntrinsics.$le$(frozenSmall, frozenLarge));
+      assertTrue(ComparisonIntrinsics.$gt$(frozenLarge, frozenSmall));
+      assertTrue(ComparisonIntrinsics.$ge$(frozenLarge, frozenSmall));
+
+      assertTrue(ComparisonIntrinsics.$le$(small, frozenSmall));
+      assertTrue(ComparisonIntrinsics.$ge$(frozenSmall, small));
+      assertFalse(ComparisonIntrinsics.$lt$(small, frozenSmall));
+      assertFalse(ComparisonIntrinsics.$gt$(frozenSmall, small));
+    }
+
+    @Test
+    public void orderingSetsAgainstNonSetsRaisesTypeError() {
+      var set = PySet.of(1L);
+
+      var thrown = assertThrows(PyTypeError.class,
+          () -> ComparisonIntrinsics.$lt$(set, new PyList<>()));
+      assertEquals("'<' not supported between instances of 'set' and 'list'", thrown.getMessage());
+      assertThrows(PyTypeError.class, () -> ComparisonIntrinsics.$ge$(set, 1L));
     }
   }
 }

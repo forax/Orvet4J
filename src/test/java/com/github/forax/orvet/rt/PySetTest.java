@@ -548,4 +548,113 @@ public final class PySetTest {
       assertEquals(100, inter.size());
     }
   }
+  @Test
+  public void clearEmptiesTheSetAndAllowsReuse() {
+    var set = PySet.of("a", "b");
+
+    set.clear();
+
+    assertEquals(0, set.size());
+    assertFalse(set.contains("a"));
+    assertTrue(set.add("c"));
+    assertEquals(List.of("c"), elementsInInsertionOrder(set));
+  }
+
+  @Test
+  public void copyIsIndependentAndPreservesInsertionOrder() {
+    var original = PySet.of("a", "b", "c");
+    original.discard("b");
+    var copy = original.copy();
+
+    assertNotSame(original, copy);
+    assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
+    copy.add("d");
+    original.add("e");
+    assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
+    assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
+  }
+
+  @Test
+  public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
+    var union = PySet.of("a", "b");
+    assertSame(union, union.ior(PySet.of("b", "c")));
+    assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
+
+    var intersection = PySet.of("a", "b");
+    assertSame(intersection, intersection.iand(PySet.of("b", "c")));
+    assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
+    assertSame(intersection, intersection.iand(intersection));
+
+    var symmetricDifference = PySet.of("a", "b");
+    assertSame(symmetricDifference, symmetricDifference.ixor(symmetricDifference));
+    assertEquals(0, symmetricDifference.size());
+
+    var difference = PySet.of("a", "b");
+    assertSame(difference, difference.isub(difference));
+    assertEquals(0, difference.size());
+  }
+
+  @Test
+  public void booleanAndNumericValuesAreEquivalent() {
+    var set = new PySet<Object>();
+
+    assertTrue(set.add(true));
+    assertFalse(set.add(1L));
+    assertFalse(set.add(1.0d));
+    assertEquals(1, set.size());
+    assertTrue(set.contains(1L));
+    assertTrue(set.contains(1.0d));
+  }
+
+  @Test
+  public void frozenSetCanBeAddedAsAnElementButMutableSetCannot() {
+    var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
+    var outer = new PySet<Object>();
+
+    assertTrue(outer.add(frozen));
+    assertTrue(outer.contains(PyFrozenSet.of(PySet.of(2L, 1L))));
+
+    var thrown = assertThrows(PyTypeError.class, () -> outer.add(PySet.of(3L)));
+    assertEquals("unhashable type: 'set'", thrown.getMessage());
+  }
+
+  @Nested
+  public final class PyFrozenSetTests {
+
+    @Test
+    public void emptyFrozenSetHasZeroSize() {
+      var frozen = PyFrozenSet.of();
+      assertEquals(0, frozen.size());
+      assertFalse(frozen.contains(1L));
+    }
+
+    @Test
+    public void frozenSetEqualityAndHashAreContentBased() {
+      var first = PyFrozenSet.of(PySet.of("a", "b"));
+      var second = PyFrozenSet.of(PySet.of("b", "a"));
+      var different = PyFrozenSet.of(PySet.of("a", "c"));
+
+      assertEquals(first, second);
+      assertEquals(first.hashCode(), second.hashCode());
+      assertNotEquals(first, different);
+    }
+
+    @Test
+    public void frozenSetJavaViewPreservesOrderAndIsReadOnly() {
+      var frozen = PyFrozenSet.of(PySet.of("a", "b"));
+      var view = frozen.asJavaSet();
+
+      assertEquals(List.of("a", "b"), new ArrayList<>(view));
+      assertThrows(UnsupportedOperationException.class, () -> view.add("c"));
+    }
+
+    @Test
+    public void nestedFrozenSetsAreHashable() {
+      var inner = PyFrozenSet.of(PySet.of(1L, 2L));
+      var outer = new PySet<PyFrozenSet<Long>>();
+
+      assertTrue(outer.add(inner));
+      assertTrue(outer.contains(PyFrozenSet.of(PySet.of(2L, 1L))));
+    }
+  }
 }
