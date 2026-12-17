@@ -43,7 +43,7 @@ public final class Engine {
   /// Analyzes the complete script eagerly without executing it.
   public static void analyze(Script script) {
     Objects.requireNonNull(script);
-    ScopeAnalyzer.analyze(script);
+    ScopeAnalyzer.analyzeAll(script);
   }
 
   /// Runs a program without a script directory, so no user directory is added to the
@@ -136,7 +136,7 @@ public final class Engine {
           finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
         }
         case Stmt.Assert _, Stmt.Assign _, Stmt.AugAssign _, Stmt.Break _, Stmt.Continue _,
-             Stmt.Del _, Stmt.ExprStmt _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> {}
+             Stmt.Del _, Stmt.ExprStmt _, Stmt.Global _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> {}
       }
     }
   }

@@ -27,6 +27,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -4153,6 +4154,316 @@ public final class BytecodeGeneratorTest {
           r = x
           """;
       assertEquals(42L, eval(source, "r"));
+    }
+  }
+
+  // =====================================================================
+  // `global` declarations
+  // =====================================================================
+
+  @Nested
+  public final class GlobalDeclarations {
+
+    @Test
+    public void assignToAnExistingGlobalFromAFunction() {
+      var source = """
+          counter = 0
+
+          def increment():
+              global counter
+              counter += 1
+
+          increment()
+          increment()
+          result = counter
+          """;
+      assertEquals(2L, eval(source, "result"));
+    }
+
+    @Test
+    public void createAPreviouslyUndefinedGlobalFromAFunction() {
+      var source = """
+          def define():
+              global fresh
+              fresh = 41
+
+          define()
+          result = fresh
+          """;
+      assertEquals(41L, eval(source, "result"));
+    }
+
+    @Test
+    public void readAndAssignADeclaredGlobal() {
+      var source = """
+          value = 10
+
+          def f():
+              global value
+              result = value
+              value = 20
+              return result
+
+          r = f()
+          """;
+      assertEquals(10L, eval(source, "r"));
+      assertEquals(20L, eval(source, "value"));
+    }
+
+    @Test
+    public void augmentedAssignOfADeclaredGlobal() {
+      var source = """
+          total = 100
+
+          def f():
+              global total
+              total += 5
+              total *= 2
+
+          f()
+          """;
+      assertEquals(210L, eval(source, "total"));
+    }
+
+    @Test
+    public void severalNamesDeclaredInOneStatement() {
+      var source = """
+          def f():
+              global first, second
+              first, second = 1, 2
+
+          f()
+          a = first
+          b = second
+          """;
+      assertEquals(1L, eval(source, "a"));
+      assertEquals(2L, eval(source, "b"));
+    }
+
+    @Test
+    public void declarationInsideAControlFlowBlockAppliesToTheWholeFunction() {
+      var source = """
+          flag = True
+
+          def f():
+              if flag:
+                  global later
+              later = 7
+              return later
+
+          r = f()
+          """;
+      assertEquals(7L, eval(source, "r"));
+      assertEquals(7L, eval(source, "later"));
+    }
+
+    @Test
+    public void readAndWriteThroughControlFlowBlocks() {
+      var source = """
+          def f():
+              global seen
+              seen = []
+              for i in [1, 2, 3]:
+                  if i != 2:
+                      seen.append(i)
+              try:
+                  seen.append(4)
+              except ValueError as e:
+                  pass
+              finally:
+                  seen.append(5)
+
+          f()
+          """;
+      var seen = run(source).getGlobal("seen");
+      assertInstanceOf(PyList.class, seen);
+      var elements = (PyList<?>) seen;
+      assertEquals(4, elements.size());
+      for (var i = 0; i < 4; i++) {
+        assertEquals(List.of(1L, 3L, 4L, 5L).get(i), elements.get(i));
+      }
+    }
+
+    @Test
+    public void globalWriteDoesNotMutateAnEnclosingClosureLocal() {
+      var source = """
+          def outer():
+              value = 'local'
+              def inner():
+                  global value
+                  value = 'global'
+              inner()
+              return value
+
+          r = outer()
+          """;
+      assertEquals("local", eval(source, "r"));
+      assertEquals("global", eval(source, "value"));
+    }
+
+    @Test
+    public void nestedFunctionUpdatesTheModuleGlobalIndependently() {
+      var source = """
+          counter = 0
+
+          def outer():
+              counter = 'outer shadow'
+              def inner():
+                  global counter
+                  counter += 1
+              inner()
+              return counter
+
+          r = outer()
+          """;
+      // the enclosing local is returned, the module global is updated by the nested function
+      assertEquals("outer shadow", eval(source, "r"));
+      assertEquals(1L, eval(source, "counter"));
+    }
+
+    @Test
+    public void nestedFunctionCanDeclareAndUpdateAModuleGlobal() {
+      var source = """
+          def outer():
+              def inner():
+                  global deep
+                  deep = 99
+              inner()
+
+          outer()
+          result = deep
+          """;
+      assertEquals(99L, eval(source, "result"));
+    }
+
+    @Test
+    public void walrusTargetDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global wal
+              (wal := 5)
+              return wal
+
+          r = f()
+          """;
+      assertEquals(5L, eval(source, "r"));
+      assertEquals(5L, eval(source, "wal"));
+    }
+
+    @Test
+    public void importBoundNameDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global m
+              import math as m
+              return m.floor(2.7)
+
+          r = f()
+          """;
+      // the value comes back from the foreign runtime, its Java representation may be a long
+      assertEquals(2.0, ((Number) eval(source, "r")).doubleValue());
+      assertNotNull(run(source).getGlobal("m"));
+    }
+
+    @Test
+    public void functionDefinitionNameDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global callback
+              def callback():
+                  return 42
+              return callback()
+
+          r = f()
+          c = callback
+          """;
+      assertEquals(42L, eval(source, "r"));
+      assertNotNull(run(source).getGlobal("c"));
+    }
+
+    @Test
+    public void forTargetDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global last
+              for last in [1, 2, 3]:
+                  pass
+
+          f()
+          """;
+      assertEquals(3L, eval(source, "last"));
+    }
+
+    @Test
+    public void exceptionAliasDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global err
+              try:
+                  raise ValueError('boom')
+              except ValueError as err:
+                  message = str(err)
+
+          f()
+          r = str(err)
+          """;
+      assertEquals("boom", eval(source, "r"));
+    }
+
+    @Test
+    public void valuesAreVisibleThroughModuleContextAndOtherCompiledFunctions() {
+      var source = """
+          shared = 1
+
+          def writer():
+              global shared
+              shared = 2
+
+          def reader():
+              global shared
+              return shared
+
+          writer()
+          r = reader()
+          """;
+      // reader is a separate compiled function reading the same ModuleContext cell
+      assertEquals(2L, eval(source, "r"));
+      var context = run(source);
+      assertEquals(2L, context.getGlobal("shared"));
+    }
+
+    @Test
+    public void readingAnUnboundDeclaredGlobalRaisesPyNameError() {
+      var source = """
+          def f():
+              global missing
+              return missing
+
+          f()
+          """;
+      assertThrows(PyNameError.class, () -> run(source));
+    }
+
+    @Test
+    public void augmentedAssignToAnUnboundDeclaredGlobalRaisesPyNameError() {
+      var source = """
+          def f():
+              global absent
+              absent += 1
+
+          f()
+          """;
+      assertThrows(PyNameError.class, () -> run(source));
+    }
+
+    @Test
+    public void globalStatementAtModuleScopeIsANoop() {
+      var source = """
+          global top
+          top = 3
+          r = top
+          """;
+      assertEquals(3L, eval(source, "r"));
     }
   }
 }

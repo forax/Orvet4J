@@ -51,7 +51,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 
 | Category | Supported functionality |
 |---|---|
-| Basic statements | Assignments, chained assignments, expression statements, `pass`, `return` |
+| Basic statements | Assignments, chained assignments, expression statements, `pass`, `return`, `global` |
 | Control flow | `if` / `elif` / `else`, `while`, `for`, `break`, `continue`, loop `else` |
 | Functions | Function definitions, nested functions, recursion, closures |
 | Function arguments | Positional arguments, positional-only parameters, one `*args` parameter, keyword arguments,<br/> keyword-only parameters, default values and `**kwargs` for user-defined functions |

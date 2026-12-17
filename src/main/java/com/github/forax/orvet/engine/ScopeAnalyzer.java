@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+@SuppressWarnings("OptionalIsPresent")
 public final class ScopeAnalyzer {
 
   public record FunctionAnalysis(Set<String> locals, Set<String> freeVariables) {
@@ -33,7 +34,7 @@ public final class ScopeAnalyzer {
   /// [#resolveTopLevel(Stmt.FunctionDef)] or from [#inner(Stmt.FunctionDef)],
   /// so holding one guarantees that the resolution has been done.
   ///
-  /// The module scope (only used by [#analyze(Script)]) is a FunctionScope
+  /// The module scope (only used by [#analyzeAll(Script)]) is a FunctionScope
   /// with a null function.
   public static final class FunctionScope {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
@@ -43,6 +44,8 @@ public final class ScopeAnalyzer {
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
     private final LinkedHashSet<String> aliases;
+    private final LinkedHashSet<String> globals;
+    private final LinkedHashMap<String, GlobalPosition> globalPositions;
     private final LinkedHashMap<String, Integer> assignmentCounts;
     private final LinkedHashSet<String> loopAssigned;
     private final ArrayList<FunctionScope> children;
@@ -57,6 +60,8 @@ public final class ScopeAnalyzer {
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
       this.aliases = new LinkedHashSet<>();
+      this.globals = new LinkedHashSet<>();
+      this.globalPositions = new LinkedHashMap<>();
       this.assignmentCounts = new LinkedHashMap<>();
       this.loopAssigned = new LinkedHashSet<>();
       this.children = new ArrayList<>();
@@ -78,6 +83,11 @@ public final class ScopeAnalyzer {
 
     private boolean isAlias(String name) {
       return aliases.contains(name);
+    }
+
+    /** The names declared {@code global} in this function, empty if it declares none. */
+    public Set<String> globals() {
+      return Collections.unmodifiableSet(globals);
     }
 
     private void recordAssignment(String name, boolean inLoop) {
@@ -129,6 +139,10 @@ public final class ScopeAnalyzer {
     }
   }
 
+  /// The source position of the first `global` declaration of one name, used to reject
+  /// uses that textually precede the declaration.
+  private record GlobalPosition(int line, int column) {}
+
   private ScopeAnalyzer() {}
 
   // ---------------------------------------------------------------------
@@ -158,10 +172,11 @@ public final class ScopeAnalyzer {
 
   /// Eager analysis of a whole script, all four passes on everything, module level included.
   /// Meant for tests; the interpreter should use the lazy entry points.
-  public static Map<Stmt.FunctionDef, FunctionAnalysis> analyze(Script script) {
+  public static Map<Stmt.FunctionDef, FunctionAnalysis> analyzeAll(Script script) {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
     var module = new FunctionScope(/*parent=*/null, /*function=*/null, script.hasNamedAssignment());  // never escapes
+    discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module);
     checkEffectivelyFinal(module);
@@ -197,10 +212,93 @@ public final class ScopeAnalyzer {
       parent.children.add(scope);
       parent.childByDef.put(function, scope);
     }
+    // the declared globals must be known before the bindings are collected
+    if (function.hasGlobalDeclaration()) {
+      discoverGlobals(function.body().stmts(), scope);
+    }
     // a nested function body is not part of a surrounding finalizer of the enclosing function
     collectStatements(function.body().stmts(), scope, /*inLoop=*/false, /*finallyDepth=*/0);
     return scope;
   }
+
+  /// Collects every name declared `global` in the statements of one scope, walking the
+  /// control-flow blocks (`if`/`elif`/`else`, `while`, `for`, `try`/`except`/`else`/`finally`).
+  ///
+  /// Also rejects a declaration that conflicts with a parameter of the same scope and records
+  /// the source position of the first declaration of each name, later used to reject uses that
+  /// textually precede the declaration.
+  private static void discoverGlobals(List<Stmt> stmts, FunctionScope scope) {
+    for (var stmt : stmts) {
+      switch (stmt) {
+        case Stmt.Global(var names, var line, var column) -> {
+          for (var name : names) {
+            if (scope.params.contains(name)) {
+              throw new SemanticErrorException("name '" + name + "' is parameter and global", line, column);
+            }
+            scope.globalPositions.putIfAbsent(name, new GlobalPosition(line, column));
+            scope.globals.add(name);
+          }
+        }
+        case Stmt.If(_, var body, var orElse, _, _) -> {
+          discoverGlobals(body.stmts(), scope);
+          discoverGlobals(orElse.stmts(), scope);
+        }
+        case Stmt.While(_, var body, var orElse, _, _) -> {
+          discoverGlobals(body.stmts(), scope);
+          discoverGlobals(orElse.stmts(), scope);
+        }
+        case Stmt.For(_, _, var body, var orElse, _, _) -> {
+          discoverGlobals(body.stmts(), scope);
+          discoverGlobals(orElse.stmts(), scope);
+        }
+        case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+          discoverGlobals(body.stmts(), scope);
+          for (var handler : handlers) {
+            discoverGlobals(handler.body().stmts(), scope);
+          }
+          if (orElse.isPresent()) {
+            discoverGlobals(orElse.get().stmts(), scope);
+          }
+          if (finallyBody.isPresent()) {
+            discoverGlobals(finallyBody.get().stmts(), scope);
+          }
+        }
+        case Stmt.FunctionDef _ -> { }  // a nested function declares its own globals
+        case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Continue _,
+             Stmt.Del _, Stmt.ExprStmt _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> { }
+      }
+    }
+  }
+
+  /// `true` if the position (line, column) textually precedes the first `global` declaration
+  /// of {@code name} in {@code scope}.
+  private static boolean precedeGlobalDeclaration(String name, int line, int column, FunctionScope scope) {
+    if (scope.globals.isEmpty()) {
+      return false;  // no declaration in this scope
+    }
+    var position = scope.globalPositions.get(name);
+    if (position == null) {
+      return false;
+    }
+    return line < position.line() || (line == position.line() && column < position.column());
+  }
+
+  /// Rejects a binding of a name declared `global` that textually precedes its declaration.
+  private static void checkGlobalBindingOrder(String name, int line, int column, FunctionScope scope) {
+    if (precedeGlobalDeclaration(name, line, column, scope)) {
+      throw new SemanticErrorException(
+          "name '" + name + "' is assigned to before global declaration", line, column);
+    }
+  }
+
+  /// Rejects a read of a name declared `global` that textually precedes its declaration.
+  private static void checkGlobalReadOrder(String name, int line, int column, FunctionScope scope) {
+    if (precedeGlobalDeclaration(name, line, column, scope)) {
+      throw new SemanticErrorException(
+          "name '" + name + "' is used prior to global declaration", line, column);
+    }
+  }
+
 
   private static void collectStatements(List<Stmt> stmts, FunctionScope scope,
                                         boolean inLoop, int finallyDepth) {
@@ -258,8 +356,13 @@ public final class ScopeAnalyzer {
         collectStatements(orElse.stmts(), scope, inLoop, finallyDepth);
       }
       case Stmt.FunctionDef def -> {
-        scope.locals.add(def.name());
-        scope.recordAssignment(def.name(), inLoop);
+        // a name declared global is bound to the module global, not to a local
+        if (scope.globals.contains(def.name())) {
+          checkGlobalBindingOrder(def.name(), def.line(), def.column(), scope);
+        } else {
+          scope.locals.add(def.name());
+          scope.recordAssignment(def.name(), inLoop);
+        }
         for (var parameter : def.parameters()) {
           var defaultExpr = parameter.defaultExpr();
           if (defaultExpr.isPresent()) {
@@ -271,18 +374,28 @@ public final class ScopeAnalyzer {
       case Stmt.Import(var items, _, _) -> {
         for (var item : items) {
           var name = item.boundName();
-          scope.locals.add(name);
-          scope.recordAssignment(name, inLoop);
+          if (scope.globals.contains(name)) {
+            checkGlobalBindingOrder(name, item.line(), item.column(), scope);
+          } else {
+            scope.locals.add(name);
+            scope.recordAssignment(name, inLoop);
+          }
         }
       }
       case Stmt.Raise _ -> { }
+      case Stmt.Global _ -> { }  // a compile-time declaration, no binding of its own
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         collectStatements(body.stmts(), scope, inLoop, finallyDepth);
         for (var handler : handlers) {
           if (handler.alias().isPresent()) {
             var alias = handler.alias().get();
-            scope.addAlias(alias);
-            scope.recordAssignment(alias, inLoop);
+            // a declared global alias binds the module global, not a local of this function
+            if (scope.globals.contains(alias)) {
+              checkGlobalBindingOrder(alias, handler.line(), handler.column(), scope);
+            } else {
+              scope.addAlias(alias);
+              scope.recordAssignment(alias, inLoop);
+            }
           }
           collectStatements(handler.body().stmts(), scope, inLoop, finallyDepth);
         }
@@ -307,9 +420,14 @@ public final class ScopeAnalyzer {
 
   private static void collectTargetBindings(Target target, FunctionScope scope, boolean inLoop) {
     switch (target) {
-      case Target.NameTarget(String id, _, _) -> {
-        scope.locals.add(id);
-        scope.recordAssignment(id, inLoop);
+      case Target.NameTarget(String id, var line, var column) -> {
+        // a name declared global binds the module global, it is not a local
+        if (scope.globals.contains(id)) {
+          checkGlobalBindingOrder(id, line, column, scope);
+        } else {
+          scope.locals.add(id);
+          scope.recordAssignment(id, inLoop);
+        }
       }
       case Target.SubscriptTarget _ -> { }
       case Target.SequenceTarget(var elements, _, _) -> {
@@ -328,9 +446,14 @@ public final class ScopeAnalyzer {
       return;
     }
     switch (expr) {
-      case Expr.NamedAssignment(var name, var value, _, _) -> {
-        scope.locals.add(name);
-        scope.recordAssignment(name, inLoop);
+      case Expr.NamedAssignment(var name, var value, var line, var column) -> {
+        // a walrus target declared global binds the module global, it is not a local
+        if (scope.globals.contains(name)) {
+          checkGlobalBindingOrder(name, line, column, scope);
+        } else {
+          scope.locals.add(name);
+          scope.recordAssignment(name, inLoop);
+        }
         collectExprBindings(value, scope, inLoop);
       }
       case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
@@ -479,6 +602,7 @@ public final class ScopeAnalyzer {
         }
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
+      case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
       case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         // the exception type names are compiler metadata, they resolve no variable
@@ -514,7 +638,7 @@ public final class ScopeAnalyzer {
 
   private static void resolveExpr(Expr expr, FunctionScope scope) {
     switch (expr) {
-      case Expr.Name(var id, _, _) -> resolveName(id, scope);
+      case Expr.Name(var id, var line, var column) -> resolveName(id, line, column, scope);
       case Expr.Literal _, Expr.NoneLiteral _ -> { }
       case Expr.BinOp(_, var l, var r, _, _) -> {
         resolveExpr(l, scope);
@@ -599,7 +723,13 @@ public final class ScopeAnalyzer {
     }
   }
 
-  private static void resolveName(String name, FunctionScope scope) {
+  private static void resolveName(String name, int line, int column, FunctionScope scope) {
+    // a name declared global resolves as a module global: it is never a local and never
+    // captured from an enclosing function, even if one has a local with the same spelling
+    if (scope.globals.contains(name)) {
+      checkGlobalReadOrder(name, line, column, scope);
+      return;
+    }
     if (scope.locals.contains(name)) {
       return;
     }
@@ -811,6 +941,9 @@ public final class ScopeAnalyzer {
           checkExpr(message.get(), scope, assigned);
         }
         return Optional.of(assigned);
+      }
+      case Stmt.Global _ -> {
+        return Optional.of(assigned);  // a compile-time declaration, it completes normally
       }
       case Stmt.Raise(var exception, _, _) -> {
         checkExpr(exception, scope, assigned);

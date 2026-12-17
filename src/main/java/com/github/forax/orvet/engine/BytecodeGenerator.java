@@ -208,7 +208,7 @@ public final class BytecodeGenerator {
     var cw = newClassWriter(internalName);
     var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, "__main__", "()V", null, null);
     mv.visitCode();
-    var emitter = new Emitter(mv, context, dictionary, null, Set.of());
+    var emitter = new Emitter(mv, context, dictionary, null, Set.of(), Set.of());
     emitter.block(script.body());
     mv.visitInsn(RETURN);
     mv.visitMaxs(0, 0);
@@ -235,7 +235,7 @@ public final class BytecodeGenerator {
     var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, def.name(), descriptor, null, null);
     mv.visitCode();
 
-    var emitter = new Emitter(mv, context, dictionary, def, scope.analysis().freeVariables());
+    var emitter = new Emitter(mv, context, dictionary, def, scope.analysis().freeVariables(), scope.globals());
     for (var capture : captures) {
       emitter.declare(capture);
     }
@@ -351,6 +351,7 @@ public final class BytecodeGenerator {
     private final Dictionary dictionary;
     private final Stmt.FunctionDef function;  // null in __main__
     private final Set<String> frees;
+    private final Set<String> globals;
     private final HashMap<String, Integer> slots;
     private int nextSlot;
     private int selfSlot = -1;
@@ -367,12 +368,14 @@ public final class BytecodeGenerator {
     private int breakFinallyDepth;
     private int continueFinallyDepth;
 
-    Emitter(MethodVisitor mv, FunctionScopeContext context, Dictionary dictionary, Stmt.FunctionDef function, Set<String> frees) {
+    Emitter(MethodVisitor mv, FunctionScopeContext context, Dictionary dictionary,
+            Stmt.FunctionDef function, Set<String> frees, Set<String> globals) {
       this.mv = mv;
       this.context = context;
       this.dictionary = dictionary;
       this.function = function;
       this.frees = frees;
+      this.globals = globals;
       this.slots = new HashMap<>();
       this.finalizers = new ArrayList<>();
       this.openFinallyStmts = new ArrayList<>();
@@ -438,7 +441,7 @@ public final class BytecodeGenerator {
         mv.visitVarInsn(ASTORE, slot);
         return;
       }
-      if (function == null) {
+      if (function == null || globals.contains(name)) {
         mv.visitInvokeDynamicInsn("setGlobal", "(" + O + ")V", BSM_SET_GLOBAL, name);
         return;
       }
@@ -602,6 +605,7 @@ public final class BytecodeGenerator {
         case Stmt.For s -> forStmt(s);
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
+        case Stmt.Global _ -> { }
         case Stmt.Assert s -> assertStmt(s);
         case Stmt.Raise s -> {
           expr(s.exception());

@@ -268,7 +268,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 
 ### 6.1 Compiled constructs
 
-- Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for` and loop `else`.
+- Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for`, loop `else` and `global`.
 - Exceptions: `raise expr`, `try`/`except`,  `except ... as name` aliases, `else` and `finally`; see §7.
 - Functions: nested `def`, closures, recursion, defaults, positional-only `/`, bare `*` keyword-only parameters, `*rest`, `**kwargs`, positional calls and keyword calls.
 - Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions, walrus operator and truth-value testing.
@@ -288,7 +288,7 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 - set displays; list/dict/set comprehensions and generator expressions;
 - `lambda`, star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
-- classes, `with`, `assert`, `from ... import ...`, relative imports, `global`, `nonlocal`, `match`;
+- classes, `with`, `assert`, `from ... import ...`, relative imports, `nonlocal`, `match`;
 - exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),
   `except*`, dynamic exception expressions and non-builtin names in `except` clauses and `except ()`;
   a bare `except` that is not the last handler is a syntax error;

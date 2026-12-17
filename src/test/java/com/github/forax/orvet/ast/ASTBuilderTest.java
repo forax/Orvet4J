@@ -557,12 +557,61 @@ public final class ASTBuilderTest {
     assertUnsupported("class A:\n    pass\n", "class", 1, 0);
     assertUnsupported("with a:\n    pass\n", "with", 1, 0);
     assertUnsupported("from a import b\n", "from import", 1, 0);
-    assertUnsupported("global x\n", "global", 1, 0);
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);
     assertUnsupported("match x:\n    case 1:\n        pass\n", "match", 1, 0);
     assertUnsupported("type X = int\n", "type alias", 1, 0);
     assertUnsupported("yield x\n", "yield", 1, 0);
     assertUnsupported("async for x in y:\n    pass\n", "async for", 1, 0);
+  }
+
+  @Test
+  public void globalStatements() {
+    assertAst("global x\n", "(block (global x))");
+    assertAst("global x, y\n", "(block (global x y))");
+    assertAst("global x,y\n", "(block (global x y))");
+    assertAst("def f():\n    global x\n", "(block (def f [] rest=- kwrest=- (block (global x))))");
+    assertAst("def f():\n    global x, y\n    x = y = 1\n",
+        "(block (def f [] rest=- kwrest=- (block (global x y) (assign [x y] 1))))");
+    assertAst("if a:\n    global x\n",
+        "(block (if a (block (global x)) (block)))");
+    assertAstAt("global x\n", "(block@1:0 (global@1:0 x))");
+    assertAstAt("def f():\n    global x, y\n",
+        "(block@1:0 (def@1:0 f [] rest=- kwrest=- (block@2:4 (global@2:4 x y))))");
+  }
+
+  /// The `hasGlobalDeclaration` hint is scoped to the function that contains the declaration:
+  /// a `global` inside a nested function does not mark the enclosing one, and a declaration
+  /// inside a control-flow block still marks the function it belongs to.
+  @Test
+  public void globalDeclarationFlags() {
+    var plain = (Stmt.FunctionDef) ASTBuilder.createScript("""
+        def f():
+            pass
+        """).body().stmts().getFirst();
+    assertFalse(plain.hasGlobalDeclaration());
+
+    var direct = (Stmt.FunctionDef) ASTBuilder.createScript("""
+        def f():
+            global x
+        """).body().stmts().getFirst();
+    assertTrue(direct.hasGlobalDeclaration());
+
+    var controlFlow = (Stmt.FunctionDef) ASTBuilder.createScript("""
+        def f():
+            if a:
+                while b:
+                    global x
+        """).body().stmts().getFirst();
+    assertTrue(controlFlow.hasGlobalDeclaration());
+
+    var outer = (Stmt.FunctionDef) ASTBuilder.createScript("""
+        def outer():
+            def inner():
+                global x
+        """).body().stmts().getFirst();
+    assertFalse(outer.hasGlobalDeclaration());
+    var inner = (Stmt.FunctionDef) outer.body().stmts().getFirst();
+    assertTrue(inner.hasGlobalDeclaration());
   }
 
   @Test

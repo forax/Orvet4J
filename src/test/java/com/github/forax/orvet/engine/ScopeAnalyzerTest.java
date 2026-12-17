@@ -5,6 +5,7 @@ import com.github.forax.orvet.ast.Stmt;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -14,7 +15,7 @@ public final class ScopeAnalyzerTest {
 
   private static Map<Stmt.FunctionDef, ScopeAnalyzer.FunctionAnalysis> analyze(String source) {
     var script = ASTBuilder.createScript(source);
-    return ScopeAnalyzer.analyze(script);
+    return ScopeAnalyzer.analyzeAll(script);
   }
 
   private static void assertAccepts(String source) {
@@ -80,7 +81,7 @@ public final class ScopeAnalyzerTest {
                     def f():
                         pass
                     """);
-      var result = ScopeAnalyzer.analyze(script);
+      var result = ScopeAnalyzer.analyzeAll(script);
       var node = (Stmt.FunctionDef) script.body().stmts().getFirst();
       assertSame(node, result.keySet().iterator().next());
     }
@@ -1835,6 +1836,301 @@ public final class ScopeAnalyzerTest {
           def f():
               assert (value := check()) > 0
               return value
+          """);
+    }
+  }
+
+
+  @Nested
+  public final class GlobalDeclarations {
+
+    private ScopeAnalyzer.FunctionScope resolve(String source) {
+      var script = ASTBuilder.createScript(source);
+      var def = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      return ScopeAnalyzer.resolveTopLevel(def);
+    }
+
+    @Test
+    public void declaredGlobalIsNeitherALocalNorAFreeVariable() {
+      var scope = resolve("""
+          def f():
+              global counter
+              counter = 1
+              return counter
+          """);
+      assertTrue(scope.globals().contains("counter"));
+      var analysis = scope.analysis();
+      assertFalse(analysis.locals().contains("counter"));
+      assertFalse(analysis.freeVariables().contains("counter"));
+    }
+
+    @Test
+    public void declarationInsideAControlFlowBlockAppliesToTheWholeFunction() {
+      var source = """
+          def f(flag):
+              if flag:
+                  global counter
+              counter = 1
+              return counter
+          """;
+      var scope = resolve(source);
+      assertTrue(scope.globals().contains("counter"));
+      var analysis = scope.analysis();
+      assertFalse(analysis.locals().contains("counter"));
+
+      var inLoop = resolve("""
+          def f():
+              for _ in [1]:
+                  global value
+              value = 1
+          """);
+      assertTrue(inLoop.globals().contains("value"));
+      assertFalse(inLoop.analysis().locals().contains("value"));
+
+      var inTry = resolve("""
+          def f():
+              try:
+                  pass
+              except ValueError as e:
+                  global alias
+                  alias = 1
+          """);
+      assertTrue(inTry.globals().contains("alias"));
+      assertFalse(inTry.analysis().locals().contains("alias"));
+    }
+
+    @Test
+    public void nestedFunctionDeclarationDoesNotAffectTheParent() {
+      var script = ASTBuilder.createScript("""
+          def outer():
+              def inner():
+                  global counter
+                  counter = 1
+          """);
+      var outer = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      var outerScope = ScopeAnalyzer.resolveTopLevel(outer);
+      assertFalse(outerScope.globals().contains("counter"));
+      var innerScope = outerScope.children().getFirst();
+      assertTrue(innerScope.globals().contains("counter"));
+      // the outer name binding stays a local of the outer function
+      assertTrue(outerScope.analysis().locals().contains("inner"));
+    }
+
+    @Test
+    public void nestedFunctionDeclaringGlobalDoesNotCaptureAnEnclosingLocal() {
+      var result = analyze("""
+          def outer():
+              value = 1
+              def inner():
+                  global value
+                  value = 2
+              return inner
+          """);
+      var inner = byName(result, "inner");
+      assertTrue(inner.freeVariables().isEmpty());
+      assertFalse(inner.locals().contains("value"));
+    }
+
+    @Test
+    public void globalNameIsRejectedWhenItIsAParameter() {
+      assertRejected("""
+          def f(counter):
+              global counter
+          """, "name 'counter' is parameter and global");
+      assertRejected("""
+          def f(a, *rest):
+              global rest
+          """, "name 'rest' is parameter and global");
+    }
+
+    @Test
+    public void readBeforeTheDeclarationIsRejected() {
+      assertRejected("""
+          def f():
+              return counter
+              global counter
+          """, "name 'counter' is used prior to global declaration");
+    }
+
+    @Test
+    public void bindingBeforeTheDeclarationIsRejected() {
+      assertRejected("""
+          def f():
+              counter = 1
+              global counter
+          """, "name 'counter' is assigned to before global declaration");
+    }
+
+    @Test
+    public void augmentedAssignmentBeforeTheDeclarationIsRejected() {
+      assertRejected("""
+          def f():
+              counter += 1
+              global counter
+          """, "name 'counter' is assigned to before global declaration");
+    }
+
+    @Test
+    public void useBeforeTheDeclarationInsideAControlFlowBlockIsRejected() {
+      assertRejected("""
+          def f(flag):
+              if flag:
+                  return counter
+              global counter
+          """, "name 'counter' is used prior to global declaration");
+      assertRejected("""
+          def f():
+              for _ in [1]:
+                  value = 1
+              global value
+          """, "name 'value' is assigned to before global declaration");
+    }
+
+    @Test
+    public void useBeforeTheDeclarationOfASemicolonSeparatedStatementIsRejected() {
+      assertRejected("""
+          def f():
+              other = counter; global counter
+          """, "name 'counter' is used prior to global declaration");
+      assertAccepts("""
+          def f():
+              global counter; counter = 1
+          """);
+    }
+
+    @Test
+    public void everyBindingFormRespectsTheDeclarationOrder() {
+      // walrus
+      assertRejected("""
+          def f():
+              (value := 1)
+              global value
+          """, "name 'value' is assigned to before global declaration");
+      // for target
+      assertRejected("""
+          def f():
+              for item in [1]:
+                  pass
+              global item
+          """, "name 'item' is assigned to before global declaration");
+      // function definition name
+      assertRejected("""
+          def f():
+              def callback():
+                  pass
+              global callback
+          """, "name 'callback' is assigned to before global declaration");
+      // import bound name
+      assertRejected("""
+          def f():
+              import math
+              global math
+          """, "name 'math' is assigned to before global declaration");
+      // exception alias
+      assertRejected("""
+          def f():
+              try:
+                  pass
+              except ValueError as error:
+                  pass
+              global error
+          """, "name 'error' is assigned to before global declaration");
+    }
+
+    @Test
+    public void nestedFunctionDefaultsAndNameAreCheckedInTheEnclosingScope() {
+      // the default expression is evaluated in the enclosing function
+      assertRejected("""
+          def outer():
+              def inner(default=other):
+                  pass
+              global other
+          """, "name 'other' is used prior to global declaration");
+      // the nested function name is a binding of the enclosing function
+      assertRejected("""
+          def outer():
+              def inner():
+                  pass
+              global inner
+          """, "name 'inner' is assigned to before global declaration");
+      // after the declaration, both are accepted
+      assertAccepts("""
+          def outer():
+              global other
+              other = 1
+              def inner(default=other):
+                  pass
+              def named():
+                  pass
+          """);
+    }
+
+    @Test
+    public void declaredGlobalIsBoundByEveryBindingForm() {
+      var result = analyze("""
+          def f():
+              global a, b, c, d, e
+              a = 1
+              b += 1
+              (c := 1)
+              def d():
+                  pass
+              for e in [1]:
+                  pass
+          """);
+      var locals = byName(result, "f").locals();
+      for (var name : List.of("a", "b", "c", "d", "e")) {
+        assertFalse(locals.contains(name), name);
+      }
+    }
+
+    @Test
+    public void functionWithoutGlobalDeclarationSkipsTheDiscoveryPass() {
+      // the hint stays false, the discovery traversal never runs and the analysis is unchanged
+      var script = ASTBuilder.createScript("""
+          def f():
+              value = 1
+              return value
+          """);
+      var def = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      assertFalse(def.hasGlobalDeclaration());
+      var scope = ScopeAnalyzer.resolveTopLevel(def);
+      assertTrue(scope.globals().isEmpty());
+      assertTrue(scope.analysis().locals().contains("value"));
+    }
+
+    @Test
+    public void moduleLevelDeclarationIsANoopButValidatesOrdering() {
+      // a declaration before any use is accepted
+      assertAccepts("""
+          global counter
+          counter = 1
+          print(counter)
+          """);
+      // CPython rejects uses that precede the declaration at module scope
+      assertRejected("""
+          print(counter)
+          global counter
+          """, "name 'counter' is used prior to global declaration");
+      assertRejected("""
+          counter = 1
+          global counter
+          """, "name 'counter' is assigned to before global declaration");
+    }
+
+    @Test
+    public void duplicateDeclarationAndDeclarationOfABuiltinAreAccepted() {
+      assertAccepts("""
+          def f():
+              global counter
+              global counter
+              counter = 1
+          """);
+      assertAccepts("""
+          def f():
+              global len
+              len = 5
+              return len
           """);
     }
   }

@@ -60,7 +60,7 @@ public final class ConformanceTestIT {
     try {
       var source = Files.readString(pyFile);
       var script = ASTBuilder.createScript(source);
-      ScopeAnalyzer.analyze(script);
+      ScopeAnalyzer.analyzeAll(script);
 
       var goldenFile = toGolden(pyFile);
       var goldenSource = Files.readString(goldenFile);

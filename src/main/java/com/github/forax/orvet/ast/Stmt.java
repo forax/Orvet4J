@@ -145,9 +145,10 @@ public sealed interface Stmt {
   /// parameter; they can only be passed by keyword.
   ///
   /// `hasNamedAssignment` is true if an `Expr.NamedAssignment` is used by this function.
+  /// `hasGlobalDeclaration` is true if a [Global] statement is used by this function.
   record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
                      Optional<Param> rest, Optional<Param> keywordRest,
-                     boolean hasNamedAssignment,
+                     boolean hasNamedAssignment, boolean hasGlobalDeclaration,
                      Block body, int line, int column) implements Stmt {
 
     public record Param(String name, Optional<Expr> defaultExpr, int line, int column) {
@@ -169,6 +170,15 @@ public sealed interface Stmt {
       requireNonNull(rest);
       requireNonNull(keywordRest);
       requireNonNull(body);
+    }
+  }
+
+  record Global(List<String> names, int line, int column) implements Stmt {
+    public Global {
+      names = List.copyOf(names);
+      if (names.isEmpty()) {
+        throw new IllegalArgumentException("no global name");
+      }
     }
   }
 

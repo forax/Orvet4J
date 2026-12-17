@@ -166,6 +166,7 @@ public final class ASTBuilder {
   private int loopDepth;
 
   private boolean namedAssignmentSeen;
+  private boolean globalDeclarationSeen;
 
   private ASTBuilder(CharStream input) {
     this.input = input;
@@ -335,7 +336,7 @@ public final class ASTBuilder {
         }
         out.add(new Stmt.Continue(line(c), column(c)));
       }
-      case Global_stmtContext c -> throw unsupported("global", c);
+      case Global_stmtContext c -> out.add(globalStmt(c));
       case Nonlocal_stmtContext c -> throw unsupported("nonlocal", c);
       default -> throw new AssertionError(ctx.getText());
     }
@@ -374,6 +375,12 @@ public final class ASTBuilder {
       return identifier((NameContext) ctx.getChild(0));
     }
     return dottedName((Dotted_nameContext) ctx.getChild(0)) + "." + identifier((NameContext) ctx.getChild(2));
+  }
+
+  private Stmt.Global globalStmt(Global_stmtContext ctx) {
+    var names = all(ctx, NameContext.class).stream().map(ASTBuilder::identifier).toList();
+    globalDeclarationSeen = true;
+    return new Stmt.Global(names, line(ctx), column(ctx));
   }
 
   private Stmt delStmt(Del_stmtContext ctx) {
@@ -612,18 +619,22 @@ public final class ASTBuilder {
     var savedInFunction = inFunction;
     var savedLoopDepth = loopDepth;
     var savedNamedAssignment = namedAssignmentSeen;
+    var savedGlobalDeclaration = globalDeclarationSeen;
     inFunction = true;
     loopDepth = 0;  // a def resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
+    globalDeclarationSeen = false;  // and the global declaration seen
     var body = block(one(raw, BlockContext.class));
     var hasNamedAssignment = namedAssignmentSeen;
+    var hasGlobalDeclaration = globalDeclarationSeen;
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
+    globalDeclarationSeen = savedGlobalDeclaration;
 
     return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
         Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
-        hasNamedAssignment,
+        hasNamedAssignment, hasGlobalDeclaration,
         body, line(ctx), column(ctx));
   }
 

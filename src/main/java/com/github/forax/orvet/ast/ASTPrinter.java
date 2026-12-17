@@ -121,6 +121,7 @@ final class ASTPrinter {
                       : item.moduleName(),
                   item.line(), item.column()))
           .toList());
+      case Stmt.Global s -> node("global", l, c, s.names());
     };
   }
 
