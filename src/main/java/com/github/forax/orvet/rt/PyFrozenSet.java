@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.AbstractSet;
 import java.util.Iterator;
@@ -37,6 +38,18 @@ public final class PyFrozenSet<E> {
 
   public boolean contains(Object element) {
     return delegate.contains(element);
+  }
+
+  public PySet<E> or(PySet<? extends E> other) {
+    return delegate.or(other);
+  }
+
+  public PySet<E> and(PySet<? extends E> other) {
+    return delegate.and(other);
+  }
+
+  public PySet<E> xor(PySet<? extends E> other) {
+    return delegate.xor(other);
   }
 
   /// The hash of a frozenset: order-independent, so two frozensets with the same elements have

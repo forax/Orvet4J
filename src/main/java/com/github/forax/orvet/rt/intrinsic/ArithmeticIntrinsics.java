@@ -94,8 +94,6 @@ public final class ArithmeticIntrinsics {
           default -> { return subGeneric(left, right); }
         }
       }
-      case PySet<?> l -> { return SetIntrinsics.difference(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.difference(l, right); }
       default -> { return subGeneric(left, right); }
     }
   }
@@ -237,8 +235,6 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("&", AND, left, right); }
         }
       }
-      case PySet<?> l -> { return SetIntrinsics.bitAnd(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.bitAnd(l, right); }
       default -> { return bitwiseGeneric("&", AND, left, right); }
     }
   }
@@ -252,8 +248,6 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("|", OR, left, right); }
         }
       }
-      case PySet<?> l -> { return SetIntrinsics.bitOr(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.bitOr(l, right); }
       default -> { return bitwiseGeneric("|", OR, left, right); }
     }
   }
@@ -267,8 +261,6 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("^", XOR, left, right); }
         }
       }
-      case PySet<?> l -> { return SetIntrinsics.bitXor(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.bitXor(l, right); }
       default -> { return bitwiseGeneric("^", XOR, left, right); }
     }
   }
@@ -477,6 +469,12 @@ public final class ArithmeticIntrinsics {
     }
     if (isNumber(left) && isNumber(right)) {
       return toDouble(left) - toDouble(right);
+    }
+    if (left instanceof PySet<?> l) {
+      return SetIntrinsics.difference(l, right);
+    }
+    if (left instanceof PyFrozenSet<?> l) {
+      return SetIntrinsics.difference(l, right);
     }
     if (left instanceof PyForeignObject foreign) {
       return ForeignIntrinsics.subtract(foreign, left, right);
@@ -964,6 +962,28 @@ public final class ArithmeticIntrinsics {
         default -> throw new AssertionError(op);
       });
     }
+    if (left instanceof PySet<?> l && isSet(right)) {
+      @SuppressWarnings("unchecked")
+      var a = (PySet<Object>) l;
+      var b = toSet(right);
+      return switch (op) {
+        case AND -> a.and(b);
+        case OR -> a.or(b);
+        case XOR -> a.xor(b);
+        default -> throw new AssertionError(op);
+      };
+    }
+    if (left instanceof PyFrozenSet<?> l && isSet(right)) {
+      @SuppressWarnings("unchecked")
+      var a = (PyFrozenSet<Object>) l;
+      var b = toSet(right);
+      return switch (op) {
+        case AND -> a.and(b);
+        case OR -> a.or(b);
+        case XOR -> a.xor(b);
+        default -> throw new AssertionError(op);
+      };
+    }
     if (left instanceof PyForeignObject foreign) {
       return bitwiseForeign(op, foreign, left, right);
     }
@@ -971,6 +991,18 @@ public final class ArithmeticIntrinsics {
       return bitwiseForeign(op, foreign, left, right);
     }
     throw unsupportedOperands(symbol, left, right);
+  }
+
+  private static boolean isSet(Object o) {
+    return o instanceof PySet<?> || o instanceof PyFrozenSet<?>;
+  }
+
+  private static PySet<?> toSet(Object o) {
+    return switch (o) {
+      case PySet<?> l -> l;
+      case PyFrozenSet<?> l -> l.delegate();
+      default -> throw new AssertionError("not a set " + o);
+    };
   }
 
   /// The bitwise operator applied to a foreign operand through the matching
