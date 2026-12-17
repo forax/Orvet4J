@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -102,14 +101,6 @@ public final class ComparisonIntrinsics {
       case PySet<?> l -> {
         switch (right) {
           case PySet<?> r -> { return SetIntrinsics.equals(l, r); }
-          case PyFrozenSet<?> r -> { return SetIntrinsics.equals(l, r.delegate()); }
-          default -> { return equalsGeneric(left, right); }
-        }
-      }
-      case PyFrozenSet<?> l -> {
-        switch (right) {
-          case PySet<?> r -> { return SetIntrinsics.equals(l, r); }
-          case PyFrozenSet<?> r -> { return SetIntrinsics.equals(l.delegate(), r.delegate()); }
           default -> { return equalsGeneric(left, right); }
         }
       }
@@ -223,7 +214,6 @@ public final class ComparisonIntrinsics {
         }
       }
       case PySet<?> l -> { return SetIntrinsics.lessThan(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.lessThan(l, right); }
       default -> { return orderGeneric(left, right, LT); }
     }
   }
@@ -250,7 +240,6 @@ public final class ComparisonIntrinsics {
         }
       }
       case PySet<?> l -> { return SetIntrinsics.lessOrEqual(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.lessOrEqual(l, right); }
       default -> { return orderGeneric(left, right, LE); }
     }
   }
@@ -277,7 +266,6 @@ public final class ComparisonIntrinsics {
         }
       }
       case PySet<?> l -> { return SetIntrinsics.greaterThan(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.greaterThan(l, right); }
       default -> { return orderGeneric(left, right, GT); }
     }
   }
@@ -304,7 +292,6 @@ public final class ComparisonIntrinsics {
         }
       }
       case PySet<?> l -> { return SetIntrinsics.greaterOrEqual(l, right); }
-      case PyFrozenSet<?> l -> { return SetIntrinsics.greaterOrEqual(l, right); }
       default -> { return orderGeneric(left, right, GE); }
     }
   }

@@ -606,33 +606,21 @@ public final class PySetTest {
     assertTrue(set.contains(1.0d));
   }
 
-  @Test
-  public void frozenSetCanBeAddedAsAnElementButMutableSetCannot() {
-    var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
-    var outer = new PySet<Object>();
-
-    assertTrue(outer.add(frozen));
-    assertTrue(outer.contains(PyFrozenSet.of(PySet.of(2L, 1L))));
-
-    var thrown = assertThrows(PyTypeError.class, () -> outer.add(PySet.of(3L)));
-    assertEquals("unhashable type: 'set'", thrown.getMessage());
-  }
-
   @Nested
-  public final class PyFrozenSetTests {
+  public final class FrozenSet {
 
     @Test
     public void emptyFrozenSetHasZeroSize() {
-      var frozen = PyFrozenSet.of();
+      var frozen = PySet.frozen();
       assertEquals(0, frozen.size());
       assertFalse(frozen.contains(1L));
     }
 
     @Test
     public void frozenSetEqualityAndHashAreContentBased() {
-      var first = PyFrozenSet.of(PySet.of("a", "b"));
-      var second = PyFrozenSet.of(PySet.of("b", "a"));
-      var different = PyFrozenSet.of(PySet.of("a", "c"));
+      var first = PySet.frozen("a", "b");
+      var second = PySet.frozen("b", "a");
+      var different = PySet.frozen("a", "c");
 
       assertEquals(first, second);
       assertEquals(first.hashCode(), second.hashCode());
@@ -641,7 +629,7 @@ public final class PySetTest {
 
     @Test
     public void frozenSetJavaViewPreservesOrderAndIsReadOnly() {
-      var frozen = PyFrozenSet.of(PySet.of("a", "b"));
+      var frozen = PySet.frozen("a", "b");
       var view = frozen.asJavaSet();
 
       assertEquals(List.of("a", "b"), new ArrayList<>(view));
@@ -650,11 +638,146 @@ public final class PySetTest {
 
     @Test
     public void nestedFrozenSetsAreHashable() {
-      var inner = PyFrozenSet.of(PySet.of(1L, 2L));
-      var outer = new PySet<PyFrozenSet<Long>>();
+      var inner = PySet.frozen(1L, 2L);
+      var outer = new PySet<PySet<Long>>();
 
       assertTrue(outer.add(inner));
-      assertTrue(outer.contains(PyFrozenSet.of(PySet.of(2L, 1L))));
+      assertTrue(outer.contains(PySet.frozen(2L, 1L)));
+    }
+
+    @Test
+    public void frozenSetCanBeAddedAsAnElementButMutableSetCannot() {
+      var frozen = PySet.frozen(1L, 2L);
+      var outer = new PySet<Object>();
+
+      assertTrue(outer.add(frozen));
+      assertTrue(outer.contains(PySet.frozen(2L, 1L)));
+
+      var thrown = assertThrows(PyTypeError.class, () -> outer.add(PySet.of(3L)));
+      assertEquals("unhashable type: 'set'", thrown.getMessage());
+    }
+
+    @Test
+    public void freezeReturnsADifferentObjectAndKeepsTheOriginalMutable() {
+      var set = PySet.of("a", "b");
+      var frozen = set.freeze();
+
+      assertNotSame(set, frozen);
+      assertTrue(frozen.isFrozen());
+      assertFalse(set.isFrozen());
+      // the original stays mutable and unchanged
+      assertTrue(set.add("c"));
+      assertEquals(3, set.size());
+      assertEquals(2, frozen.size());
+    }
+
+    @Test
+    public void changesToTheOriginalDoNotAffectTheFrozenCopy() {
+      var set = PySet.of("a", "b");
+      var frozen = set.freeze();
+
+      set.add("c");
+      set.discard("a");
+      assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
+      assertEquals(List.of("b", "c"), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void frozenSetRejectsAllMutatingOperations() {
+      var frozen = PySet.frozen("a", "b");
+
+      assertThrows(PyRuntimeError.class, () -> frozen.add("c"));
+      assertThrows(PyRuntimeError.class, () -> frozen.remove("a"));
+      assertThrows(PyRuntimeError.class, () -> frozen.discard("a"));
+      assertThrows(PyRuntimeError.class, frozen::pop);
+      assertThrows(PyRuntimeError.class, frozen::clear);
+      assertThrows(PyRuntimeError.class, () -> frozen.ior(PySet.of("c")));
+      assertThrows(PyRuntimeError.class, () -> frozen.iand(PySet.of("a")));
+      assertThrows(PyRuntimeError.class, () -> frozen.ixor(PySet.of("c")));
+      assertThrows(PyRuntimeError.class, () -> frozen.isub(PySet.of("a")));
+      assertEquals(2, frozen.size());  // none of the failed calls changed the frozen set
+    }
+
+    @Test
+    public void frozenSetIsReadableFromAnotherThread() {
+      var frozen = PySet.frozen("a", "b");
+
+      try (var executor = Executors.newSingleThreadExecutor()) {
+        executor.execute(() -> {
+          assertEquals(2, frozen.size());
+          assertTrue(frozen.contains("a"));
+          assertFalse(frozen.contains("c"));
+          assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
+          assertEquals(PySet.of("b", "a").hashCode(), frozen.hashCode());
+          assertEquals(frozen, PySet.frozen("b", "a"));
+          // a frozen set read from another thread keeps its frozen status in the results
+          var union = frozen.or(PySet.of("c"));
+          assertTrue(union.isFrozen());
+          assertTrue(frozen.issubset(PySet.of("a", "b", "c")));
+          // and can still be copied/frozen from another thread
+          var copy = frozen.copy();
+          assertTrue(copy.isFrozen());
+          var refrozen = frozen.freeze();
+          assertTrue(refrozen.isFrozen());
+          assertNotSame(frozen, refrozen);
+        });
+      }
+    }
+
+    @Test
+    public void mutableSetStillRejectsReadsAndWritesFromAnotherThread() {
+      var local = PySet.of("a", "b");
+
+      try (var executor = Executors.newSingleThreadExecutor()) {
+        executor.execute(() -> {
+          assertThrows(PyRuntimeError.class, () -> local.size());
+          assertThrows(PyRuntimeError.class, () -> local.contains("a"));
+          assertThrows(PyRuntimeError.class, () -> local.add("c"));
+        });
+      }
+    }
+
+    @Test
+    public void freezingAnAlreadyFrozenSetProducesAnIndependentFrozenCopy() {
+      var frozen = PySet.of("a", "b");
+      var refrozen = frozen.freeze();
+
+      assertNotSame(frozen, refrozen);
+      assertTrue(refrozen.isFrozen());
+      assertEquals(frozen, refrozen);
+      // independent storage: mutating (impossible) or rebuilding one does not touch the other
+      assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
+      assertEquals(List.of("a", "b"), elementsInInsertionOrder(refrozen));
+    }
+
+    @Test
+    public void mutableCopyOfFrozenSetIsMutableAndIndependent() {
+      var frozen = PySet.of("a", "b");
+      var mutable = frozen.mutableCopy();
+
+      assertNotSame(frozen, mutable);
+      assertFalse(mutable.isFrozen());
+      assertEquals(frozen, mutable);
+      assertTrue(mutable.add("c"));
+      assertEquals(2, frozen.size());
+      assertEquals(3, mutable.size());
+    }
+
+    @Test
+    public void nonMutatingOperationsPreserveTheFrozenStatusOfTheReceiver() {
+      var mutable = PySet.of("a", "b");
+      var frozen = mutable.freeze();
+
+      assertFalse(mutable.or(frozen).isFrozen());
+      assertFalse(mutable.and(frozen).isFrozen());
+      assertFalse(mutable.xor(frozen).isFrozen());
+      assertFalse(mutable.sub(frozen).isFrozen());
+      assertTrue(frozen.or(mutable).isFrozen());
+      assertTrue(frozen.and(mutable).isFrozen());
+      assertTrue(frozen.xor(mutable).isFrozen());
+      assertTrue(frozen.sub(mutable).isFrozen());
+      assertTrue(frozen.copy().isFrozen());
+      assertFalse(mutable.copy().isFrozen());
     }
   }
 }

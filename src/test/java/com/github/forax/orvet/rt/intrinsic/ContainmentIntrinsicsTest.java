@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.error.PyTypeError;
@@ -131,7 +130,7 @@ public final class ContainmentIntrinsicsTest {
 
     @Test
     public void containsExistingFrozenSetElements() {
-      var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
+      var frozen = PySet.frozen(1L, 2L);
 
       assertTrue(ContainmentIntrinsics.$in$(1L, frozen));
       assertTrue(ContainmentIntrinsics.$in$(1.0d, frozen));

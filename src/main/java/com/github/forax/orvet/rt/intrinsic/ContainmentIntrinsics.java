@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -32,7 +31,6 @@ public final class ContainmentIntrinsics {
       case PyDict<?,?> dict -> { return DictIntrinsics.$in$(dict, item); }
       case PyDictView view -> { return DictIntrinsics.$in$(view, item); }
       case PySet<?> set -> { return SetIntrinsics.$in$(set, item); }
-      case PyFrozenSet<?> frozen -> { return SetIntrinsics.$in$(frozen, item); }
       case PyRange range -> { return RangeIntrinsics.$in$(range, item); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.contains(foreign, item); }
       default -> throw new PyTypeError("argument of type '" + typeName(container) + "' is not iterable");

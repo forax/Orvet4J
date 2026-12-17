@@ -2,7 +2,6 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySet;
@@ -397,9 +396,9 @@ public final class HashingIntrinsicsTest {
 
     @Test
     public void equalFrozenSetsHaveEqualHashesRegardlessOfInsertionOrder() {
-      var first = PyFrozenSet.of(PySet.of(1L, 2L, 3L));
-      var second = PyFrozenSet.of(PySet.of(3L, 2L, 1L));
-      var numericallyEqual = PyFrozenSet.of(PySet.of(1.0d, 2.0d, 3.0d));
+      var first = PySet.frozen(1L, 2L, 3L);
+      var second = PySet.frozen(3L, 2L, 1L);
+      var numericallyEqual = PySet.frozen(1.0d, 2.0d, 3.0d);
 
       assertEquals(hash(first), hash(second));
       assertEquals(hash(first), hash(numericallyEqual));
@@ -407,8 +406,8 @@ public final class HashingIntrinsicsTest {
 
     @Test
     public void nestedFrozenSetsAndTuplesContainingFrozenSetsAreHashable() {
-      var inner = PyFrozenSet.of(PySet.of(1L, 2L));
-      var outer = PyFrozenSet.of(PySet.of(inner));
+      var inner = PySet.frozen(1L, 2L);
+      var outer = PySet.frozen(inner);
 
       assertDoesNotThrow(() -> hash(inner));
       assertDoesNotThrow(() -> hash(outer));

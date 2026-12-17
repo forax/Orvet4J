@@ -26,14 +26,17 @@ import java.util.Set;
 /// Python does not specify a set iteration order; Orvet guarantees the insertion order and
 /// {@link #pop()} removes the entry stored at the lowest probe-table slot.
 ///
-/// A PySet is confined to the thread that created it. Using it from another thread raises a Python RuntimeError.
+/// A mutable PySet is confined to the thread that created it (`ownerThread != null`).
+/// Using it from another thread raises a Python RuntimeError.
+/// A frozen set (`ownerThread == null`) is the runtime representation of a Python frozenset.
+/// It is immutable and can be read from any thread.
 public final class PySet<E> {
   private static final int EMPTY = 0;
   private static final int DELETED = -1;
   private static final int DEFAULT_ENTRY_CAPACITY = 8;
   private static final int DEFAULT_TABLE_CAPACITY = 16; // must be a power of two
 
-  private final Thread owner;  // should be checked before any field access
+  private final Thread ownerThread;  // null for a frozen set; should be checked before any field access
 
   private long[] hashes;
   private E[] values;
@@ -48,15 +51,15 @@ public final class PySet<E> {
   private int usedSlots; // occupied + tombstones, to trigger resize before clustering degrades
 
   public PySet() {
-    this(DEFAULT_ENTRY_CAPACITY, DEFAULT_TABLE_CAPACITY);
+    this(DEFAULT_ENTRY_CAPACITY, DEFAULT_TABLE_CAPACITY, Thread.currentThread());
   }
 
   @SuppressWarnings("unchecked")
-  private PySet(int entryCapacity, int tableCapacity) {
+  private PySet(int entryCapacity, int tableCapacity, Thread ownerThread) {
     this.hashes = new long[entryCapacity];
     this.values = (E[]) new Object[entryCapacity];
     this.table = new int[tableCapacity];
-    owner = Thread.currentThread();
+    this.ownerThread = ownerThread;
     super();
   }
 
@@ -68,6 +71,11 @@ public final class PySet<E> {
       set.add(element);
     }
     return set;
+  }
+
+  @SafeVarargs
+  public static <E> PySet<E> frozen(E... elements) {
+    return of(elements).freeze();
   }
 
   public int size() {
@@ -85,7 +93,7 @@ public final class PySet<E> {
   /// Python-style insertion: if already present, leaves existing entry and insertion order intact.
   public boolean add(E element) {
     Objects.requireNonNull(element);
-    checkOwner();
+    checkMutable();
     return addHashed(element, HashingIntrinsics.$hash$(element));
   }
 
@@ -114,7 +122,8 @@ public final class PySet<E> {
     other.checkOwner();
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, this.size + other.size),
-        tableCapacityFor(this.size + other.size));
+        tableCapacityFor(this.size + other.size),
+        ownerThread);
     for (var i = 0; i < this.entryCount; i++) {
       var value = this.values[i];
       if (value != null) {
@@ -134,7 +143,7 @@ public final class PySet<E> {
     Objects.requireNonNull(other, "other");
     checkOwner();
     other.checkOwner();
-    var result = new PySet<E>();
+    var result = new PySet<E>(DEFAULT_ENTRY_CAPACITY, DEFAULT_TABLE_CAPACITY, ownerThread);
     if (this.size == 0 || other.size == 0) {
       return result;
     }
@@ -164,7 +173,8 @@ public final class PySet<E> {
     var estimated = this.size + other.size;
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, estimated),
-        tableCapacityFor(estimated));
+        tableCapacityFor(estimated),
+        ownerThread);
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
       if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
@@ -186,7 +196,8 @@ public final class PySet<E> {
     other.checkOwner();
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, this.size),
-        tableCapacityFor(this.size));
+        tableCapacityFor(this.size),
+        ownerThread);
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
       if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
@@ -244,7 +255,7 @@ public final class PySet<E> {
   /// Python `remove()`: raises KeyError when the element is missing.
   public boolean remove(Object element) {
     Objects.requireNonNull(element);
-    checkOwner();
+    checkMutable();
     var hash = HashingIntrinsics.$hash$(element);
     var slot = findSlot(element, hash);
     if (slot < 0) {
@@ -256,7 +267,7 @@ public final class PySet<E> {
 
   public boolean discard(Object element) {
     Objects.requireNonNull(element);
-    checkOwner();
+    checkMutable();
     var hash = HashingIntrinsics.$hash$(element);
     var slot = findSlot(element, hash);
     if (slot < 0) {
@@ -270,7 +281,7 @@ public final class PySet<E> {
   /// CPython's `set_pop` (an arbitrary element from the Python point of view), raises KeyError
   /// on an empty set.
   public E pop() {
-    checkOwner();
+    checkMutable();
     if (size == 0) {
       throw new PyKeyError("'pop from an empty set'");
     }
@@ -285,7 +296,7 @@ public final class PySet<E> {
   }
 
   public void clear() {
-    checkOwner();
+    checkMutable();
     Arrays.fill(hashes, 0, entryCount, 0L);
     Arrays.fill(values, 0, entryCount, null);
     Arrays.fill(table, EMPTY);
@@ -295,11 +306,33 @@ public final class PySet<E> {
     modVersion++;
   }
 
+  /// A copy of this set that preserves its frozen/mutable status (a `frozenset.copy()` stays
+  /// frozen, a mutable set copy stays mutable and owned by the same thread).
   public PySet<E> copy() {
     checkOwner();
+    return copyWithOwner(ownerThread);
+  }
+
+  /// A mutable copy owned by the current thread, whatever the frozen/mutable status of this
+  /// set; used by the runtime to build a result it still needs to modify.
+  public PySet<E> mutableCopy() {
+    checkOwner();
+    return copyWithOwner(Thread.currentThread());
+  }
+
+  /// A frozen copy of this set: a new instance with independent storage arrays and an
+  /// independent hash table, leaving this set unchanged. Freezing an already frozen set
+  /// produces another independent frozen copy.
+  public PySet<E> freeze() {
+    checkOwner();
+    return copyWithOwner(null);
+  }
+
+  private PySet<E> copyWithOwner(Thread newOwnerThread) {
     var copy = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, values.length),
-        table.length);
+        table.length,
+        newOwnerThread);
     System.arraycopy(this.hashes, 0, copy.hashes, 0, this.entryCount);
     System.arraycopy(this.values, 0, copy.values, 0, this.entryCount);
     System.arraycopy(this.table, 0, copy.table, 0, this.table.length);
@@ -311,7 +344,7 @@ public final class PySet<E> {
 
   public PySet<E> ior(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
-    checkOwner();
+    checkMutable();
     other.checkOwner();
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
@@ -324,7 +357,7 @@ public final class PySet<E> {
 
   public PySet<E> iand(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
-    checkOwner();
+    checkMutable();
     other.checkOwner();
     if (this == other) {
       return this;
@@ -348,7 +381,7 @@ public final class PySet<E> {
 
   public PySet<E> ixor(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
-    checkOwner();
+    checkMutable();
     other.checkOwner();
     if (this == other) {
       clear();
@@ -372,7 +405,7 @@ public final class PySet<E> {
 
   public PySet<E> isub(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
-    checkOwner();
+    checkMutable();
     other.checkOwner();
     if (this == other) {
       clear();
@@ -652,9 +685,27 @@ public final class PySet<E> {
     return cap;
   }
 
+  /// A mutable set is confined to its owner thread; a frozen set (ownerThread == null) can be
+  /// read from any thread.
   private void checkOwner() {
-    if (Thread.currentThread() != owner) {
-      throw new PyRuntimeError( "PySet is not owned by the current thread");
+    if (ownerThread != null && Thread.currentThread() != ownerThread) {
+      throw new PyRuntimeError("PySet is not owned by the current thread");
     }
+  }
+
+  /// Every mutation requires a mutable set owned by the current thread; the ownership
+  /// check is repeated here so a frozen set reports its immutability only to the owner thread.
+  private void checkMutable() {
+    if (Thread.currentThread() != ownerThread) {
+      if (ownerThread == null) {
+        throw new PyRuntimeError("frozenset is immutable");
+      }
+      throw new PyRuntimeError("PySet is not owned by the current thread");
+    }
+  }
+
+  /// True for the runtime representation of a Python frozenset.
+  public boolean isFrozen() {
+    return ownerThread == null;
   }
 }

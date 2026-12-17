@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -1346,7 +1345,7 @@ public final class DictIntrinsicsTest {
     @Test
     public void frozenSetCanBeUsedAsDictionaryKey() {
       var dict = dictOf();
-      var key = PyFrozenSet.of(PySet.of(1L, 2L));
+      var key = PySet.frozen(1L, 2L);
 
       DictIntrinsics.$set$(dict, key, "value");
 
@@ -1357,8 +1356,8 @@ public final class DictIntrinsicsTest {
     @Test
     public void equalFrozenSetFindsExistingDictionaryKey() {
       var dict = dictOf();
-      var insertedKey = PyFrozenSet.of(PySet.of(1L, 2L));
-      var lookupKey = PyFrozenSet.of(PySet.of(2L, 1L));
+      var insertedKey = PySet.frozen(1L, 2L);
+      var lookupKey = PySet.frozen(2L, 1L);
       DictIntrinsics.$set$(dict, insertedKey, "value");
 
       assertEquals("value", DictIntrinsics.$get$(dict, lookupKey));
@@ -1379,7 +1378,7 @@ public final class DictIntrinsicsTest {
     public void fromKeysAcceptsMutableAndFrozenSetsAsIterables() {
       var mutable = (PyDict<?, ?>) _fromkeys_(PyType.DICT, PySet.of(1L, 2L), "value");
       var frozen = (PyDict<?, ?>) _fromkeys_(
-          PyType.DICT, PyFrozenSet.of(PySet.of(2L, 1L)), "value");
+          PyType.DICT, PySet.frozen(2L, 1L), "value");
 
       assertEquals(2, mutable.size());
       assertEquals(2, frozen.size());

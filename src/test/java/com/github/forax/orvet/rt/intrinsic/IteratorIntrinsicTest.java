@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -38,7 +37,7 @@ public final class IteratorIntrinsicTest {
         pyList(1L),
         new PyDict<>(),
         PySet.of(1L, 2L),
-        PyFrozenSet.of(PySet.of(1L, 2L)),
+        PySet.frozen(1L, 2L),
         PyRange.of(0L, 3L, 1L));
     for (var iterable : iterables) {
       assertEquals($iterator$(iterable).getClass(), $unpackIterator$(iterable).getClass());
@@ -66,7 +65,7 @@ public final class IteratorIntrinsicTest {
 
   @Test
   public void frozenSetIteratorPreservesInsertionOrder() {
-    var frozen = PyFrozenSet.of(PySet.of(3L, 1L, 2L));
+    var frozen = PySet.frozen(3L, 1L, 2L);
     var iterator = $iterator$(frozen);
 
     assertEquals(3L, IteratorIntrinsics.$next$(iterator));

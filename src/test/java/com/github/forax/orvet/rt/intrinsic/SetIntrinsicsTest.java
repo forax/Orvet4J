@@ -1,11 +1,11 @@
 package com.github.forax.orvet.rt.intrinsic;
 
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.error.PyKeyError;
+import com.github.forax.orvet.rt.error.PyRuntimeError;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -149,30 +149,34 @@ public final class SetIntrinsicsTest {
 
   @Test
   public void frozenSetMethodsReturnFrozenSetsAndPreserveTheReceiver() {
-    var frozen = PyFrozenSet.<Object>of(PySet.of(1L, 2L, 3L));
-    var copy = assertInstanceOf(PyFrozenSet.class, SetIntrinsics._copy_(frozen));
-    var union = assertInstanceOf(PyFrozenSet.class,
+    var frozen = PySet.<Object>of(1L, 2L, 3L).freeze();
+    var copy = assertInstanceOf(PySet.class, SetIntrinsics._copy_(frozen));
+    var union = assertInstanceOf(PySet.class,
         SetIntrinsics._union_(frozen, new Object[]{new PyList<>(3L, 4L)}));
-    var difference = assertInstanceOf(PyFrozenSet.class,
+    var difference = assertInstanceOf(PySet.class,
         SetIntrinsics._difference_(frozen, new Object[]{new PyList<>(2L)}));
-    var intersection = assertInstanceOf(PyFrozenSet.class,
+    var intersection = assertInstanceOf(PySet.class,
         SetIntrinsics._intersection_(frozen, new Object[]{new PyList<>(2L, 3L, 9L)}));
-    var symmetricDifference = assertInstanceOf(PyFrozenSet.class,
+    var symmetricDifference = assertInstanceOf(PySet.class,
         SetIntrinsics._symmetric_difference_(frozen, new PyList<>(3L, 4L)));
 
+    assertTrue(frozen.isFrozen());
+    for (var result : new PySet<?>[]{copy, union, difference, intersection, symmetricDifference}) {
+      assertTrue(result.isFrozen(), "result must stay frozen");
+    }
     assertEquals(frozen, copy);
     assertNotSame(frozen, copy);
-    assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 3L, 4L)), union);
-    assertEquals(PyFrozenSet.of(PySet.of(1L, 3L)), difference);
-    assertEquals(PyFrozenSet.of(PySet.of(2L, 3L)), intersection);
-    assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 4L)), symmetricDifference);
-    assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 3L)), frozen);
+    assertEquals(PySet.of(1L, 2L, 3L, 4L).freeze(), union);
+    assertEquals(PySet.of(1L, 3L).freeze(), difference);
+    assertEquals(PySet.of(2L, 3L).freeze(), intersection);
+    assertEquals(PySet.of(1L, 2L, 4L).freeze(), symmetricDifference);
+    assertEquals(PySet.of(1L, 2L, 3L).freeze(), frozen);
   }
 
   @Test
   public void frozenSetPredicatesAcceptArbitraryIterables() {
-    var frozen = PyFrozenSet.of(PySet.of(1L, 2L, 3L));
-    assertTrue((boolean) SetIntrinsics._issubset_(PyFrozenSet.of(PySet.of(1L, 2L)),
+    var frozen = PySet.of(1L, 2L, 3L).freeze();
+    assertTrue((boolean) SetIntrinsics._issubset_(PySet.of(1L, 2L).freeze(),
         TupleIntrinsics.fromArray(1L, 2L, 3L)));
     assertTrue((boolean) SetIntrinsics._issuperset_(frozen, PyRange.of(1L, 4L, 1L)));
     assertTrue((boolean) SetIntrinsics._isdisjoint_(frozen, new PyList<>(7L, 8L)));
@@ -181,20 +185,31 @@ public final class SetIntrinsicsTest {
   }
 
   @Test
-  public void frozenMethodMapDoesNotExposeMutatingMethods() {
-    var mutableMethods = SetIntrinsics.methodMap();
-    var frozenMethods = SetIntrinsics.frozenMethodMap();
+  public void methodMapIsSharedByMutableSetsAndFrozenSets() {
+    var methods = SetIntrinsics.methodMap();
 
-    assertTrue(mutableMethods.keySet().containsAll(Set.of(
+    // one method table for both Python types, exposing every method implementation
+    assertTrue(methods.keySet().containsAll(Set.of(
         "add", "clear", "discard", "pop", "remove", "update",
         "difference_update", "intersection_update", "symmetric_difference_update")));
-    for (var name : Set.of(
-        "add", "clear", "discard", "pop", "remove", "update",
-        "difference_update", "intersection_update", "symmetric_difference_update")) {
-      assertFalse(frozenMethods.containsKey(name), name);
-    }
-    assertTrue(frozenMethods.keySet().containsAll(Set.of(
+    assertTrue(methods.keySet().containsAll(Set.of(
         "copy", "difference", "intersection", "isdisjoint", "issubset",
         "issuperset", "symmetric_difference", "union", "__contains__")));
+  }
+
+  @Test
+  public void mutatingMethodsRejectFrozenReceivers() {
+    var frozen = PySet.<Object>of(1L, 2L, 3L).freeze();
+
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._add_(frozen, 4L));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._clear_(frozen));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._discard_(frozen, 1L));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._pop_(frozen));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._remove_(frozen, 1L));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._update_(frozen, new Object[]{PySet.of(4L)}));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._difference_update_(frozen, new Object[]{PySet.of(1L)}));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._intersection_update_(frozen, new Object[]{PySet.of(1L)}));
+    assertThrows(PyRuntimeError.class, () -> SetIntrinsics._symmetric_difference_update_(frozen, PySet.of(1L)));
+    assertEquals(3, frozen.size());  // none of the failed calls changed the frozen set
   }
 }

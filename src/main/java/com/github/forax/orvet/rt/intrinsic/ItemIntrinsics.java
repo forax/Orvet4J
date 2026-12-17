@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -31,7 +30,6 @@ public final class ItemIntrinsics {
       case PyDict<?,?> dictionary -> { return DictIntrinsics.$size$(dictionary); }
       case PyDictView view -> { return view.size(); }
       case PySet<?> set -> { return set.size(); }
-      case PyFrozenSet<?> frozen -> { return frozen.size(); }
       case PyRange range -> { return RangeIntrinsics.$size$(range); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.length(foreign); }
       default -> throw typeError("object of type '" + typeName(value) + "' has no len()");

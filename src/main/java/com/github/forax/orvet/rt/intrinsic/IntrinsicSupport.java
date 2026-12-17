@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -79,7 +78,6 @@ public final class IntrinsicSupport {
     return v instanceof Long || v instanceof BigInteger || v instanceof Boolean || v instanceof Double
         || v instanceof String || v instanceof PyNone || v instanceof PyTuple || v instanceof PyList<?>
         || v instanceof PyDict<?, ?> || v instanceof PyDictView || v instanceof PySet<?>
-        || v instanceof PyFrozenSet<?>
         || v instanceof PyFunction || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
         || v instanceof PyForeignObject;
   }

@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
@@ -170,14 +169,14 @@ public final class ItemIntrinsicsTest {
         @Test
         public void setAndFrozenSetExposeLength() {
             assertEquals(2L, $len$(PySet.of(1L, 2L)));
-            assertEquals(2L, $len$(PyFrozenSet.of(PySet.of(1L, 2L))));
+            assertEquals(2L, $len$(PySet.frozen(1L, 2L)));
         }
 
         @Test
         public void setAndFrozenSetAreNotSubscriptable() {
             var setError = assertThrows(PyTypeError.class, () -> $getItem$(PySet.of(1L), 0L));
             var frozenError = assertThrows(
-                PyTypeError.class, () -> $getItem$(PyFrozenSet.of(PySet.of(1L)), 0L));
+                PyTypeError.class, () -> $getItem$(PySet.frozen(1L), 0L));
 
             assertEquals("'set' object is not subscriptable", setError.getMessage());
             assertEquals("'frozenset' object is not subscriptable", frozenError.getMessage());
@@ -188,7 +187,7 @@ public final class ItemIntrinsicsTest {
             var setError = assertThrows(PyTypeError.class,
                 () -> $setItem$(PySet.of(1L), 0L, 2L));
             var frozenError = assertThrows(PyTypeError.class,
-                () -> $setItem$(PyFrozenSet.of(PySet.of(1L)), 0L, 2L));
+                () -> $setItem$(PySet.frozen(1L), 0L, 2L));
 
             assertEquals("'set' does not support item assignment", setError.getMessage());
             assertEquals("'frozenset' does not support item assignment", frozenError.getMessage());
@@ -199,7 +198,7 @@ public final class ItemIntrinsicsTest {
             var setError = assertThrows(PyTypeError.class,
                 () -> $deleteItem$(PySet.of(1L), 0L));
             var frozenError = assertThrows(PyTypeError.class,
-                () -> $deleteItem$(PyFrozenSet.of(PySet.of(1L)), 0L));
+                () -> $deleteItem$(PySet.frozen(1L), 0L));
 
             assertEquals("'set' object doesn't support item deletion", setError.getMessage());
             assertEquals("'frozenset' object doesn't support item deletion", frozenError.getMessage());

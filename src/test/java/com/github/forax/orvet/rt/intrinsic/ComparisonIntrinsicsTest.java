@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySet;
@@ -1098,7 +1097,7 @@ public final class ComparisonIntrinsicsTest {
     @Test
     public void setAndFrozenSetCompareEqualInBothDirections() {
       var set = PySet.of(1L, 2L);
-      var frozen = PyFrozenSet.of(PySet.of(2L, 1L));
+      var frozen = PySet.frozen(2L, 1L);
 
       assertTrue(ComparisonIntrinsics.$eq$(set, frozen));
       assertTrue(ComparisonIntrinsics.$eq$(frozen, set));
@@ -1110,8 +1109,8 @@ public final class ComparisonIntrinsicsTest {
     public void subsetAndSupersetOperatorsWorkForMutableAndFrozenSets() {
       var small = PySet.of(1L, 2L);
       var large = PySet.of(1L, 2L, 3L);
-      var frozenSmall = PyFrozenSet.of(PySet.of(1L, 2L));
-      var frozenLarge = PyFrozenSet.of(PySet.of(1L, 2L, 3L));
+      var frozenSmall = PySet.frozen(1L, 2L);
+      var frozenLarge = PySet.frozen(1L, 2L, 3L);
 
       assertTrue(ComparisonIntrinsics.$lt$(small, large));
       assertTrue(ComparisonIntrinsics.$le$(small, large));

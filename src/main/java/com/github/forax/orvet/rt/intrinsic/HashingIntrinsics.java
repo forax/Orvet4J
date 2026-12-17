@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -50,8 +49,12 @@ public final class HashingIntrinsics {
       case PyTuple tuple -> { return hashTuple(tuple); }
       case PyList<?> _ -> throw unhashable("list");
       case PyDict<?,?> _ -> throw unhashable("dict");
-      case PySet<?> _ -> throw unhashable("set");
-      case PyFrozenSet<?> frozen -> { return frozen.hash(); }
+      case PySet<?> set -> {
+        if (!set.isFrozen()) {
+          throw unhashable("set");
+        }
+        return set.hashCode();
+      }
       case PyDictView view -> {
         return switch (view.kind()) {
           case KEYS -> throw unhashable("dict_keys");

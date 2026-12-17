@@ -2,7 +2,6 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
@@ -325,7 +324,6 @@ public final class ArithmeticIntrinsics {
   public static Object $isub$(Object left, Object right) {
     switch (left) {
       case PySet<?> set -> { return SetIntrinsics.inPlaceDifference(set, right); }
-      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceDifference(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceSubtract(foreign, left, right); }
       default -> { return $sub$(left, right); }
     }
@@ -397,7 +395,6 @@ public final class ArithmeticIntrinsics {
   public static Object $iand$(Object left, Object right) {
     switch (left) {
       case PySet<?> set -> { return SetIntrinsics.inPlaceAnd(set, right); }
-      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceAnd(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceAnd(foreign, left, right); }
       default -> { return $bitAnd$(left, right); }
     }
@@ -407,7 +404,6 @@ public final class ArithmeticIntrinsics {
   public static Object $ior$(Object left, Object right) {
     switch (left) {
       case PySet<?> set -> { return SetIntrinsics.inPlaceOr(set, right); }
-      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceOr(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceOr(foreign, left, right); }
       default -> { return $bitOr$(left, right); }
     }
@@ -417,7 +413,6 @@ public final class ArithmeticIntrinsics {
   public static Object $ixor$(Object left, Object right) {
     switch (left) {
       case PySet<?> set -> { return SetIntrinsics.inPlaceXor(set, right); }
-      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceXor(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceXor(foreign, left, right); }
       default -> { return $bitXor$(left, right); }
     }
@@ -471,9 +466,6 @@ public final class ArithmeticIntrinsics {
       return toDouble(left) - toDouble(right);
     }
     if (left instanceof PySet<?> l) {
-      return SetIntrinsics.difference(l, right);
-    }
-    if (left instanceof PyFrozenSet<?> l) {
       return SetIntrinsics.difference(l, right);
     }
     if (left instanceof PyForeignObject foreign) {
@@ -962,21 +954,9 @@ public final class ArithmeticIntrinsics {
         default -> throw new AssertionError(op);
       });
     }
-    if (left instanceof PySet<?> l && isSet(right)) {
+    if (left instanceof PySet<?> l && right instanceof PySet<?> b) {
       @SuppressWarnings("unchecked")
       var a = (PySet<Object>) l;
-      var b = toSet(right);
-      return switch (op) {
-        case AND -> a.and(b);
-        case OR -> a.or(b);
-        case XOR -> a.xor(b);
-        default -> throw new AssertionError(op);
-      };
-    }
-    if (left instanceof PyFrozenSet<?> l && isSet(right)) {
-      @SuppressWarnings("unchecked")
-      var a = (PyFrozenSet<Object>) l;
-      var b = toSet(right);
       return switch (op) {
         case AND -> a.and(b);
         case OR -> a.or(b);
@@ -991,18 +971,6 @@ public final class ArithmeticIntrinsics {
       return bitwiseForeign(op, foreign, left, right);
     }
     throw unsupportedOperands(symbol, left, right);
-  }
-
-  private static boolean isSet(Object o) {
-    return o instanceof PySet<?> || o instanceof PyFrozenSet<?>;
-  }
-
-  private static PySet<?> toSet(Object o) {
-    return switch (o) {
-      case PySet<?> l -> l;
-      case PyFrozenSet<?> l -> l.delegate();
-      default -> throw new AssertionError("not a set " + o);
-    };
   }
 
   /// The bitwise operator applied to a foreign operand through the matching

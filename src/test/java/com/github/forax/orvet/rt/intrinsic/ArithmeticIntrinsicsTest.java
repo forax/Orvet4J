@@ -1,6 +1,5 @@
 package com.github.forax.orvet.rt.intrinsic;
 
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySet;
@@ -16,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -1232,27 +1232,30 @@ public final class ArithmeticIntrinsicsTest {
 
     @Test
     public void frozenSetBinaryOperatorsReturnFrozenSets() {
-      var left = PyFrozenSet.of(PySet.of(1L, 2L));
-      var right = PyFrozenSet.of(PySet.of(2L, 3L));
+      var left = PySet.frozen(1L, 2L);
+      var right = PySet.frozen(2L, 3L);
 
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 3L)), ArithmeticIntrinsics.$bitOr$(left, right));
-      assertEquals(PyFrozenSet.of(PySet.of(2L)), ArithmeticIntrinsics.$bitAnd$(left, right));
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 3L)), ArithmeticIntrinsics.$bitXor$(left, right));
-      assertEquals(PyFrozenSet.of(PySet.of(1L)), ArithmeticIntrinsics.$sub$(left, right));
-      assertInstanceOf(PyFrozenSet.class, ArithmeticIntrinsics.$bitOr$(left, right));
+      assertEquals(PySet.frozen(1L, 2L, 3L), ArithmeticIntrinsics.$bitOr$(left, right));
+      assertEquals(PySet.frozen(2L), ArithmeticIntrinsics.$bitAnd$(left, right));
+      assertEquals(PySet.frozen(1L, 3L), ArithmeticIntrinsics.$bitXor$(left, right));
+      assertEquals(PySet.frozen(1L), ArithmeticIntrinsics.$sub$(left, right));
+      var union = assertInstanceOf(PySet.class, ArithmeticIntrinsics.$bitOr$(left, right));
+      assertTrue(union.isFrozen());
     }
 
     @Test
     public void mixedMutableAndFrozenSetOperatorsPreserveTheLeftOperandKind() {
       var mutable = PySet.of(1L, 2L);
-      var frozen = PyFrozenSet.of(PySet.of(2L, 3L));
+      var frozen = PySet.frozen(2L, 3L);
       var mutableResult = ArithmeticIntrinsics.$bitOr$(mutable, frozen);
       var frozenResult = ArithmeticIntrinsics.$bitOr$(frozen, mutable);
 
       assertInstanceOf(PySet.class, mutableResult);
+      assertFalse(((PySet<?>) mutableResult).isFrozen());
       assertEquals(PySet.of(1L, 2L, 3L), mutableResult);
-      assertInstanceOf(PyFrozenSet.class, frozenResult);
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 3L)), frozenResult);
+      assertInstanceOf(PySet.class, frozenResult);
+      assertTrue(((PySet<?>) frozenResult).isFrozen());
+      assertEquals(PySet.of(1L, 2L, 3L).freeze(), frozenResult);
     }
 
     @Test
@@ -1276,23 +1279,26 @@ public final class ArithmeticIntrinsicsTest {
 
     @Test
     public void frozenSetInPlaceOperatorsFallBackToNewFrozenResults() {
-      var original = PyFrozenSet.of(PySet.of(1L, 2L));
-      var other = PyFrozenSet.of(PySet.of(2L, 3L));
+      var original = PySet.frozen(1L, 2L);
+      var other = PySet.frozen(2L, 3L);
 
-      var union = assertInstanceOf(PyFrozenSet.class, ArithmeticIntrinsics.$ior$(original, other));
-      var intersection = assertInstanceOf(PyFrozenSet.class, ArithmeticIntrinsics.$iand$(original, other));
-      var xor = assertInstanceOf(PyFrozenSet.class, ArithmeticIntrinsics.$ixor$(original, other));
-      var difference = assertInstanceOf(PyFrozenSet.class, ArithmeticIntrinsics.$isub$(original, other));
+      var union = assertInstanceOf(PySet.class, ArithmeticIntrinsics.$ior$(original, other));
+      var intersection = assertInstanceOf(PySet.class, ArithmeticIntrinsics.$iand$(original, other));
+      var xor = assertInstanceOf(PySet.class, ArithmeticIntrinsics.$ixor$(original, other));
+      var difference = assertInstanceOf(PySet.class, ArithmeticIntrinsics.$isub$(original, other));
+      for (var result : new PySet<?>[]{union, intersection, xor, difference}) {
+        assertTrue(result.isFrozen(), "result must stay frozen");
+      }
 
       assertNotSame(original, union);
       assertNotSame(original, intersection);
       assertNotSame(original, xor);
       assertNotSame(original, difference);
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 2L)), original);
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 2L, 3L)), union);
-      assertEquals(PyFrozenSet.of(PySet.of(2L)), intersection);
-      assertEquals(PyFrozenSet.of(PySet.of(1L, 3L)), xor);
-      assertEquals(PyFrozenSet.of(PySet.of(1L)), difference);
+      assertEquals(PySet.frozen(1L, 2L), original);
+      assertEquals(PySet.frozen(1L, 2L, 3L), union);
+      assertEquals(PySet.frozen(2L), intersection);
+      assertEquals(PySet.frozen(1L, 3L), xor);
+      assertEquals(PySet.frozen(1L), difference);
     }
 
     @Test

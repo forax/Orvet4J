@@ -3,7 +3,6 @@ package com.github.forax.orvet.rt.intrinsic;
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -26,6 +25,7 @@ import static com.github.forax.orvet.rt.intrinsic.TypeIntrinsics.$int$;
 import static com.github.forax.orvet.rt.intrinsic.TypeIntrinsics.$type$;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,7 +46,7 @@ public final class TypeIntrinsicsTest {
       assertSame(PyType.DICT, $type$(new PyDict<>()));
       assertSame(PyType.LIST, $type$(new PyList<>()));
       assertSame(PyType.SET, $type$(new PySet<>()));
-      assertSame(PyType.FROZENSET, $type$(PyFrozenSet.of()));
+      assertSame(PyType.FROZENSET, $type$(new PySet<>().freeze()));
       assertSame(PyType.TUPLE, $type$(new PyTuple.PyTuple1(1L)));
       assertSame(PyType.RANGE, $type$(PyRange.of(0, 10, 1)));
       assertSame(PyType.SLICE, $type$(PySlice.of(0L, 10L, 1L)));
@@ -64,6 +64,23 @@ public final class TypeIntrinsicsTest {
     @Test
     public void typeRejectsAnObjectOutsideTheRuntimeRepresentation() {
       assertThrows(PyUnconvertibleError.class, () -> $type$(new Object()));
+    }
+
+    @Test
+    public void setAndFrozenSetAreDistinctPythonTypesOverOneJavaClass() {
+      var set = new PySet<Long>();
+      var frozen = PySet.of(1L).freeze();
+
+      assertSame(PyType.SET, $type$(set));
+      assertSame(PyType.FROZENSET, $type$(frozen));
+      assertNotSame(PyType.SET, PyType.FROZENSET);
+
+      // one Java class, the Python type follows the frozen/mutable status
+      assertSame(PyType.FROZENSET, $type$(frozen.copy()));
+      assertSame(PyType.FROZENSET, $type$(frozen.freeze()));
+      assertSame(PyType.SET, $type$(frozen.mutableCopy()));
+      assertSame(PyType.FROZENSET, $type$(frozen.or(PySet.of(2L))));
+      assertSame(PyType.SET, $type$(set.or(frozen)));
     }
   }
 

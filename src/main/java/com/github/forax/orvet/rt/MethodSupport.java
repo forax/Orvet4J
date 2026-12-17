@@ -67,9 +67,6 @@ final class MethodSupport {
         if (type == PySet.class) {
           return new MethodTable(SetIntrinsics.class, SetIntrinsics.methodMap());
         }
-        if (type == PyFrozenSet.class) {
-          return new MethodTable(SetIntrinsics.class, SetIntrinsics.frozenMethodMap());
-        }
         if (PyIterator.class.isAssignableFrom(type)) {
           return new MethodTable(IteratorIntrinsics.class, IteratorIntrinsics.methodMap());
         }
@@ -209,7 +206,6 @@ final class MethodSupport {
         case PyList<?> _ -> findInIntrinsicClass(receiver);
         case PyDict<?, ?> _ -> findInIntrinsicClass(receiver);
         case PySet<?> _ -> findInIntrinsicClass(receiver);
-        case PyFrozenSet<?> _ -> findInIntrinsicClass(receiver);
         case PyIterator _ -> findInIntrinsicClass(receiver);
         case PyType type -> findIntrinsicClassWithPyType(type, receiver);
         default -> throw attributeError(receiver);

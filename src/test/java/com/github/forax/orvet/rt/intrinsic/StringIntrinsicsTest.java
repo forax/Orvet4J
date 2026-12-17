@@ -4,7 +4,6 @@ import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -4108,8 +4107,8 @@ public final class StringIntrinsicsTest {
 
   @Test
   public void frozenSetStringAndRepr() {
-    var empty = PyFrozenSet.of();
-    var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
+    var empty = new PySet<>().freeze();
+    var frozen = PySet.of(1L, 2L).freeze();
 
     assertEquals("frozenset()", $str$(empty));
     assertEquals("frozenset({1, 2})", $str$(frozen));

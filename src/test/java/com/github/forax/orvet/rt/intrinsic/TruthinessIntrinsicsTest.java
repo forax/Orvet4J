@@ -1,7 +1,6 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -74,8 +73,8 @@ public final class TruthinessIntrinsicsTest {
   public void emptyAndNonEmptySetsHavePythonTruthiness() {
     var emptySet = new PySet<>();
     var nonEmptySet = PySet.of(1L);
-    var emptyFrozenSet = PyFrozenSet.of();
-    var nonEmptyFrozenSet = PyFrozenSet.of(PySet.of(1L));
+    var emptyFrozenSet = new PySet<>().freeze();
+    var nonEmptyFrozenSet = PySet.of(1L).freeze();
 
     for (var value : new Object[]{emptySet, emptyFrozenSet}) {
       assertFalse(truthy(value));

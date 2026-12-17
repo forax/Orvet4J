@@ -4,7 +4,6 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
-import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
@@ -39,7 +38,6 @@ public final class IteratorIntrinsics {
       case PyDict<?,?> dict -> { return new DictIterator(dict); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
       case PySet<?> set -> { return new SetIterator(set); }
-      case PyFrozenSet<?> frozen -> { return new SetIterator(frozen.delegate()); }
       case PyIterator iterator -> { return iterator; }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
       case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
@@ -60,7 +58,6 @@ public final class IteratorIntrinsics {
       case PyDict<?,?> dict -> { return new DictIterator(dict); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
       case PySet<?> set -> { return new SetIterator(set); }
-      case PyFrozenSet<?> frozen -> { return new SetIterator(frozen.delegate()); }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
       case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }

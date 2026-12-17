@@ -657,7 +657,7 @@ final class Builtins {
   public static Object _frozenset_(Object... a) {
     requireCount("frozenset", a.length, 0, 1);
     if (a.length == 0) {
-      return PyFrozenSet.of();
+      return PySet.frozen();
     }
     var result = new PySet<>();
     var it = IteratorIntrinsics.$iterator$(a[0]);
@@ -665,7 +665,7 @@ final class Builtins {
     while ((item = IteratorIntrinsics.$next$(it)) != null) {
       result.add(item);
     }
-    return PyFrozenSet.of(result);
+    return result.freeze();
   }
 
   @SuppressWarnings("unused")
