@@ -110,10 +110,10 @@ public final class SetIntrinsics {
 
   // -- methods of a mutable set
 
-  public static Object _add_(PySet<?> set, Object value) {
+  public static Object _add_(PySet<Object> set, Object value) {
     Objects.requireNonNull(set);
     Objects.requireNonNull(value);
-    setOf(set).add(value);
+    set.add(value);
     return PyNone.INSTANCE;
   }
 
@@ -128,46 +128,45 @@ public final class SetIntrinsics {
     return set.copy();
   }
 
-  public static Object _difference_(PySet<?> set, Object[] others) {
+  public static Object _difference_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
-    var result = setOf(set).copy();
+    var result = set.copy();
     for (var other : others) {
       discardAll(result, other);
     }
     return result;
   }
 
-  public static Object _difference_update_(PySet<?> set, Object[] others) {
+  public static Object _difference_update_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
     for (var other : others) {
-      discardAll(setOf(set), other);
+      discardAll(set, other);
     }
     return PyNone.INSTANCE;
   }
 
-  public static Object _discard_(PySet<?> set, Object value) {
+  public static Object _discard_(PySet<Object> set, Object value) {
     Objects.requireNonNull(set);
     Objects.requireNonNull(value);
-    setOf(set).discard(value);
+    set.discard(value);
     return PyNone.INSTANCE;
   }
 
-  public static Object _intersection_(PySet<?> set, Object[] others) {
+  public static Object _intersection_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
-    var result = setOf(set).copy();
+    var result = set.copy();
     for (var other : others) {
       result = keepOnly(result, other);
     }
     return result;
   }
 
-  public static Object _intersection_update_(PySet<?> set, Object[] others) {
+  public static Object _intersection_update_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
-    var self = setOf(set);
     for (var other : others) {
-      var kept = keepOnly(self, other);
-      self.clear();
-      self.ior(kept);
+      var kept = keepOnly(set, other);
+      set.clear();
+      set.ior(kept);
     }
     return PyNone.INSTANCE;
   }
@@ -195,41 +194,41 @@ public final class SetIntrinsics {
     return set.pop();
   }
 
-  public static Object _remove_(PySet<?> set, Object value) {
+  public static Object _remove_(PySet<Object> set, Object value) {
     Objects.requireNonNull(set);
     Objects.requireNonNull(value);
-    setOf(set).remove(value);
+    set.remove(value);
     return PyNone.INSTANCE;
   }
 
-  public static Object _symmetric_difference_(PySet<?> set, Object other) {
+  public static Object _symmetric_difference_(PySet<Object> set, Object other) {
     Objects.requireNonNull(set);
     Objects.requireNonNull(other);
-    var result = setOf(set).copy();
+    var result = set.copy();
     result.ixor(toSet(other));
     return result;
   }
 
-  public static Object _symmetric_difference_update_(PySet<?> set, Object other) {
+  public static Object _symmetric_difference_update_(PySet<Object> set, Object other) {
     Objects.requireNonNull(set);
     Objects.requireNonNull(other);
-    setOf(set).ixor(toSet(other));
+    set.ixor(toSet(other));
     return PyNone.INSTANCE;
   }
 
-  public static Object _union_(PySet<?> set, Object[] others) {
+  public static Object _union_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
-    var result = setOf(set).copy();
+    var result = set.copy();
     for (var other : others) {
       addAll(result, other);
     }
     return result;
   }
 
-  public static Object _update_(PySet<?> set, Object[] others) {
+  public static Object _update_(PySet<Object> set, Object[] others) {
     Objects.requireNonNull(set);
     for (var other : others) {
-      addAll(setOf(set), other);
+      addAll(set, other);
     }
     return PyNone.INSTANCE;
   }
@@ -248,18 +247,18 @@ public final class SetIntrinsics {
     return PyFrozenSet.of(frozen.delegate().copy());
   }
 
-  public static Object _difference_(PyFrozenSet<?> frozen, Object[] others) {
+  public static Object _difference_(PyFrozenSet<Object> frozen, Object[] others) {
     Objects.requireNonNull(frozen);
-    var result = setOf(frozen.delegate()).copy();
+    var result = frozen.delegate().copy();
     for (var other : others) {
       discardAll(result, other);
     }
     return PyFrozenSet.of(result);
   }
 
-  public static Object _intersection_(PyFrozenSet<?> frozen, Object[] others) {
+  public static Object _intersection_(PyFrozenSet<Object> frozen, Object[] others) {
     Objects.requireNonNull(frozen);
-    var result = setOf(frozen.delegate()).copy();
+    var result = frozen.delegate().copy();
     for (var other : others) {
       result = keepOnly(result, other);
     }
@@ -284,17 +283,17 @@ public final class SetIntrinsics {
     return frozen.delegate().issuperset(toSet(other));
   }
 
-  public static Object _symmetric_difference_(PyFrozenSet<?> frozen, Object other) {
+  public static Object _symmetric_difference_(PyFrozenSet<Object> frozen, Object other) {
     Objects.requireNonNull(frozen);
     Objects.requireNonNull(other);
-    var result = setOf(frozen.delegate()).copy();
+    var result = frozen.delegate().copy();
     result.ixor(toSet(other));
     return PyFrozenSet.of(result);
   }
 
-  public static Object _union_(PyFrozenSet<?> frozen, Object[] others) {
+  public static Object _union_(PyFrozenSet<Object> frozen, Object[] others) {
     Objects.requireNonNull(frozen);
-    var result = setOf(frozen.delegate()).copy();
+    var result = frozen.delegate().copy();
     for (var other : others) {
       addAll(result, other);
     }
@@ -311,89 +310,106 @@ public final class SetIntrinsics {
   // -- operators, called by the arithmetic intrinsics
 
   /// Python `set | other`, the result is a new mutable set.
+  @SuppressWarnings("unchecked")
   public static Object bitOr(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("|", left, right);
-    }
-    return setOf(left).or(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("|", left, right);
+    };
+    return ((PySet<Object>) left).or(other);
   }
 
   /// Python `frozenset | other`, the result is a new frozenset.
+  @SuppressWarnings("unchecked")
   public static Object bitOr(PyFrozenSet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("|", left, right);
-    }
-    return PyFrozenSet.of(setOf(left.delegate()).or(other));
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("|", left, right);
+    };
+    return PyFrozenSet.of(((PySet<Object>) left.delegate()).or(other));
   }
 
   /// Python `set & other`, the result is a new mutable set.
+  @SuppressWarnings("unchecked")
   public static Object bitAnd(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("&", left, right);
-    }
-    return setOf(left).and(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("&", left, right);
+    };
+    return ((PySet<Object>) left).and(other);
   }
 
   /// Python `frozenset & other`, the result is a new frozenset.
+  @SuppressWarnings("unchecked")
   public static Object bitAnd(PyFrozenSet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("&", left, right);
-    }
-    return PyFrozenSet.of(setOf(left.delegate()).and(other));
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("&", left, right);
+    };
+    return PyFrozenSet.of(((PySet<Object>) left.delegate()).and(other));
   }
 
   /// Python `set ^ other`, the result is a new mutable set.
+  @SuppressWarnings("unchecked")
   public static Object bitXor(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("^", left, right);
-    }
-    return setOf(left).xor(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("^", left, right);
+    };
+    return ((PySet<Object>) left).xor(other);
   }
 
   /// Python `frozenset ^ other`, the result is a new frozenset.
+  @SuppressWarnings("unchecked")
   public static Object bitXor(PyFrozenSet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("^", left, right);
-    }
-    return PyFrozenSet.of(setOf(left.delegate()).xor(other));
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("^", left, right);
+    };
+    return PyFrozenSet.of(((PySet<Object>) left.delegate()).xor(other));
   }
 
   /// Python `set - other`, the result is a new mutable set.
+  @SuppressWarnings("unchecked")
   public static Object difference(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("-", left, right);
-    }
-    return setOf(left).sub(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("-", left, right);
+    };
+    return ((PySet<Object>) left).sub(other);
   }
 
   /// Python `frozenset - other`, the result is a new frozenset.
+  @SuppressWarnings("unchecked")
   public static Object difference(PyFrozenSet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("-", left, right);
-    }
-    return PyFrozenSet.of(setOf(left.delegate()).sub(other));
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("-", left, right);
+    };
+    return PyFrozenSet.of(((PySet<Object>) left.delegate()).sub(other));
   }
 
   /// Python `set |= other`: mutates and returns the receiver.
+  @SuppressWarnings("unchecked")
   public static Object inPlaceOr(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    addAll(setOf(left), right);
+    addAll((PySet<Object>) left, right);
     return left;
   }
 
@@ -403,13 +419,15 @@ public final class SetIntrinsics {
   }
 
   /// Python `set &= other`: mutates and returns the receiver.
+  @SuppressWarnings("unchecked")
   public static Object inPlaceAnd(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("&=", left, right);
-    }
-    return setOf(left).iand(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("&=", left, right);
+    };
+    return ((PySet<Object>) left).iand(other);
   }
 
   /// Python `frozenset &= other`: immutable, falls back to the binary operator like in CPython.
@@ -418,13 +436,15 @@ public final class SetIntrinsics {
   }
 
   /// Python `set ^= other`: mutates and returns the receiver.
+  @SuppressWarnings("unchecked")
   public static Object inPlaceXor(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("^=", left, right);
-    }
-    return setOf(left).ixor(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("^=", left, right);
+    };
+    return ((PySet<Object>) left).ixor(other);
   }
 
   /// Python `frozenset ^= other`: immutable, falls back to the binary operator like in CPython.
@@ -433,13 +453,15 @@ public final class SetIntrinsics {
   }
 
   /// Python `set -= other`: mutates and returns the receiver.
+  @SuppressWarnings("unchecked")
   public static Object inPlaceDifference(PySet<?> left, Object right) {
     Objects.requireNonNull(left);
-    var other = asSetOrNull(right);
-    if (other == null) {
-      throw unsupportedOperands("-=", left, right);
-    }
-    return setOf(left).isub(other);
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedOperands("-=", left, right);
+    };
+    return ((PySet<Object>) left).isub(other);
   }
 
   /// Python `frozenset -= other`: immutable, falls back to the binary operator like in CPython.
@@ -499,14 +521,23 @@ public final class SetIntrinsics {
   /// `left <= other`, and a proper one also requires the sizes to differ (so the sets differ).
   private static boolean setOrder(String symbol, Object left, Object right,
                                   boolean superset, boolean proper) {
-    var self = asSetOrNull(left);
-    var other = asSetOrNull(right);
-    if (self == null || other == null) {
-      throw new PyTypeError("'" + symbol + "' not supported between instances of '"
-          + typeName(left) + "' and '" + typeName(right) + "'");
-    }
+    var self = switch (left) {
+      case PySet<?> set1 -> set1;
+      case PyFrozenSet<?> frozen1 -> frozen1.delegate();
+      default -> throw unsupportedSymbol(symbol, left, right);
+    };
+    var other = switch (right) {
+      case PySet<?> set -> set;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
+      default -> throw unsupportedSymbol(symbol, left, right);
+    };
     var ordered = superset ? self.issuperset(other) : self.issubset(other);
     return ordered && (!proper || self.size() != other.size());
+  }
+
+  private static PyTypeError unsupportedSymbol(String symbol, Object left, Object right) {
+    throw new PyTypeError("'" + symbol + "' not supported between instances of '"
+        + typeName(left) + "' and '" + typeName(right) + "'");
   }
 
 
@@ -545,18 +576,19 @@ public final class SetIntrinsics {
   }
 
   /// The elements of `set` that are also in `iterable`, as a new set (the order of `set`).
+  @SuppressWarnings("unchecked")
   private static PySet<Object> keepOnly(PySet<?> set, Object iterable) {
-    return setOf(set).and(toSet(iterable));
+    return ((PySet<Object>) set).and(toSet(iterable));
   }
 
   /// The elements of `iterable` as a new set. A PySet/PyFrozenSet argument is returned as is
   /// (or as its delegate), so the result must never be mutated; any other iterable is consumed
   /// once into a fresh set.
-  private static PySet<Object> toSet(Object iterable) {
+  private static PySet<?> toSet(Object iterable) {
     Objects.requireNonNull(iterable);
     return switch (iterable) {
-      case PySet<?> other -> setOf(other);
-      case PyFrozenSet<?> frozen -> setOf(frozen.delegate());
+      case PySet<?> other -> other;
+      case PyFrozenSet<?> frozen -> frozen.delegate();
       default -> {
         var result = new PySet<>();
         var iterator = IteratorIntrinsics.$iterator$(iterable);
@@ -567,18 +599,5 @@ public final class SetIntrinsics {
         yield result;
       }
     };
-  }
-
-  private static PySet<Object> asSetOrNull(Object value) {
-    return switch (value) {
-      case PySet<?> set -> setOf(set);
-      case PyFrozenSet<?> frozen -> setOf(frozen.delegate());
-      default -> null;
-    };
-  }
-
-  @SuppressWarnings("unchecked")
-  private static PySet<Object> setOf(PySet<?> set) {
-    return (PySet<Object>) set;
   }
 }
