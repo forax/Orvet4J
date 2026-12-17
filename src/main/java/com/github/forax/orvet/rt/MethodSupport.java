@@ -46,29 +46,30 @@ final class MethodSupport {
       }
     }
 
-    private record MethodTable(Class<?> instrinsicClass, Map<String, PyFunction> methodMap) {}
+    private record MethodTable(Class<?> instrinsicClass,
+                               Map<String, PyFunction> methodMap, Map<String, PyFunction> frozenMethodMap) {}
     private record FunctionAndTest(PyFunction function, MethodHandle test, Class<?> intrinsicClass) {}
 
     private static final ClassValue<MethodTable> METHOD_TABLE_VALUE = new ClassValue<>() {
       @Override
       protected MethodTable computeValue(Class<?> type) {
         if (type == String.class) {
-          return new MethodTable(StringIntrinsics.class, StringIntrinsics.methodMap());
+          return new MethodTable(StringIntrinsics.class, StringIntrinsics.methodMap(), null);
         }
         if (PyTuple.class.isAssignableFrom(type)) {
-          return new MethodTable(TupleIntrinsics.class, TupleIntrinsics.methodMap());
+          return new MethodTable(TupleIntrinsics.class, TupleIntrinsics.methodMap(), null);
         }
         if (type == PyList.class) {
-          return new MethodTable(ListIntrinsics.class, ListIntrinsics.methodMap());
+          return new MethodTable(ListIntrinsics.class, ListIntrinsics.methodMap(), null);
         }
         if (type == PyDict.class) {
-          return new MethodTable(DictIntrinsics.class, DictIntrinsics.methodMap());
+          return new MethodTable(DictIntrinsics.class, DictIntrinsics.methodMap(), null);
         }
         if (type == PySet.class) {
-          return new MethodTable(SetIntrinsics.class, SetIntrinsics.methodMap());
+          return new MethodTable(SetIntrinsics.class, SetIntrinsics.methodMap(), SetIntrinsics.frozenMethodMap());
         }
         if (PyIterator.class.isAssignableFrom(type)) {
-          return new MethodTable(IteratorIntrinsics.class, IteratorIntrinsics.methodMap());
+          return new MethodTable(IteratorIntrinsics.class, IteratorIntrinsics.methodMap(), null);
         }
         throw new AssertionError("invalid class " + type);
       }
@@ -173,7 +174,11 @@ final class MethodSupport {
     }
 
     private PyFunction lookup(MethodTable methodTable, Object receiver) {
-      var function = methodTable.methodMap.get(name);
+      // Some implementation (PySet for now) represent both a mutable
+      // `set` and a `frozenset` thus have two method tables
+      var methodMap = receiver instanceof PySet<?> set && set.isFrozen() ?
+          methodTable.frozenMethodMap() : methodTable.methodMap();
+      var function = methodMap.get(name);
       if (function == null) {
         throw attributeError(receiver);
       }

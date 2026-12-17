@@ -6,18 +6,17 @@ import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.typeName;
 import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.unsupportedOperands;
 
 /// Python-set operations, shared by the mutable `set` and the frozen `frozenset`: both Python
 /// types are represented by the same [PySet] class, distinguished by [PySet#isFrozen()].
-///
-/// The storage mechanics live in [PySet]; a frozen receiver keeps its frozen status in the
-/// results of the non-mutating operations, while a mutating method on a frozen receiver raises
-/// an error, like any other operation that would change a frozen set.
 ///
 /// The methods that accept an arbitrary iterable (`union`, `update`, `intersection`, ... or the
 /// is* predicates) convert each argument to a temporary PySet first: every element of a set
@@ -27,6 +26,8 @@ public final class SetIntrinsics {
     throw new AssertionError();
   }
 
+  /// Called by the runtime to create a new mutable set.
+  @SuppressWarnings("unused")
   public static <E> PySet<E> newSet() {
     return new PySet<>();
   }
@@ -56,11 +57,11 @@ public final class SetIntrinsics {
     return RT.defineMethodFunction(SetIntrinsics.class, PySet.class, name, flags, defaults, 0, parameterNames);
   }
 
-  /// The methods of both a mutable set and a frozen set: the same Java implementations are
-  /// exposed to the two Python types, the mutability checks of [PySet] reject the mutating
-  /// methods when the receiver is frozen.
-  public static Map<String, PyFunction> methodMap() {
-    return Map.ofEntries(
+
+  private static final Map<String, PyFunction> METHOD_MAP;
+  private static final Map<String, PyFunction> FROZEN_METHOD_MAP;
+  static {
+    var methodMap = Map.ofEntries(
         Map.entry("add", method("add", "self", "value")),
         Map.entry("clear", method("clear", "self")),
         Map.entry("copy", method("copy", "self")),
@@ -80,6 +81,29 @@ public final class SetIntrinsics {
         Map.entry("update", method("update", PyFunction.VARARGS, EMPTY, "self")),
         Map.entry("__contains__", method("__contains__", "self", "value"))
     );
+    METHOD_MAP = methodMap;
+
+    var nonMutatingMethods = Set.of(
+        "copy", "difference", "intersection", "isdisjoint", "issubset",
+        "issuperset", "symmetric_difference", "union", "__contains__");
+    var frozenMap = new HashMap<String, PyFunction>();
+    for (var entry : methodMap.entrySet()) {
+      var name = entry.getKey();
+      if (nonMutatingMethods.contains(name)) {
+        frozenMap.put(name, entry.getValue());
+      }
+    }
+    FROZEN_METHOD_MAP = Collections.unmodifiableMap(frozenMap);
+  }
+
+  /// The methods of a mutable set.
+  public static Map<String, PyFunction> methodMap() {
+    return METHOD_MAP;
+  }
+
+  // The methods of a frozenset.
+  public static Map<String, PyFunction> frozenMethodMap() {
+    return FROZEN_METHOD_MAP;
   }
 
 

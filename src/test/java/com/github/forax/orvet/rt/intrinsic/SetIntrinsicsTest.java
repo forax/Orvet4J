@@ -198,6 +198,19 @@ public final class SetIntrinsicsTest {
   }
 
   @Test
+  public void frozenMethodMapIsTheNonMutatingSubsetOfTheSetMethods() {
+    var frozenMethods = SetIntrinsics.frozenMethodMap();
+
+    // a frozen set exposes the non-mutating methods, like the attributes of a CPython frozenset
+    assertEquals(Set.of(
+        "copy", "difference", "intersection", "isdisjoint", "issubset",
+        "issuperset", "symmetric_difference", "union", "__contains__"), frozenMethods.keySet());
+    for (var entry : frozenMethods.entrySet()) {
+      assertSame(SetIntrinsics.methodMap().get(entry.getKey()), entry.getValue());
+    }
+  }
+
+  @Test
   public void mutatingMethodsRejectFrozenReceivers() {
     var frozen = PySet.<Object>of(1L, 2L, 3L).freeze();
 
