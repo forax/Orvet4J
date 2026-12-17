@@ -60,6 +60,7 @@ public final class BytecodeGenerator {
   private static final String PY_DICT = "com/github/forax/orvet/rt/PyDict";
   private static final String PY_TUPLE = "com/github/forax/orvet/rt/PyTuple";
   private static final String PY_LIST = "com/github/forax/orvet/rt/PyList";
+  private static final String PY_SET = "com/github/forax/orvet/rt/PySet";
   private static final String PY_SLICE = "com/github/forax/orvet/rt/PySlice";
   private static final String INTRINSICS = "com/github/forax/orvet/rt/intrinsic/";
   private static final String ARITHMETIC = INTRINSICS + "ArithmeticIntrinsics";
@@ -69,6 +70,7 @@ public final class BytecodeGenerator {
   private static final String ITERATION = INTRINSICS + "IteratorIntrinsics";
   private static final String DICT = INTRINSICS + "DictIntrinsics";
   private static final String LIST = INTRINSICS + "ListIntrinsics";
+  private static final String SET = INTRINSICS + "SetIntrinsics";
   private static final String TUPLE = INTRINSICS + "TupleIntrinsics";
   private static final String ITEM = INTRINSICS + "ItemIntrinsics";
   private static final String STRING = INTRINSICS + "StringIntrinsics";
@@ -1193,6 +1195,7 @@ public final class BytecodeGenerator {
         }
         case Expr.ListDisplay d -> listDisplay(d);
         case Expr.TupleDisplay d -> tupleDisplay(d);
+        case Expr.SetDisplay d -> setDisplay(d);
         case Expr.DictDisplay d -> dictDisplay(d);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
       }
@@ -1244,6 +1247,17 @@ public final class BytecodeGenerator {
         mv.visitInsn(DUP);
         expr(element);
         mv.visitMethodInsn(INVOKESTATIC, LIST, "$append$", "(L" + PY_LIST + ";" + O + ")V", false);
+      }
+    }
+
+    /// Create a set, then insert its elements from left to right.
+    private void setDisplay(Expr.SetDisplay display) {
+      mv.visitMethodInsn(INVOKESTATIC, SET, "newSet", "()L" + PY_SET + ";", false);
+      for (var element : display.elements()) {
+        mv.visitInsn(DUP);
+        expr(element);
+        mv.visitMethodInsn(INVOKEVIRTUAL, PY_SET, "add", "(" + O + ")Z", false);
+        mv.visitInsn(POP);
       }
     }
 

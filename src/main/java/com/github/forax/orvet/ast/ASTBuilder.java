@@ -1194,7 +1194,7 @@ public final class ASTBuilder {
       case ListContext l -> new Expr.ListDisplay(starNamedExpressions(l), line(l), column(l));
       case ListcompContext c -> throw unsupported("list comprehension", c);
       case DictContext d -> dictDisplay(d);
-      case SetContext s -> throw unsupported("set display", s);
+      case SetContext s -> new Expr.SetDisplay(starNamedExpressions(s), line(s), column(s));
       case DictcompContext c -> throw unsupported("dict comprehension", c);
       case SetcompContext c -> throw unsupported("set comprehension", c);
       case TerminalNode t -> switch (t.getText()) {

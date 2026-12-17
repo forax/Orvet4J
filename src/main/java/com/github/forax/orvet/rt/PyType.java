@@ -16,6 +16,7 @@ public enum PyType {
   DICT_VALUES("dict_values"),
   DICT_ITEMS("dict_items"),
   RANGE("range"),
+  SET("set"),
   SLICE("slice"),
   FUNCTION("function"),
   BUILTIN_FUNCTION_OR_METHOD("builtin_function_or_method"),

@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -48,6 +49,7 @@ public final class TypeIntrinsics {
           case ITEMS -> PyType.DICT_ITEMS;
         };
       }
+      case PySet<?> _ -> { return PyType.SET; }
       case PyRange _ -> { return PyType.RANGE; }
       case PySlice _ -> { return PyType.SLICE; }
       case PyType _ -> { return PyType.TYPE; }

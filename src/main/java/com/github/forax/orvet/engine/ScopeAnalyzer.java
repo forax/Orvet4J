@@ -520,6 +520,11 @@ public final class ScopeAnalyzer {
           collectExprBindings(element, scope, inLoop);
         }
       }
+      case Expr.SetDisplay(var elements, _, _) -> {
+        for (var element : elements) {
+          collectExprBindings(element, scope, inLoop);
+        }
+      }
       case Expr.DictDisplay(var entries, _, _) -> {
         for (var entry : entries) {
           collectExprBindings(entry.key(), scope, inLoop);
@@ -700,6 +705,11 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.TupleDisplay(var elements, _, _) -> {
+        for (var element : elements) {
+          resolveExpr(element, scope);
+        }
+      }
+      case Expr.SetDisplay(var elements, _, _) -> {
         for (var element : elements) {
           resolveExpr(element, scope);
         }
@@ -1167,6 +1177,11 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.TupleDisplay(var elements, _, _) -> {
+        for (var element : elements) {
+          checkExpr(element, scope, assigned);
+        }
+      }
+      case Expr.SetDisplay(var elements, _, _) -> {
         for (var element : elements) {
           checkExpr(element, scope, assigned);
         }

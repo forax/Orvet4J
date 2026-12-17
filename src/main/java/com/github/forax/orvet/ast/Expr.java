@@ -194,6 +194,12 @@ public sealed interface Expr {
     }
   }
 
+  record SetDisplay(List<Expr> elements, int line, int column) implements Expr {
+    public SetDisplay {
+      elements = List.copyOf(elements);
+    }
+  }
+
   record DictEntry(Expr key, Expr value, int lineNumber, int column) {
     public DictEntry {
       requireNonNull(key);

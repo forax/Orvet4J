@@ -222,6 +222,25 @@ public final class ASTBuilderTest {
     assertAst("[(1, 2), [3]]\n", "(block (expr (list (tuple 1 2) (list 3))))");
   }
 
+  @Test
+  public void setDisplays() {
+    assertAst("{1}\n", "(block (expr (set 1)))");
+    assertAst("{1, 2}\n", "(block (expr (set 1 2)))");
+    assertAst("{1, 2,}\n", "(block (expr (set 1 2)))");
+    assertAst("{'a', 1 + 2, f(3)}\n", "(block (expr (set 'a' (+ 1 2) (call f 3))))");
+    assertAst("{[1], (2, 3)}\n", "(block (expr (set (list 1) (tuple 2 3))))");
+    assertAst("{x}\n", "(block (expr (set x)))");
+    assertAstAt("{1, 2}\n", "(block@1:0 (expr@1:0 (set@1:0 1@1:1 2@1:4)))");
+  }
+
+  @Test
+  public void bracesThatAreNotSetDisplays() {
+    assertAst("{}\n", "(block (expr (dict)))");
+    assertAst("{1: 2}\n", "(block (expr (dict (entry 1 2))))");
+    assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
+    assertUnsupported("x = {*values}\n", "star expression", 1, 5);
+  }
+
   // ---------------------------------------------------------------------------- statements
 
   @Test
@@ -410,7 +429,6 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedExpressions() {
     assertUnsupported("x = lambda: 1\n", "lambda", 1, 4);
-    assertUnsupported("x = {1, 2}\n", "set display", 1, 4);
     assertUnsupported("x = [i for i in y]\n", "list comprehension", 1, 4);
     assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
     assertUnsupported("x = {i: i for i in y}\n", "dict comprehension", 1, 4);

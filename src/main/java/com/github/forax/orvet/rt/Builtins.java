@@ -78,6 +78,7 @@ final class Builtins {
           specializedWithDefaults("str", StringIntrinsics.class, String.class,  new Object[] { "" }, "object"),
           variadic("tuple"),
           variadic("list"),
+          variadic("set"),
           fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
           variadicAndKeywordRest("dict_keys"),
           variadicAndKeywordRest("dict_values"),
@@ -174,7 +175,6 @@ final class Builtins {
           variadic("frozendict"),  // 3.15
           variadic("memoryview"),
           variadic("object"),
-          variadic("set"),
 
           // Class and descriptor mechanisms
           variadic("classmethod"),
@@ -636,6 +636,11 @@ final class Builtins {
 
   private static PyTypeError cannotCreateInstances(String typeName) {
     return new PyTypeError("cannot create '" + typeName + "' instances");
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _set_(Object... a) {
+    return PySet.of(a);
   }
 
   @SuppressWarnings("unused")

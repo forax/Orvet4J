@@ -5,6 +5,7 @@ import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyAssertionError;
 import com.github.forax.orvet.rt.error.PyAttributeError;
@@ -2084,6 +2085,111 @@ public final class BytecodeGeneratorTest {
     @Test
     public void deletingWithANonIntegerIndexRaisesTypeError() {
       assertThrows(PyTypeError.class, () -> run("x = [1]; del x['0']"));
+    }
+  }
+
+
+  @Nested
+  public final class SetLiteral {
+    @Test
+    public void emptyBracesAreAnEmptyDictionaryNotASet() {
+      var value = eval("x = {}", "x");
+
+      assertInstanceOf(PyDict.class, value);
+      assertEquals(0, ((PyDict<?, ?>) value).size());
+    }
+
+    @Test
+    public void setWithOneElement() {
+      var set = (PySet<?>) eval("x = {1}", "x");
+
+      assertEquals(1, set.size());
+      assertTrue(set.contains(1L));
+    }
+
+    @Test
+    public void setWithElementsAndTrailingComma() {
+      var set = (PySet<?>) eval("x = {1, 2, 3,}", "x");
+
+      assertEquals(3, set.size());
+      assertTrue(set.contains(1L));
+      assertTrue(set.contains(2L));
+      assertTrue(set.contains(3L));
+    }
+
+    @Test
+    public void duplicatesAreEliminated() {
+      var set = (PySet<?>) eval("x = {1, 2, 2, 3}", "x");
+
+      assertEquals(3, set.size());
+      assertTrue(set.contains(1L));
+      assertTrue(set.contains(2L));
+      assertTrue(set.contains(3L));
+    }
+
+    @Test
+    public void numericEqualityEliminatesDuplicatesAndKeepsTheFirstOccurrence() {
+      var set = (PySet<?>) eval("x = {1, 1.0, True}", "x");
+
+      assertEquals(1, set.size());
+      assertEquals(1L, set.valueAt(0));
+    }
+
+    @Test
+    public void nestedSetDisplaysCreateIndependentSets() {
+      var list = (PyList<?>) eval("x = [{1}, {1}]", "x");
+
+      var first = (PySet<?>) list.get(0);
+      var second = (PySet<?>) list.get(1);
+      assertNotSame(first, second);
+      assertEquals(1, first.size());
+      assertEquals(1, second.size());
+    }
+
+    @Test
+    public void elementsAreEvaluatedOnceFromLeftToRight() {
+      var module = run("""
+          order = []
+          def emit(value):
+              order.append(value)
+              return value
+          result = {emit(2), emit(1), emit(2)}
+          """);
+
+      var set = (PySet<?>) module.getGlobal("result");
+      var order = (PyList<?>) module.getGlobal("order");
+
+      assertEquals(2, set.size());      // emit(2) is evaluated twice but kept once
+      assertTrue(set.contains(1L));
+      assertTrue(set.contains(2L));
+      assertEquals(3, order.size());    // each element expression is evaluated exactly once
+      assertEquals(2L, order.get(0));
+      assertEquals(1L, order.get(1));
+      assertEquals(2L, order.get(2));
+    }
+
+    @Test
+    public void unhashableElementRaisesTypeError() {
+      var e = assertThrows(PyTypeError.class, () -> eval("x = {[1]}", "x"));
+
+      assertEquals("unhashable type: 'list'", e.getMessage());
+    }
+
+    @Test
+    public void eachEvaluationCreatesAFreshSet() {
+      var module = run("""
+          def make():
+              return {1, 2}
+          first = make()
+          second = make()
+          """);
+
+      var first = (PySet<?>) module.getGlobal("first");
+      var second = (PySet<?>) module.getGlobal("second");
+
+      assertNotSame(first, second);
+      assertEquals(2, first.size());
+      assertEquals(2, second.size());
     }
   }
 

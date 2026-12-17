@@ -177,6 +177,7 @@ final class ASTPrinter {
       case Expr.Slice e -> node("slice", l, c, expr(e.lower()), expr(e.upper()), expr(e.step()));
       case Expr.ListDisplay e -> node("list", l, c, exprs(e.elements()));
       case Expr.TupleDisplay e -> node("tuple", l, c, exprs(e.elements()));
+      case Expr.SetDisplay e -> node("set", l, c, exprs(e.elements()));
       case Expr.DictDisplay e -> node("dict", l, c, e.entries().stream()
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());

@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.ListIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.SetIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 
@@ -61,6 +62,9 @@ final class MethodSupport {
         }
         if (type == PyDict.class) {
           return new MethodTable(DictIntrinsics.class, DictIntrinsics.methodMap());
+        }
+        if (type == PySet.class) {
+          return new MethodTable(SetIntrinsics.class, SetIntrinsics.methodMap());
         }
         throw new AssertionError("invalid class " + type);
       }
@@ -197,6 +201,7 @@ final class MethodSupport {
         case String _ -> findInIntrinsicClass(receiver);
         case PyList<?> _ -> findInIntrinsicClass(receiver);
         case PyDict<?, ?> _ -> findInIntrinsicClass(receiver);
+        case PySet<?> _ -> findInIntrinsicClass(receiver);
         case PyType type -> findIntrinsicClassWithPyType(type, receiver);
         default -> throw attributeError(receiver);
       };
