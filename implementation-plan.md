@@ -20,7 +20,7 @@ is performed through the separate `update-corpus` profile.
 1. Python values are represented by ordinary JVM objects; there is no universal `PyValue` hierarchy.
 2. Generic runtime intrinsic methods are the readable source of truth. Specialized intrinsic bodies are generated from them and should preserve their behavior.
 3. `invokedynamic` links dynamic operators, comparisons, item operations, iteration, global access, attribute reads, function definitions, function calls and method calls.
-4. Lists and dictionaries are mutable, owner-thread-confined runtime objects. Tuples, ranges and slices are immutable value objects.
+4. Lists, dictionaries and sets are mutable, owner-thread-confined runtime objects. Tuples, frozenset, ranges and slices are immutable value objects.
 5. Python equality, hashing etc. are implemented by runtime intrinsics, not by substituting Java `equals`/`hashCode` for Python semantics.
 6. Unsupported syntax is rejected with located diagnostics where the relevant compiler path detects it. Some unsupported AST forms are rejected later by bytecode generation.
 
@@ -37,6 +37,7 @@ Python source
                                 └─ invokedynamic bootstraps in RT
                                      ├─ globals: GlobalSupport
                                      ├─ imports: ImportSupport
+                                     ├─ sequence unpacking: UnpackSupport
                                      ├─ function calls: FunctionSupport
                                      ├─ attributes: AttributeSupport
                                      ├─ method calls: MethodSupport
@@ -52,9 +53,9 @@ Python source
 |---|---|
 | `grammar.antlr` | ANTLR lexer/parser sources and `PythonLexerBase` |
 | `ast` | AST records, `ASTBuilder`, `ASTPrinter`, literal decoding and syntax exceptions |
-| `engine` | `Engine`, `BytecodeGenerator`, `ScopeAnalyzer`, `Specializer`, class-file version and semantic diagnostics |
-| `rt` | `RT`, `ModuleContext`, function/global/method/import/attribute support, runtime values, foreign objects, iterators and builtins |
-| `rt.intrinsic` | `@Intrinsic` entry points and helpers for arithmetic, comparisons, containers, items, iteration, ranges, strings, formatting, truthiness and types |
+| `engine` | `Engine`, BytecodeGenerator`, `ScopeAnalyzer`, `Specializer`, class-file version and semantic diagnostics |
+| `rt` | `RT`, `ModuleContext`, function/global/method/import/attribute and unpacking support, runtime values, foreign objects, iterators and builtins |
+| `rt.intrinsic` | `@Intrinsic` entry points and helpers for arithmetic, comparisons, containers, items, iteration, unpacking, ranges, sets, strings, formatting, math, truthiness and types |
 | `rt.error` | Python exception classes and `UnimplementedFeatureError` |
 | `perf` | JMH benchmarks and benchmark Python programs |
 
@@ -63,7 +64,7 @@ Python source
 - `Engine.compile` generates a `Script` class with a static `__main__` method; `Engine.run` is the Java API for running source or an AST.
 - `RT.defineClass` creates a private `FunctionClassLoader` for generated classes. The loader carries its `ModuleContext` and the `Dictionary` mapping function-definition sites to AST nodes.
 - Module-level code and the script class are generated eagerly. Function bodies are generated on first call and cached in shared `PyFunction.Code` state.
-- Dynamic operations are linked through bootstraps in `RT`; list/dict display construction and some tuple construction are emitted as direct JVM operations.
+- Dynamic operations are linked through bootstraps in `RT`; list/dict/set display construction and some tuple construction are emitted as direct JVM operations.
 - Function-call sites use a bounded polymorphic inline cache and degrade to an array-based megamorphic path. Method-call sites resolve intrinsic-backed methods and cache successful resolutions behind receiver guards.
 - Return-type specialization exists for selected builtins, including `hash`, `len`, `repr`, `str`, `type`, `bool`, `int` and `float`.
 
@@ -77,14 +78,16 @@ Python source
 | `float` | `Double` | [IMPLEMENTED] arithmetic and supported conversion subset |
 | `str` | `String` | [PARTIAL] code-point-aware length, iteration, indexing, slicing, conversion, formatting and selected methods |
 | `tuple` | sealed `PyTuple` (`PyTuple1..4`, `PyTupleN`) | [IMPLEMENTED] core immutable operations, including slicing |
-| `list` | final `PyList<E>` | [IMPLEMENTED] core mutable operations and selected Python methods |
-| `dict` | final `PyDict<K,V>` | [IMPLEMENTED] core mapping operations and selected Python methods |
+| `list` | `PyList<E>` | [IMPLEMENTED] core mutable operations and selected Python methods |
+| `dict` | `PyDict<K,V>` | [IMPLEMENTED] core mapping operations and selected Python methods |
+| dict views | `PyDictView` (`KEYS`, `VALUES`, `ITEMS`) | [IMPLEMENTED] live `dict_keys`, `dict_values` and `dict_items` views with iteration, length, truthiness, membership, repr and supported equality/hash behavior |
+| `set` | `PySet<E>` | [IMPLEMENTED] mutable hash-table-backed set, with insertion-order iteration in Orvet and the supported methods/operators described below |
 | Python function | `PyFunction` / shared `PyFunction.Code` | [IMPLEMENTED] lazy compilation, captures, defaults and keyword binding |
 | foreign Python object | `PyForeignObject` | [PARTIAL] wraps non-primitive Python objects (modules, classes, instances, callables, etc); operations delegate to CPython |
 | `range` | sealed `PyRange`: `PyRangeSmall` or `PyRangeBig` | [PARTIAL] dedicated immutable sequence; see §2.4 |
-| `slice` | immutable `PySlice` | [IMPLEMENTED] start/stop/step resolution against supported sequence lengths |
-| type object | `PyType` enum for Orvet builtins | [PARTIAL] Orvet built-in type objects; `type(foreign_object)` returns the actual foreign Python type object.|
-| iterators | nested `PyIterator` implementations` | [IMPLEMENTED] internal iteration for tuple, string, list, dict and range |
+| `slice` | `PySlice` | [IMPLEMENTED] start/stop/step resolution against supported sequence lengths |
+| type object | `PyType` enum for Orvet builtins | [PARTIAL] Orvet built-in type objects; `type(foreign_object)` returns the actual foreign Python type object |
+| iterators | nested `PyIterator` implementations | [IMPLEMENTED] internal iteration for tuple, string, list, dict, dictionary views, sets, frozensets and ranges |
 
 ### 2.1 Representation invariants
 
@@ -94,22 +97,25 @@ Python source
 - `PySlice` stores start/stop/step as runtime values; omitted components are represented by `PyNone.INSTANCE`.
 - Runtime values and container contents reject Java `null`. `null` is reserved for internal states such as an unbound global, absent dictionary lookup result or exhausted iterator.
 - `PyDict.get` returns Java `null` for an absent key; stored values cannot be Java `null`.
-- `PyList` and `PyDict` record the creating thread and reject access from another thread with `PyRuntimeError`. They are not synchronized concurrent collections.
+- `PyList`, `PyDict` and `PySet` record the creating thread and reject access from another thread with `PyRuntimeError`. They are not synchronized concurrent collections.
 - `ModuleContext` globals use a separate concurrency mechanism: the global map is a `ConcurrentHashMap`, and cell values have volatile visibility with switch-point invalidation on rebinding.
 
 ### 2.2 Java interop views
 
 - `PyList` does not implement `java.util.List`; it exposes an `asJavaList()` adapter/view.
 - `PyDict` does not implement `java.util.Map`; it exposes an `asJavaMap()` adapter/view.
+- `PySet` and `PyFrozenSet` do not implement `java.util.Set`; each exposes an `asJavaSet()` view (mutable for `PySet`, read-only for `PyFrozenSet`).
 - `PyTuple` exposes `asJavaList()`.
 - Python-visible equality is routed through `ComparisonIntrinsics`, not storage-class Java equality.
 - There is no general Java-to-Python normalization boundary. Java entry points expect canonical Orvet values; unsupported Java values raise `PyUnconvertibleError` (a `PyTypeError` subtype) when an operation or foreign call needs a Python representation.
 
-### 2.3 Lists, dictionaries and tuples [IMPLEMENTED core operations; selected methods]
+### 2.3 Lists, dictionaries, tuples, sets and frozensets [IMPLEMENTED core operations; selected methods]
 
 **Lists.** `PyList` is array-backed and grows by approximately 1.5×. Python-facing operations include length, integer indexing with negative indices, assignment/deletion, slicing, slice assignment/deletion, concatenation, repetition, in-place `+=`/`*=`, membership, equality/ordering, truthiness and repr. The exposed methods are `append`, `clear`, `copy`, `count`, `extend`, `index`, `insert`, `pop`, `remove`, `reverse` and `sort`. `sort` currently takes no arguments and orders elements using Python less-than comparison. The iterator reads the current list size at each `next`, so mutations can affect an ongoing iteration.
 
-**Dictionaries.** `PyDict` stores entries in insertion order using parallel key/value/hash arrays and an open-addressing index with perturbation probing and tombstones. Implemented operations include length, lookup, assignment, deletion, membership, equality, truthiness, repr and key iteration. Replacing the value for an equal key retains the original key object and position; deleting and reinserting appends the key at the end. Iteration permits value replacement but detects key-set/size changes and then fails with `PyRuntimeError`. The exposed methods are `clear`, `copy`, `get`, `pop`, `popitem`, `setdefault` and `update`; the dictionary type object exposes `fromkeys`. `update` accepts a dict or an iterable of two-element pairs.
+**Dictionaries.** `PyDict` stores entries in insertion order using parallel key/value/hash arrays and an open-addressing index with perturbation probing and tombstones. Implemented operations include length, lookup, assignment, deletion, membership, equality, truthiness, repr and key iteration. Replacing the value for an equal key retains the original key object and position; deleting and reinserting appends the key at the end. Iteration permits value replacement but detects key-set/size changes and then fails with `PyRuntimeError`. The exposed methods are `clear`, `copy`, `get`, `pop`, `popitem`, `setdefault`, `update`, `keys`, `values` and `items`; the dictionary type object exposes `fromkeys`. `update` accepts a dict or an iterable of two-element pairs. The three view methods return live `PyDictView` objects: they reflect later value/key changes, support iteration, `len`, truthiness and membership; keys/items have set-like equality, while values views compare by identity.
+
+**Sets and frozensets.** `PySet` is the mutable runtime set, backed by an open-addressing hash table with tombstones and insertion-order iteration (an Orvet guarantee, not a Python language guarantee). It is owner-thread-confined; iterators detect structural mutation. `pop()` removes the element at the lowest probe-table slot. `PyFrozenSet` wraps a delegate that is not structurally modified after construction; it has set equality and an order-independent hash, so it can be used as a dictionary key. `set()` and `frozenset()` each accept zero or one iterable argument. Set displays such as `{1, 2}` are compiled left-to-right into a fresh set; `{}` remains an empty dictionary. Set comprehensions remain unsupported. `SetIntrinsics` implements membership, equality, ordering/subset relations, `|`, `&`, `^`, `-` and their augmented forms, plus the supported methods: mutable sets expose `add`, `clear`, `copy`, `difference`, `difference_update`, `discard`, `intersection`, `intersection_update`, `isdisjoint`, `issubset`, `issuperset`, `pop`, `remove`, `symmetric_difference`, `symmetric_difference_update`, `union`, `update` and `__contains__`; frozensets expose the non-mutating subset (`copy`, `difference`, `intersection`, `isdisjoint`, `issubset`, `issuperset`, `symmetric_difference`, `union` and `__contains__`).
 
 **Tuples.** Tuple storage and core operations include size, integer indexing, slicing, unpacking, concatenation, repetition, equality, hashing, ordering, membership, iteration and repr. Tuple displays compile. Very large tuple concatenation/repetition remains subject to JVM array/resource limits and is not consistently translated to a Python `MemoryError`-like exception.
 
@@ -121,7 +127,7 @@ Python source
 
 ### 2.5 Hashing [IMPLEMENTED for canonical values]
 
-- Lists and dictionaries raise `PyTypeError` as unhashable types.
+- Lists, dictionaries and mutable sets raise `PyTypeError` as unhashable types. Frozensets are hashable using an order-independent aggregate of element hashes. `dict_keys` and `dict_items` views are unhashable; `dict_values` views hash by identity.
 - Equal numeric values across bool/int/float representations have compatible hashes.
 - Integer and float hashes follow the 64-bit CPython algorithm for supported values.
 - Range hashing uses a canonical tuple derived from the sequence; slice hashing uses its `(start, stop, step)` tuple representation.
@@ -181,7 +187,7 @@ On Orvet-native values, general attribute reads/writes, descriptors and methods 
 
 ### 3.5 Compilation and diagnostic timing [PARTIAL]
 
-The script class and module-level code are generated eagerly. Function bodies are generated on first call; nested scopes are registered when their enclosing function is generated. Some diagnostics in never-called function bodies may therefore never be reported, and diagnostics in called functions may appear after the script has already produced output. An eager source-validation/preflight phase is not implemented.
+Normal `Engine.compile`/`Engine.run` execution still generates the script class and module-level code eagerly and function bodies on first call; nested scopes are registered when their enclosing function is generated. Consequently, diagnostics in never-called function bodies may not be reported before execution, and diagnostics in called functions may appear after the script has produced output. The optional `Engine.analyze` API analyzes the complete script without execution, while `Engine.compileTheWorld` compiles all function bodies before execution. These APIs provide explicit preflight paths, but normal `run` does not invoke them automatically.
 
 ## 4. Builtins [PARTIAL]
 
@@ -189,11 +195,11 @@ The script class and module-level code are generated eagerly. Function bodies ar
 
 Implemented plain builtin functions are:
 
-`abs`, `all`, `any`, `ascii`, `bin`, `callable`, `chr`, `divmod`, `format`, `hash`, `hex`, `id`, `len`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `repr`, `round` and `sum`.
+`abs`, `all`, `any`, `ascii`, `bin`, `callable`, `chr`, `divmod`, `format`, `hash`, `hex`, `id`, `iter`, `len`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `repr`, `round`, `sorted` and `sum`.
 
 Implemented built-in type objects/constructors are:
 
-`bool`, `dict`, `float`, `int`, `list`, `range`, `slice`, `str`, `tuple` and `type`.
+`bool`, `dict`, `float`, `frozenset`, `int`, `list`, `range`, `set`, `slice`, `str`, `tuple` and `type`.
 
 These are implemented entry points, not a promise of complete CPython argument or keyword semantics.
 
@@ -218,8 +224,8 @@ The generic function-call binder handles declared parameter names and keyword-re
 
 The registry also contains placeholders that resolve to `UnimplementedFeatureError` when called. They include:
 
-- iterator/async helpers: `aiter`, `anext`, `enumerate`, `filter`, `iter`, `map`, `next`, `reversed`, `sorted`, `zip`;
-- types: `bytearray`, `bytes`, `complex`, `frozenset`, `frozendict`, `memoryview`, `object`, `set`;
+- iterator/async helpers: `aiter`, `anext`, `enumerate`, `filter`, `map`, `next`, `reversed`, `zip`;
+- types: `bytearray`, `bytes`, `complex`, `frozendict`, `memoryview`, `object`;
 - class/descriptor helpers: `classmethod`, `property`, `staticmethod`, `super`;
 - attribute/introspection helpers: `delattr`, `dir`, `getattr`, `globals`, `hasattr`, `locals`, `setattr`, `vars`;
 - execution/I/O helpers: `breakpoint`, `compile`, `eval`, `exec`, `help`, `input`, `open`, `__import__`;
@@ -235,18 +241,21 @@ Intrinsic entry points are public static methods annotated `@Intrinsic`, with na
 
 | Class | Responsibilities |
 |---|---|
-| `ArithmeticIntrinsics` | numeric/string/tuple/list arithmetic, unary and bitwise operations, shifts and augmented assignment |
-| `ComparisonIntrinsics` | equality, inequality, ordering, comparison chains and identity-or-equality helper |
+| `ArithmeticIntrinsics` | numeric/string/tuple/list/set/frozenset arithmetic and bitwise operations, unary operations, shifts and augmented assignment |
+| `ComparisonIntrinsics` | equality, inequality, ordering, set/frozenset subset comparisons, comparison chains, identity comparisons and identity-or-equality helper |
 | `HashingIntrinsics` | hashes for supported canonical values and explicit NaN policy |
 | `TupleIntrinsics` | tuple factories, size/get/concat/repeat/membership/slicing/count/index |
 | `ListIntrinsics` | list construction, size/get/set/delete/concat/repeat/in-place operations/membership/slicing |
-| `DictIntrinsics` | dict construction, size/get/set/delete/membership/equality and selected dict methods |
+| `DictIntrinsics` | dict construction, size/get/set/delete/membership/equality, dictionary views and selected dict methods |
+| `SetIntrinsics` | `set`/`frozenset` construction helpers, membership, equality, ordering, binary/in-place operations and mutable/immutable method tables |
 | `ItemIntrinsics` | `len`, generic get/set/delete item, index conversion and subscripting |
 | `RangeIntrinsics` | range construction, size/empty/get/membership/slicing/iteration/equality support |
 | `TypeIntrinsics` | `type`, `bool`, `int` and `float` conversions |
 | `ContainmentIntrinsics` | generic containment dispatch |
 | `TruthinessIntrinsics` | truthiness and logical not |
-| `IteratorIntrinsics` | iterator creation and next-element dispatch |
+| `TruthinessIntrinsics` | truthiness (including empty/non-empty sets, frozensets and dictionary views) and logical not |
+| `IteratorIntrinsics` | iterator creation and next-element dispatch for supported native iterables, including dictionary views, sets and frozensets |
+| `UnpackIntrinsics` | fixed-size and starred sequence-unpacking operations, including iterator fallbacks |
 | `StringIntrinsics` | `str`/`repr`, string operations and method entry points, with Latin-1 fast paths |
 | `FormattingIntrinsics` | printf-style `%` string formatting and PEP 3101 format-value/replacement-field handling; shared by `StringIntrinsics` and the `format` builtin |
 
@@ -268,12 +277,12 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 
 ### 6.1 Compiled constructs
 
-- Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for`, loop `else` and `global`.
+- Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, `assert`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for`, loop `else` and `global`.
 - Exceptions: `raise expr`, `try`/`except`,  `except ... as name` aliases, `else` and `finally`; see §7.
 - Functions: nested `def`, closures, recursion, defaults, positional-only `/`, bare `*` keyword-only parameters, `*rest`, `**kwargs`, positional calls and keyword calls.
 - Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions, walrus operator and truth-value testing.
-- Containers/sequences: list/dict/tuple displays, indexing, supported slicing, list slice assignment/deletion, concatenation and repetition.
-- Iteration: strings, lists, tuples, dictionaries and ranges.
+- Containers/sequences: list/dict/tuple/set displays, `set()` and `frozenset()` constructors, indexing, supported slicing, list slice assignment/deletion, dictionary views, concatenation and repetition. There is no frozenset literal; use `frozenset(iterable)`.
+- Iteration: strings, lists, tuples, dictionaries, dictionary views, sets, frozensets and ranges. `iter(iterable)` is implemented; `iter(callable, sentinel)` remains unimplemented.
 - Method calls: `obj.name(...)` for the intrinsic-backed method tables in §3.3/§7; keyword arguments bind to declared method parameters. On foreign Python objects (§9), a method call is a Python attribute lookup followed by the ordinary call machinery.
 - Attribute reads: `obj.name` is compiled to an `getAttribute` invokedynamic. On foreign Python objects it performs Python attribute lookup (including descriptors and module-level `__getattr__`) and exposes the result through the foreign conversion boundary. On Orvet-native values it still reports an unsupported attribute.
 - Imports: `import module`, `import module as alias` and comma-separated lists, including dotted names; see §9.
@@ -284,11 +293,10 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 
 The AST builder rejects unsupported syntax with source location. Current unsupported categories include:
 
-- `is` / `is not`;
-- set displays; list/dict/set comprehensions and generator expressions;
+- list/dict/set comprehensions and generator expressions;
 - `lambda`, star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
-- classes, `with`, `assert`, `from ... import ...`, relative imports, `nonlocal`, `match`;
+- classes, `with`, `from ... import ...`, relative imports, `nonlocal`, `match`;
 - exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),
   `except*`, dynamic exception expressions and non-builtin names in `except` clauses and `except ()`;
   a bare `except` that is not the last handler is a syntax error;
@@ -296,14 +304,13 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
 - attribute assignment and deletion (`obj.attr = value`, `del obj.attr`; attribute *reads* are supported, see §6.1);
 - `del name`, matrix multiplication, ellipsis, t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
 
-Sequence-unpacking assignment and `for` targets (tuple-style, list-style, nested and starred) are supported.
-`*`/`**` call-site unpacking and starred tuple/list displays remain rejected by the AST builder.
+Sequence-unpacking assignment and `for` targets (tuple-style, list-style, nested and starred) are supported. Fixed-size and starred unpacking have dedicated `UnpackIntrinsics`/`UnpackSupport` paths, with native tuple/list fast paths and iterator fallbacks. `*`/`**` call-site unpacking and starred tuple/list displays remain rejected by the AST builder.
 
 ## 7. Runtime exceptions and semantic divergences [IMPLEMENTED for the supported subset]
 
-Implemented Python exception classes include `PyBaseException`, `PyException`, `PyArithmeticError`, `PyOverflowError`, `PyZeroDivisionError`, `PyLookupError`, `PyIndexError`, `PyKeyError`, `PyAttributeError`, `PyImportError`, `PyNameError`, `PyRuntimeError`, `PyTypeError` (including the `PyUnconvertibleError` subtype) and `PyValueError`. Not every class is raised by supported source constructs. Source-level `raise` and `try`/`except`/`else`/`finally` are implemented natively on the JVM exception mechanism, without Python exception type objects, an active-exception stack or runtime completion states:
+The recognized builtin exception runtime classes include `PyArithmeticError`, `PyAssertionError`, `PyAttributeError`, `PyBaseException`, `PyEOFError`, `PyException`, `PyIndentationError`, `PyIndexError`, `PyImportError`, `PyKeyError`, `PyLookupError`, `PyMemoryError`, `PyModuleNotFoundError`, `PyNameError`, `PyNotImplementedError`, `PyOverflowError`, `PyRecursionError`, `PyRuntimeError`, `PySyntaxError`, `PySystemExit`, `PyTypeError` and `PyValueError`, plus `PyZeroDivisionError`. `PyUnconvertibleError` is a `PyTypeError` subtype. Not every class is raised by supported source constructs. Source-level `raise` and `try`/`except`/`else`/`finally` are implemented natively on the JVM exception mechanism, without Python exception type objects, an active-exception stack or runtime completion states:
 
-- `raise expr` evaluates the expression, `CHECKCAST java/lang/Throwable` and `ATHROW`; a non-Throwable value fails through the JVM `ClassCastException` (accepted divergence from Python's `TypeError`).
+- `raise expr` evaluates the expression and calls `RT.toThrowable`. Existing `Throwable` values are propagated; a builtin exception-constructor function is invoked with no arguments to create its exception instance; other values raise `PyTypeError("exceptions must derive from BaseException")`.
 - The builtin exception constructors (`ValueError("invalid value")`, ...) are ordinary builtin callables backed by the Java constructors; the message is converted with `str()` and defaults to the empty string. Full `BaseException.args` compatibility is postponed.
 - Each `except` clause is one or several JVM exception table entries catching the runtime class of the Python exception (an exception tuple registers several entries sharing one handler); Java inheritance provides the Python subclass matching (`except ArithmeticError` catches `PyZeroDivisionError`). A bare `except` catches `PyBaseException` and must be the last handler. Exception names are restricted to the statically recognized builtin exceptions (see `BuiltinExceptions`).
 - The `else` block runs only on the normal completion path of the protected body; exceptions raised by a handler body or by the `else` block are not caught by the handlers of the same `try`, but stay protected by enclosing tries and finalizers.
@@ -311,7 +318,7 @@ Implemented Python exception classes include `PyBaseException`, `PyException`, `
 - An `except ... as name` alias is a local binding registered by the scope analysis and deleted (in the data-flow model) after its handler: using it afterwards is rejected, capturing it in a nested function is rejected. At module level the alias is a global binding that is not cleared, so an external Java inspection can still observe it after the handler.
 - `return`, `break` and `continue` inside a `finally` block are semantic errors, even when the `break`/`continue` would target a loop declared inside the finalizer; this is deliberately stricter than CPython 3.14, which only emits a `SyntaxWarning`.
 
-Uncaught runtime exceptions propagate out of `Engine.run` with their type and message; Python-style traceback formatting is not implemented (`Main` reports `orvet: <message>`).
+Uncaught runtime exceptions propagate out of `Engine.run` with their type and message, except an escaping `PySystemExit`, which `Engine.run` treats as normal termination. Python-style traceback formatting is not implemented (`Main` reports `orvet: <message>`).
 
 `UnimplementedFeatureError` is a Java-side signal for valid operations the runtime does not implement. Examples include missing builtin implementations, selected huge operations, unsupported range-slicing sizes and output-file handling in `print`. **`%` string formatting is implemented and must not be listed as an unimplemented feature.** `PyUnconvertibleError` is a dedicated `PyTypeError` subtype used when a Java value has no Orvet/Python representation (for example, when converting arguments for a CPython call or hashing a non-canonical value). Some allocation/resource failures still escape as raw JVM errors.
 
@@ -353,13 +360,17 @@ protocols on `PyForeignObject` values are delegated to CPython.
 
 - `ForeignPythonRuntimeContext` provides the execution scope used by `Engine.run()` and by
   callers that compile separately and invoke code inside `ForeignPythonRuntimeContext.inScope()`.
-  The scope creates its runtime lazily on the first import and closes it when execution ends,
-  including on failure.
+  The scope creates its runtime lazily on the first import. At scope exit, isolated mode closes
+  the interpreter; shared mode drops the per-execution runtime wrapper without closing the shared interpreter.
 - `ForeignPythonRuntime` owns one JEP `SubInterpreter` per execution scope. Its process-wide
   initialization resolves CPython (from `orvet.python.home` or a versioned cache, downloading
   python-build-standalone when needed), loads libpython and the matching JEP native library, and
   configures JEP/CPython. Each sub-interpreter receives the JEP Python package path, its script
   directory and optional `orvet.python.path` entries.
+- `Engine.Config.shareForeignRuntime` optionally selects a shared JEP `SharedInterpreter` instead
+  of per-execution sub-interpreters. Shared mode reuses interpreter state across executions and
+  fixes the shared interpreter's import path at first creation. If that first script directory is
+  non-null, later shared executions must use the same directory. The default remains isolated; a
 - `PyForeignObject` wraps non-primitive Python objects (modules, functions, classes, instances,
   bound methods, containers, iterators and extension objects). It retains Python object identity,
   exposes `getAttribute`, and lazily adapts callables through `asFunction()`; calling a non-callable
@@ -375,6 +386,9 @@ protocols on `PyForeignObject` values are delegated to CPython.
   operators, shifts and bitwise operators, rich comparisons, truthiness, membership, length, item
   get/set/delete, iteration, hashing, `str`/`repr`/`format`, `int`/`float` conversion and `type`.
   Ordinary intrinsic entry points dispatch to these paths for `PyForeignObject` operands.
+- `MathSupport` intercepts selected attributes on the imported foreign `math` module and returns
+  native Orvet constants/functions backed by `MathIntrinsics`; unlisted attributes continue
+  through normal CPython attribute lookup.
 - CPython-to-Orvet exposure and Orvet-to-CPython conversion live in private methods of
   `ForeignPythonRuntime` (there is no separate `PythonValueConverter` class). Exact builtin
   `None`, `bool`, `int`, `float` and `str` values become Orvet values (`bool` is checked
@@ -391,9 +405,10 @@ protocols on `PyForeignObject` values are delegated to CPython.
 ### 9.2 Status and known limits
 
 - A run with no imports does not initialize CPython. The first import creates a sub-interpreter on
-  the current thread, which becomes its owner thread. Every execution gets its own interpreter;
-  executions on different Java threads therefore get independent runtimes. Foreign operations from
-  a non-owner thread fail immediately with `PyRuntimeError`.
+  the current thread in the default mode, which becomes its owner thread. Default executions get
+  independent interpreters. With `shareForeignRuntime=true`, executions reuse the shared interpreter
+  subject to its script-directory constraint. Foreign operations from a non-owner thread fail
+  immediately with `PyRuntimeError`.
 - Foreign references are tracked with weak references drained during owner-thread operations and
   closed at runtime shutdown on the owner thread; no `Cleaner` touches JEP objects.
 - Supported operations include imports (aliases, comma-separated imports and dotted names), Python
@@ -410,8 +425,7 @@ protocols on `PyForeignObject` values are delegated to CPython.
 - Not implemented: attribute assignment/deletion syntax, `from ... import ...`, relative imports,
   user-defined classes in Orvet source, and source-level `is` / `is not` comparisons. Imported
   CPython classes and their instances can still be constructed and used through this bridge.
-- CPython distribution/native-library configuration is process-wide; each execution has its own
-  sub-interpreter and script-specific import paths. The interpreter closes with its execution scope.
+- CPython distribution/native-library configuration is process-wide. In the default mode each execution has its own sub-interpreter and script-specific import paths, and that interpreter closes with its execution scope. Shared mode reuses the process-wide `SharedInterpreter`, whose lifetime is not bounded by an individual execution scope.
 - `ForeignIntrinsicsTest` verifies operation-level delegation. `ForeignPythonRuntimeTest` covers
   runtime isolation/lifecycle, imports, attributes/callables, conversions and exception translation;
   these integration tests require a configured CPython distribution (`orvet.python.home` /
@@ -421,22 +435,22 @@ protocols on `PyForeignObject` values are delegated to CPython.
 
 ### 10.1 Existing focused test suites
 
-- AST/compiler: `ASTBuilderTest`, `ExceptionStmtTest`, `FStringTest`, `ScopeAnalyzerTest`,
+- AST/compiler: `ASTBuilderTest`, `EngineTest`, `FStringTest`, `ScopeAnalyzerTest`,
   `BytecodeGeneratorTest`, `ConformanceTestIT`, `SpecializerTest`, `SpecializerFixtures`.
 - Runtime/functions/globals/foreign: `FunctionSupportTest`, `GlobalCallTest`,
   `MethodSupportTest`, `PyFunctionTest`, `BuiltinsTest`, `GlobalSwitchPointTest`,
-  `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`,
-  `ExceptionRuntimeTest` (raise/try/finally runtime behavior and generated-bytecode inspection).
-- Values/storage: `PyListTest`, `PyDictTest`, `PyTupleTest`, `PyNoneTest`,
+-  `RTTest`, `ForeignIntrinsicsTest`, `ForeignPythonRuntimeTest`.
+- Values/storage: `PyListTest`, `PyDictTest`, `PyDictViewTest`, `PySetTest`, `PyTupleTest`, `PyNoneTest`,
   `PyIteratorTest`, `PyRangeTest`, `PySliceTest`, `PyTypeTest`.
 - Intrinsics: `ArithmeticIntrinsicsTest`, `ComparisonIntrinsicsTest`, `HashingIntrinsicsTest`,
   `StringIntrinsicsTest`, `FormattingIntrinsicTest`, `TupleIntrinsicsTest`,
   `ListIntrinsicsTest`, `DictIntrinsicsTest`, `ItemIntrinsicsTest`,
   `ContainmentIntrinsicsTest`, `RangeIntrinsicsTest`, `TypeIntrinsicsTest`,
-  `TruthinessIntrinsicsTest`, `IntrinsicShapeTest`.
+  `TruthinessIntrinsicsTest`, `IteratorIntrinsicTest`, `SetIntrinsicsTest`,
+  `UnpackIntrinsicsTest`, `IntrinsicShapeTest`.
 
-There is no dedicated `IteratorIntrinsicsTest`; iteration is covered by `PyIteratorTest`,
-`IntrinsicShapeTest` and foreign-iterator cases in `ForeignIntrinsicsTest`.
+Iteration is covered by `PyIteratorTest`, `IteratorIntrinsicTest`, `IntrinsicShapeTest`
+and foreign-iterator cases in `ForeignIntrinsicsTest`.
 
 ### 10.2 Notable coverage already present
 
@@ -458,11 +472,13 @@ There is no dedicated `IteratorIntrinsicsTest`; iteration is covered by `PyItera
   `int`/`float`, exception translation and owner-thread enforcement.
 - `ForeignPythonRuntimeTest` covers per-execution sub-interpreter isolation, lifecycle/cleanup,
   per-run import paths, dotted imports, nested attributes, callable attributes/instances, bound
-  methods, keyword calls, native/foreign conversion, identity preservation and exception handling.
+  methods, keyword calls, native/foreign conversion, identity preservation, native math replacements
+  and exception handling.
+- `PyDictViewTest` covers live view behavior, iteration, membership, equality, hashing and repr;
+  `PySetTest` and `SetIntrinsicsTest` cover mutable set/frozenset storage, methods, operators and hashing. `EngineTest`
+  covers whole-script compilation without executing the module.
 - `IntrinsicShapeTest` checks representative switch shapes for hashing, tuple, list, containment,
-  iterator, truthiness, comparison, arithmetic and string intrinsics.
-- JMH benchmarks include `IsLatin1Benchmark`, `LookupBenchmark`,
-  `RecursiveFunctionBenchmark` and `SumLoopBenchmark`.
+  iterator, unpacking, truthiness, comparison, arithmetic and string intrinsics.
 
 ### 10.3 Remaining verification gaps
 
@@ -473,8 +489,7 @@ There is no dedicated `IteratorIntrinsicsTest`; iteration is covered by `PyItera
 3. Add focused `MethodSupportTest` coverage for ordinary method keyword binding, unknown/duplicate
    keywords, positional/keyword collisions, defaults and error messages. Named `str.format`
    fields are already covered by `FormattingIntrinsicTest`.
-4. Add recursive-cycle repr tests for lists and dictionaries, including mixed list/dict cycles.
-5. Add script-level diagnostics for oversized generated methods and friendly handling of JVM
+4. Add script-level diagnostics for oversized generated methods and friendly handling of JVM
    local-slot limits; function-body method-size translation already exists.
 6. Re-audit `ConformanceTestIT` on a fresh checkout: document the exact corpus count, skip
    classification and whether stdout-only comparison remains the policy. Extend comparison to
@@ -500,14 +515,12 @@ Prioritize correctness and reproducibility before adding a large new language su
    Keep this separate from CPython-backed foreign attributes, descriptors and imported classes.
 4. **Consider Java interop normalization.** If Java callers should pass arbitrary Java values,
    define canonical accepted Java types and conversion rules before adding normalization.
-5. **Decide on eager function validation.** If rejected source must fail before any program output,
-   add a preflight phase that validates all function bodies before execution.
-6. **Improve runtime edge-case coverage.** Add repr-cycle tests, source-level range/slice/type edge
+5. **Improve runtime edge-case coverage.** Add source-level range/slice/type edge
    cases, placeholder-builtin tests and friendly JVM-limit diagnostics.
-7. **Make conformance reproducible.** Checksum the downloaded CPython archive, verify all supported
+6. **Make conformance reproducible.** Checksum the downloaded CPython archive, verify all supported
    platform archives and compare exception outcomes as well as stdout if that is the intended
    conformance contract. 
-8. **Improve performance attribution.** Add a generic `invokedynamic` intrinsic baseline and
+7. **Improve performance attribution.** Add a generic `invokedynamic` intrinsic baseline and
     benchmark global-call optimization separately; global reads already use switch points.
 
 ## 12. Documentation and stale-comment cleanup
@@ -515,6 +528,7 @@ Prioritize correctness and reproducibility before adding a large new language su
 - Remove stale source/test comments that say method keyword arguments or named `str.format`
   fields are unsupported. Re-check the commented fixed-arity-builtin keyword restriction in
   `FunctionSupport.reorderKeywordArguments`.
+- Remove the stale `ConformanceTestIT` class comment claiming that Failsafe is not activated; the
 - Keep README's f-string support aligned with `FStringTest`, including t-string limitations and
   the 200-field concatenation-site bound.
 - Keep builtin availability precise: placeholders such as `isinstance` and `issubclass` must not
