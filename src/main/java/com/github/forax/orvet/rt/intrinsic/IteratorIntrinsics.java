@@ -9,11 +9,13 @@ import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.DictIterator;
 import com.github.forax.orvet.rt.PyIterator.DictViewIterator;
 import com.github.forax.orvet.rt.PyIterator.ListIterator;
+import com.github.forax.orvet.rt.PyIterator.SetIterator;
 import com.github.forax.orvet.rt.PyIterator.SmallRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.StringIterator;
 import com.github.forax.orvet.rt.PyIterator.TupleIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
@@ -31,6 +33,7 @@ public final class IteratorIntrinsics {
       case PyList<?> list -> { return new ListIterator(list); }
       case PyDict<?,?> dict -> { return new DictIterator(dict); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
+      case PySet<?> set -> { return new SetIterator(set); }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
       case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
@@ -49,6 +52,7 @@ public final class IteratorIntrinsics {
       case PyList<?> list -> { return new ListIterator(list); }
       case PyDict<?,?> dict -> { return new DictIterator(dict); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
+      case PySet<?> set -> { return new SetIterator(set); }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
       case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
@@ -64,6 +68,7 @@ public final class IteratorIntrinsics {
       case ListIterator it -> { return it.next(); }
       case DictIterator it -> { return it.next(); }
       case DictViewIterator it -> { return it.next(); }
+      case SetIterator it -> { return it.next(); }
       case SmallRangeIterator it -> { return it.next(); }
       case BigRangeIterator it -> { return it.next(); }
       case PyIterator.ForeignIterator it -> { return it.next(); }

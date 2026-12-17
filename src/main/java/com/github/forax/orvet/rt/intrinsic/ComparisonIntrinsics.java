@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -94,6 +95,12 @@ public final class ComparisonIntrinsics {
       case PyDictView l -> {
         switch (right) {
           case PyDictView r -> { return DictIntrinsics.equals(l, r); }
+          default -> { return equalsGeneric(left, right); }
+        }
+      }
+      case PySet<?> l -> {
+        switch (right) {
+          case PySet<?> r -> { return SetIntrinsics.equals(l, r); }
           default -> { return equalsGeneric(left, right); }
         }
       }

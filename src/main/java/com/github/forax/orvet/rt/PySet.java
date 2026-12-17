@@ -1,12 +1,30 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.intrinsic.ComparisonIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.HashingIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 
+import java.util.AbstractSet;
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Set;
 
+/// Runtime representation of a Python set.
+///
+/// Elements are stored in insertion order in parallel arrays (hashes/values) indexed by an
+/// open-addressing probe table using the same `slot = slot * 5 + 1 + perturb` scheme as CPython.
+/// Removals are lazy: the table slot becomes a tombstone and the entry value becomes null, and
+/// only a table resize compacts the arrays, so removal is O(1) on average.
+///
+/// Python does not specify a set iteration order; Orvet guarantees the insertion order and
+/// {@link #pop()} removes the most recently inserted element.
+///
+/// A PySet is confined to the thread that created it. Using it from another thread raises a Python RuntimeError.
 public final class PySet<E> {
   private static final int EMPTY = 0;
   private static final int DELETED = -1;
@@ -17,7 +35,11 @@ public final class PySet<E> {
 
   private long[] hashes;
   private E[] values;
-  private int size;
+  private int size;      // number of live entries
+
+  // entries are only appended; a removed entry leaves a null hole that the next resize compacts
+  private int entryCount; // length of the used prefix of hashes/values (live + deleted)
+  private long modVersion; // bumped by every structural change, guards the iterators
 
   // 0 = empty, -1 = deleted, entryIndex + 1 = index in hashes/values
   private int[] table;
@@ -47,6 +69,7 @@ public final class PySet<E> {
   }
 
   public int size() {
+    checkOwner();
     return size;
   }
 
@@ -54,7 +77,7 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkOwner();
     var hash = HashingIntrinsics.$hash$(element);
-    return findEntryIndex(element, hash) >= 0;
+    return findSlot(element, hash) >= 0;
   }
 
   /// Python-style insertion: if already present, leaves existing entry and insertion order intact.
@@ -62,22 +85,20 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkOwner();
     var hash = HashingIntrinsics.$hash$(element);
-    var existing = findEntryIndex(element, hash);
-    if (existing >= 0) {
+    if (findSlot(element, hash) >= 0) {
       return false;
     }
-
-    ensureEntryCapacity(size + 1);
+    ensureEntryCapacity(entryCount + 1);
     // Keep load factor <= 2/3 across live entries and tombstones
     if ((usedSlots + 1) * 3 >= table.length * 2) {
       resizeTable(table.length << 1);
     }
-
-    var entryIndex = size++;
+    var entryIndex = entryCount++;
     hashes[entryIndex] = hash;
     values[entryIndex] = element;
-
     insertIntoTable(hash, entryIndex);
+    size++;
+    modVersion++;
     return true;
   }
 
@@ -88,11 +109,17 @@ public final class PySet<E> {
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, this.size + other.size),
         tableCapacityFor(this.size + other.size));
-    for (var i = 0; i < this.size; i++) {
-      result.add(this.values[i]);
+    for (var i = 0; i < this.entryCount; i++) {
+      var value = this.values[i];
+      if (value != null) {
+        result.add(value);
+      }
     }
-    for (var i = 0; i < other.size; i++) {
-      result.add(other.values[i]);
+    for (var i = 0; i < other.entryCount; i++) {
+      var value = other.values[i];
+      if (value != null) {
+        result.add(value);
+      }
     }
     return result;
   }
@@ -107,18 +134,16 @@ public final class PySet<E> {
     }
 
     if (this.size <= other.size) {
-      for (var i = 0; i < this.size; i++) {
+      for (var i = 0; i < this.entryCount; i++) {
         var candidate = this.values[i];
-        var hash = this.hashes[i];
-        if (other.findEntryIndex(candidate, hash) >= 0) {
+        if (candidate != null && other.containsValue(candidate, this.hashes[i])) {
           result.add(candidate);
         }
       }
     } else {
-      for (var i = 0; i < other.size; i++) {
+      for (var i = 0; i < other.entryCount; i++) {
         var candidate = other.values[i];
-        var hash = other.hashes[i];
-        if (this.findEntryIndex(candidate, hash) >= 0) {
+        if (candidate != null && this.containsValue(candidate, other.hashes[i])) {
           result.add(candidate);
         }
       }
@@ -134,17 +159,15 @@ public final class PySet<E> {
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, estimated),
         tableCapacityFor(estimated));
-    for (var i = 0; i < this.size; i++) {
+    for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
-      var hash = this.hashes[i];
-      if (other.findEntryIndex(candidate, hash) < 0) {
+      if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
         result.add(candidate);
       }
     }
-    for (var i = 0; i < other.size; i++) {
+    for (var i = 0; i < other.entryCount; i++) {
       var candidate = other.values[i];
-      var hash = other.hashes[i];
-      if (this.findEntryIndex(candidate, hash) < 0) {
+      if (candidate != null && !this.containsValue(candidate, other.hashes[i])) {
         result.add(candidate);
       }
     }
@@ -158,25 +181,70 @@ public final class PySet<E> {
     var result = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, this.size),
         tableCapacityFor(this.size));
-    for (var i = 0; i < this.size; i++) {
+    for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
-      var hash = this.hashes[i];
-      if (other.findEntryIndex(candidate, hash) < 0) {
+      if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
         result.add(candidate);
       }
     }
     return result;
   }
 
+  /// Python `isdisjoint()`: true when this set shares no element with `other`.
+  public boolean isdisjoint(PySet<?> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    if (this.size <= other.size) {
+      for (var i = 0; i < this.entryCount; i++) {
+        if (this.values[i] != null && other.containsValue(this.values[i], this.hashes[i])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (var i = 0; i < other.entryCount; i++) {
+      if (other.values[i] != null && this.containsValue(other.values[i], other.hashes[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Python `issubset()`: true when every element of this set is in `other` (this <= other).
+  public boolean issubset(PySet<?> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    if (this.size > other.size) {
+      return false;
+    }
+    for (var i = 0; i < this.entryCount; i++) {
+      if (this.values[i] != null && !other.containsValue(this.values[i], this.hashes[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Python `issuperset()`: true when every element of `other` is in this set (this >= other).
+  public boolean issuperset(PySet<?> other) {
+    Objects.requireNonNull(other, "other");
+    checkOwner();
+    other.checkOwner();
+    return other.issubset(this);
+  }
+
+  /// Python `remove()`: raises KeyError when the element is missing.
   public boolean remove(Object element) {
     Objects.requireNonNull(element);
     checkOwner();
     var hash = HashingIntrinsics.$hash$(element);
-    var entryIndex = findEntryIndex(element, hash);
-    if (entryIndex < 0) {
-      throw new PyRuntimeError("KeyError: " + element);
+    var slot = findSlot(element, hash);
+    if (slot < 0) {
+      throw new PyKeyError(StringIntrinsics.$repr$(element));
     }
-    removeAt(entryIndex);
+    unlink(slot);
     return true;
   }
 
@@ -184,32 +252,43 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkOwner();
     var hash = HashingIntrinsics.$hash$(element);
-    var entryIndex = findEntryIndex(element, hash);
-    if (entryIndex < 0) {
+    var slot = findSlot(element, hash);
+    if (slot < 0) {
       return false;
     }
-    removeAt(entryIndex);
+    unlink(slot);
     return true;
   }
 
+  /// Python `pop()`: removes and returns the most recently inserted element,
+  /// raises KeyError on an empty set.
   public E pop() {
     checkOwner();
     if (size == 0) {
-      throw new PyRuntimeError("pop from an empty set");
+      throw new PyKeyError("'pop from an empty set'");
     }
-    var lastIndex = size - 1;
-    var removed = values[lastIndex];
-    removeAt(lastIndex);
+    var entryIndex = entryCount - 1;
+    while (values[entryIndex] == null) {
+      entryIndex--;
+    }
+    var removed = values[entryIndex];
+    unlink(findSlot(removed, hashes[entryIndex]));
+    // reclaim the tail when the popped entry was the last appended one
+    while (entryCount > 0 && values[entryCount - 1] == null) {
+      entryCount--;
+    }
     return removed;
   }
 
   public void clear() {
     checkOwner();
-    Arrays.fill(hashes, 0, size, 0L);
-    Arrays.fill(values, 0, size, null);
+    Arrays.fill(hashes, 0, entryCount, 0L);
+    Arrays.fill(values, 0, entryCount, null);
     Arrays.fill(table, EMPTY);
     size = 0;
+    entryCount = 0;
     usedSlots = 0;
+    modVersion++;
   }
 
   public PySet<E> copy() {
@@ -217,10 +296,11 @@ public final class PySet<E> {
     var copy = new PySet<E>(
         Math.max(DEFAULT_ENTRY_CAPACITY, values.length),
         table.length);
-    System.arraycopy(this.hashes, 0, copy.hashes, 0, this.size);
-    System.arraycopy(this.values, 0, copy.values, 0, this.size);
+    System.arraycopy(this.hashes, 0, copy.hashes, 0, this.entryCount);
+    System.arraycopy(this.values, 0, copy.values, 0, this.entryCount);
     System.arraycopy(this.table, 0, copy.table, 0, this.table.length);
     copy.size = this.size;
+    copy.entryCount = this.entryCount;
     copy.usedSlots = this.usedSlots;
     return copy;
   }
@@ -229,8 +309,11 @@ public final class PySet<E> {
     Objects.requireNonNull(other, "other");
     checkOwner();
     other.checkOwner();
-    for (var i = 0; i < other.size; i++) {
-      add(other.values[i]);
+    for (var i = 0; i < other.entryCount; i++) {
+      var value = other.values[i];
+      if (value != null) {
+        add(value);
+      }
     }
     return this;
   }
@@ -246,14 +329,14 @@ public final class PySet<E> {
       clear();
       return this;
     }
-    var i = 0;
-    while (i < size) {
-      var candidate = values[i];
-      var hash = hashes[i];
-      if (other.findEntryIndex(candidate, hash) >= 0) {
-        i++;
-      } else {
-        removeAt(i);
+    for (var i = 0; i < this.entryCount; i++) {
+      var candidate = this.values[i];
+      if (candidate == null) {
+        continue;
+      }
+      var hash = this.hashes[i];
+      if (!other.containsValue(candidate, hash)) {
+        unlink(findSlot(candidate, hash));
       }
     }
     return this;
@@ -267,14 +350,15 @@ public final class PySet<E> {
       clear();
       return this;
     }
-    // Snapshot initial size in case `other` aliases or shares backing data
-    var otherSize = other.size;
-    for (var i = 0; i < otherSize; i++) {
+    for (var i = 0; i < other.entryCount; i++) {
       var candidate = other.values[i];
+      if (candidate == null) {
+        continue;
+      }
       var hash = other.hashes[i];
-      var existing = findEntryIndex(candidate, hash);
-      if (existing >= 0) {
-        removeAt(existing);
+      var slot = findSlot(candidate, hash);
+      if (slot >= 0) {
+        unlink(slot);
       } else {
         add(candidate);
       }
@@ -290,54 +374,162 @@ public final class PySet<E> {
       clear();
       return this;
     }
-    for (var i = 0; i < other.size; i++) {
-      discard(other.values[i]);
+    for (var i = 0; i < other.entryCount; i++) {
+      var value = other.values[i];
+      if (value != null) {
+        discard(value);
+      }
     }
     return this;
   }
 
-  private void removeAt(int entryIndex) {
-    var targetEncoded = entryIndex + 1;
+  // -- iteration support for PyIterator.SetIterator (same thread by construction)
 
-    // 1. Mark the slot pointing to entryIndex as DELETED and shift higher indices down by 1
-    for (var slot = 0; slot < table.length; slot++) {
-      var raw = table[slot];
-      if (raw == targetEncoded) {
-        table[slot] = DELETED;
-      } else if (raw > targetEncoded) {
-        table[slot] = raw - 1;
-      }
-    }
-
-    // 2. Shift packed hashes and values left to preserve insertion order
-    var moved = size - entryIndex - 1;
-    if (moved > 0) {
-      System.arraycopy(hashes, entryIndex + 1, hashes, entryIndex, moved);
-      System.arraycopy(values, entryIndex + 1, values, entryIndex, moved);
-    }
-
-    size--;
-    hashes[size] = 0L;
-    values[size] = null;
+  public int entryCount() {
+    checkOwner();
+    return entryCount;
   }
 
-
-  /** True when the insertion-order position currently holds a live entry. */
+  /** True when the entry position currently holds a live entry. */
   public boolean isLive(int entryIndex) {
     checkOwner();
-    Objects.checkIndex(entryIndex, size);
+    Objects.checkIndex(entryIndex, entryCount);
     return values[entryIndex] != null;
   }
 
-  /// Returns a live value at an insertion-order position, or null for a deleted position.
-  public E valueAt(int entryIndex) {
+  public E rawValueAt(int entryIndex) {
     checkOwner();
-    Objects.checkIndex(entryIndex, size);
+    Objects.checkIndex(entryIndex, entryCount);
     return values[entryIndex];
   }
 
+  public long version() {
+    return modVersion;
+  }
 
-  private int findEntryIndex(Object target, long hash) {
+  /// Returns the value at an entry position, or null for a deleted position.
+  public E valueAt(int entryIndex) {
+    checkOwner();
+    Objects.checkIndex(entryIndex, entryCount);
+    return values[entryIndex]; // null for a deleted position
+  }
+
+
+  // Java API
+
+  @Override
+  public boolean equals(Object obj) {
+    checkOwner();
+    if (!(obj instanceof PySet<?> set)) {
+      return false;
+    }
+    set.checkOwner();
+    if (set.size != size) {
+      return false;
+    }
+    for (var i = 0; i < entryCount; i++) {
+      var value = values[i];
+      if (value != null && set.findSlot(value, hashes[i]) < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @Override
+  public int hashCode() {
+    checkOwner();
+    var h = 0;
+    for (var i = 0; i < entryCount; i++) {
+      var value = values[i];
+      if (value != null) {
+        h += Long.hashCode(HashingIntrinsics.$hash$(value));
+      }
+    }
+    return h;
+  }
+
+  @Override
+  public String toString() {
+    checkOwner();
+    var builder = new StringBuilder().append("PySet{");
+    var separator = "";
+    for (var i = 0; i < entryCount; i++) {
+      var value = values[i];
+      if (value == null) {
+        continue;
+      }
+      builder.append(separator);
+      builder.append(value);
+      separator = ", ";
+    }
+    builder.append('}');
+    return builder.toString();
+  }
+
+  public Set<E> asJavaSet() {
+    return new AbstractSet<>() {
+      @Override
+      public int size() {
+        return size;
+      }
+
+      @Override
+      public Iterator<E> iterator() {
+        checkOwner();
+        var expectedVersion = modVersion;
+        return new Iterator<>() {
+          private int cursor = advance(0);
+
+          private int advance(int cursor) {
+            for (;cursor < entryCount; cursor++) {
+              var value = values[cursor];
+              if (value != null) {
+                return cursor;
+              }
+            }
+            return entryCount;
+          }
+
+          private void checkConcurrentModification() {
+            if (modVersion != expectedVersion) {
+              throw new ConcurrentModificationException();
+            }
+          }
+
+          @Override
+          public boolean hasNext() {
+            checkOwner();
+            return cursor < entryCount;
+          }
+
+          @Override
+          public E next() {
+            checkOwner();
+            checkConcurrentModification();
+            var cursor = this.cursor;
+            if (cursor == entryCount) {
+              throw new NoSuchElementException();
+            }
+            var element = values[cursor];
+            this.cursor = advance(cursor + 1);
+            return element;
+          }
+        };
+      }
+    };
+  }
+
+
+
+  // -- helpers
+
+  private boolean containsValue(Object candidate, long hash) {
+    return findSlot(candidate, hash) >= 0;
+  }
+
+  /// Returns the table slot holding `target`, or -1 when absent.
+  private int findSlot(Object target, long hash) {
     var mask = table.length - 1;
     var slot = ((int) hash) & mask;
     var perturb = hash >>> 5L;
@@ -350,7 +542,7 @@ public final class PySet<E> {
       if (raw != DELETED) {
         int entryIndex = raw - 1;
         if (hashes[entryIndex] == hash && ComparisonIntrinsics.$sameOrEq$(values[entryIndex], target)) {
-          return entryIndex;
+          return slot;
         }
       }
       slot = ((int) (slot * 5 + 1 + perturb)) & mask;
@@ -358,16 +550,28 @@ public final class PySet<E> {
     }
   }
 
+  /// Marks the entry held by `slot` as deleted; the entry position becomes a null hole
+  /// compacted away by the next table resize.
+  private void unlink(int slot) {
+    var entryIndex = table[slot] - 1;
+    table[slot] = DELETED;
+    hashes[entryIndex] = 0L;
+    values[entryIndex] = null;
+    size--;
+    modVersion++;
+  }
+
   private void insertIntoTable(long hash, int entryIndex) {
     var mask = table.length - 1;
     var slot = ((int) hash) & mask;
     var perturb = hash >>> 5;
-
     while (true) {
       var raw = table[slot];
       if (raw == EMPTY || raw == DELETED) {
+        if (raw == EMPTY) {
+          usedSlots++;  // reusing a tombstone keeps the used slot count unchanged
+        }
         table[slot] = entryIndex + 1;
-        usedSlots++;
         return;
       }
       slot = ((int)(slot * 5 + 1 + perturb)) & mask;
@@ -385,9 +589,24 @@ public final class PySet<E> {
   }
 
   private void resizeTable(int newCapacity) {
+    // Rebuild the probe table and compact the deleted positions out of the parallel arrays
+    var nextHashes = new long[hashes.length];
+    @SuppressWarnings("unchecked")
+    var nextValues = (E[]) new Object[values.length];
+    var nextHighWater = 0;
+    for (var i = 0; i < entryCount; i++) {
+      if (values[i] != null) {
+        nextHashes[nextHighWater] = hashes[i];
+        nextValues[nextHighWater] = values[i];
+        nextHighWater++;
+      }
+    }
+    hashes = nextHashes;
+    values = nextValues;
+    entryCount = nextHighWater;  // equals size
     table = new int[newCapacity];
     usedSlots = 0;
-    for (int i = 0; i < size; i++) {
+    for (var i = 0; i < entryCount; i++) {
       insertIntoTable(hashes[i], i);
     }
   }
@@ -402,12 +621,9 @@ public final class PySet<E> {
     return cap;
   }
 
-
-  // -- helpers
-
   private void checkOwner() {
     if (Thread.currentThread() != owner) {
-      throw new PyRuntimeError( "PyDict is not owned by the current thread");
+      throw new PyRuntimeError( "PySet is not owned by the current thread");
     }
   }
 }

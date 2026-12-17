@@ -9,6 +9,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -233,6 +234,7 @@ public final class StringIntrinsics {
       case PyList<?> list -> { return listRepr(list); }
       case PyDict<?,?> dict -> { return dictRepr(dict); }
       case PyDictView view -> { return dictViewRepr(view); }
+      case PySet<?> set -> { return setRepr(set); }
       case PyFunction f -> { return functionRepr(f); }
       case PyRange r -> { return rangeRepr(r); }
       case PySlice s -> { return s.toString(); }
@@ -251,6 +253,7 @@ public final class StringIntrinsics {
       case PyList<?> list -> { return listRepr(list); }
       case PyDict<?,?> dict -> { return dictRepr(dict); }
       case PyDictView view -> { return dictViewRepr(view); }
+      case PySet<?> set -> { return setRepr(set); }
       case Boolean b -> { return b ? "True" : "False"; }
       case Long l -> { return Long.toString(l); }
       case BigInteger b -> { return intString(b); }
@@ -498,6 +501,34 @@ public final class StringIntrinsics {
       return builder.append('}').toString();
     } finally {
       leaveRepr(dict);
+    }
+  }
+
+  private static String setRepr(PySet<?> set) {
+    if (!enterRepr(set)) {
+      return "set(...)";
+    }
+    try {
+      if (set.size() == 0) {
+        return "set()";
+      }
+      var builder = new StringBuilder();
+      builder.append('{');
+      var first = true;
+      for(var i = 0; i < set.entryCount(); i++) {
+        var value = set.valueAt(i);
+        if (value == null) {
+          continue;
+        }
+        if (!first) {
+          builder.append(", ");
+        }
+        first = false;
+        builder.append($repr$(value));
+      }
+      return builder.append('}').toString();
+    } finally {
+      leaveRepr(set);
     }
   }
 

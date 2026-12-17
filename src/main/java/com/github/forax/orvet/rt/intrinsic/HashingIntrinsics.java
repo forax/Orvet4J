@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -48,6 +49,7 @@ public final class HashingIntrinsics {
       case PyTuple tuple -> { return hashTuple(tuple); }
       case PyList<?> _ -> throw unhashable("list");
       case PyDict<?,?> _ -> throw unhashable("dict");
+      case PySet<?> _ -> throw unhashable("set");
       case PyDictView view -> {
         return switch (view.kind()) {
           case KEYS -> throw unhashable("dict_keys");

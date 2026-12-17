@@ -8,6 +8,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -76,8 +77,8 @@ public final class IntrinsicSupport {
   public static boolean isCanonical(Object v) {
     return v instanceof Long || v instanceof BigInteger || v instanceof Boolean || v instanceof Double
         || v instanceof String || v instanceof PyNone || v instanceof PyTuple || v instanceof PyList<?>
-        || v instanceof PyDict<?, ?> || v instanceof PyDictView || v instanceof PyFunction
-        || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
+        || v instanceof PyDict<?, ?> || v instanceof PyDictView || v instanceof PySet<?>
+        || v instanceof PyFunction || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
         || v instanceof PyForeignObject;
   }
 

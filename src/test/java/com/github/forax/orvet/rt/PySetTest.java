@@ -4,17 +4,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ConcurrentModificationException;
 import java.util.concurrent.Executors;
 
+import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 import org.junit.jupiter.api.Test;
 
 public final class PySetTest {
 
   private static <E> List<E> elementsInInsertionOrder(PySet<E> set) {
     var list = new ArrayList<E>(set.size());
-    for (int i = 0; i < set.size(); i++) {
-      list.add(set.valueAt(i));
+    for(var i = 0; i < set.entryCount(); i++) {
+      var value = set.valueAt(i);
+      if (value == null) {
+        continue;
+      }
+      list.add(value);
     }
     return list;
   }
@@ -245,5 +253,169 @@ public final class PySetTest {
     var result = left.sub(right);
 
     assertEquals(List.of("first", "second", "third"), elementsInInsertionOrder(result));
+  }
+
+  @Test
+  public void equalsAndHashCodeAreContentBased() {
+    var a = PySet.of("a", "b");
+    var b = PySet.of("b", "a");
+    assertEquals(a, b);
+    assertEquals(a.hashCode(), b.hashCode());
+    assertNotEquals(a, PySet.of("a", "c"));
+    assertNotEquals(a, "not a set");
+    assertEquals(a, a.copy());
+
+    // numeric equality across boxed types, like CPython {1} == {1.0}
+    var longs = PySet.of(1L, 2L);
+    var doubles = new PySet<Object>();
+    doubles.add(1.0);
+    doubles.add(2.0);
+    assertEquals(longs, doubles);
+    assertEquals(longs.hashCode(), doubles.hashCode());
+  }
+
+  @Test
+  public void removeMissingThrowsPyKeyErrorWithReprMessage() {
+    var numbers = PySet.of(1L);
+    var numberThrown = assertThrows(PyKeyError.class, () -> numbers.remove(2L));
+    assertEquals("2", numberThrown.getMessage());
+
+    var strings = PySet.of("a");
+    var stringThrown = assertThrows(PyKeyError.class, () -> strings.remove("b"));
+    assertEquals("'b'", stringThrown.getMessage());
+  }
+
+  @Test
+  public void popEmptySetThrowsPyKeyError() {
+    var thrown = assertThrows(PyKeyError.class, () -> new PySet<String>().pop());
+    assertEquals("'pop from an empty set'", thrown.getMessage());
+  }
+
+  @Test
+  public void javaIteratorDetectsMutationDuringIteration() {
+    var set = PySet.of("a", "b", "c");
+    var javaSet = set.asJavaSet();
+    var iterator = javaSet.iterator();
+    assertTrue(iterator.hasNext());
+    assertEquals("a", iterator.next());
+    set.add("d");
+    assertThrows(ConcurrentModificationException.class, iterator::next);
+  }
+
+  @Test
+  public void pythonIteratorRaisesRuntimeErrorOnMutationDuringIteration() {
+    var set = PySet.of("a", "b", "c");
+    var iterator = new PyIterator.SetIterator(set);
+    assertEquals("a", iterator.next());
+    set.add("d");
+    var thrown = assertThrows(PyRuntimeError.class, iterator::next);
+    assertEquals("Set changed size during iteration", thrown.getMessage());
+  }
+
+  @Test
+  public void pythonIteratorSkipsDeletedPositions() {
+    var set = PySet.of("a", "b", "c");
+    set.discard("a");
+    var iterator = new PyIterator.SetIterator(set);
+    assertEquals("b", iterator.next());
+    assertEquals("c", iterator.next());
+    assertNull(iterator.next());
+  }
+
+  @Test
+  public void subsetSupersetAndDisjointChecks() {
+    var small = PySet.of(1L, 2L);
+    var big = PySet.of(1L, 2L, 3L);
+
+    assertTrue(small.issubset(big));
+    assertFalse(big.issubset(small));
+    assertTrue(big.issuperset(small));
+    assertFalse(small.issuperset(big));
+    assertTrue(small.issubset(PySet.of(1L, 2L)));
+    assertTrue(new PySet<String>().issubset(big));
+
+    assertTrue(PySet.of(1L).isdisjoint(PySet.of(2L)));
+    assertFalse(PySet.of(1L).isdisjoint(PySet.of(1L)));
+    assertTrue(new PySet<String>().isdisjoint(PySet.of("a")));
+  }
+
+  @Test
+  public void removalIsLazyAndKeepsInsertionOrder() {
+    var set = new PySet<Long>();
+    for (var i = 0L; i < 5L; i++) {
+      set.add(i);
+    }
+    // removing an element leaves a null hole in the entry arrays
+    assertTrue(set.discard(0L));
+    assertEquals(4, set.size());
+    assertNull(set.valueAt(0));
+    assertNotNull(set.valueAt(1));
+    assertEquals(5, set.entryCount());
+
+    // survivors keep their position, a re-added element is appended at the end
+    assertTrue(set.add(0L));
+    assertEquals(
+        List.of(1L, 2L, 3L, 4L, 0L),
+        elementsInInsertionOrder(set));
+    assertEquals(6, set.entryCount());
+
+    // crossing the table load threshold triggers a resize that compacts the holes away
+    for (var i = 5L; i < 12L; i++) {
+      set.add(i);
+    }
+    assertEquals(12, set.size());
+    assertEquals(12, set.entryCount());
+    assertNotNull(set.valueAt(0));
+    assertEquals(
+        List.of(1L, 2L, 3L, 4L, 0L, 5L, 6L, 7L, 8L, 9L, 10L, 11L),
+        elementsInInsertionOrder(set));
+  }
+
+  @Test
+  public void removingAllElementsThenReusingWorks() {
+    var set = new PySet<Long>();
+    for (var i = 0L; i < 1_000L; i++) {
+      set.add(i);
+    }
+    for (var i = 0L; i < 1_000L; i++) {
+      assertTrue(set.discard(i));
+    }
+    assertEquals(0, set.size());
+    assertTrue(set.add(1_000L));
+    assertEquals(List.of(1_000L), elementsInInsertionOrder(set));
+    assertFalse(set.contains(999L));
+    assertTrue(set.contains(1_000L));
+  }
+
+  @Test
+  public void toStringFollowsHouseStyle() {
+    assertEquals("PySet{}", new PySet<String>().toString());
+    assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
+  }
+
+  @Test
+  public void pythonReprMatchesCPython() {
+    assertEquals("set()", StringIntrinsics.$repr$(new PySet<Long>()));
+    assertEquals("{1, 2}", StringIntrinsics.$repr$(PySet.of(1L, 2L)));
+  }
+
+  @Test
+  public void sizeAndHashCodeCheckOwnerOnForeignThread() {
+    var local = PySet.of("a");
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      executor.execute(() -> {
+        assertThrows(PyRuntimeError.class, local::size);
+        assertThrows(PyRuntimeError.class, local::hashCode);
+        assertThrows(PyRuntimeError.class, local::toString);
+      });
+    }
+  }
+
+  @Test
+  public void nestedSetIsATypeErrorLikeCPython() {
+    var inner = PySet.of(1L);
+    var outer = new PySet<Object>();
+    var thrown = assertThrows(PyTypeError.class, () -> outer.add(inner));
+    assertEquals("unhashable type: 'set'", thrown.getMessage());
   }
 }
