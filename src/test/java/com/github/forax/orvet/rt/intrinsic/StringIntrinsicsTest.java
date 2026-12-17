@@ -4,6 +4,7 @@ import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -4103,5 +4104,16 @@ public final class StringIntrinsicsTest {
       assertEquals("attribute access in format fields is not supported yet",
           assertThrows(UnimplementedFeatureError.class, () -> format("{0.real}", 1L)).getMessage());
     }
+  }
+
+  @Test
+  public void frozenSetStringAndRepr() {
+    var empty = PyFrozenSet.of();
+    var frozen = PyFrozenSet.of(PySet.of(1L, 2L));
+
+    assertEquals("frozenset()", $str$(empty));
+    assertEquals("frozenset({1, 2})", $str$(frozen));
+    assertEquals("frozenset()", $repr$(empty));
+    assertEquals("frozenset({1, 2})", $repr$(frozen));
   }
 }

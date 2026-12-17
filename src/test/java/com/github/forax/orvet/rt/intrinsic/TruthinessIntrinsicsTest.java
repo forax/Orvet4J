@@ -1,9 +1,11 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyUnconvertibleError;
@@ -66,5 +68,22 @@ public final class TruthinessIntrinsicsTest {
   @Test
   public void slicesAreAlwaysTruthy() {
     assertTrue(truthy(PySlice.of(PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE)));
+  }
+
+  @Test
+  public void emptyAndNonEmptySetsHavePythonTruthiness() {
+    var emptySet = new PySet<>();
+    var nonEmptySet = PySet.of(1L);
+    var emptyFrozenSet = PyFrozenSet.of();
+    var nonEmptyFrozenSet = PyFrozenSet.of(PySet.of(1L));
+
+    for (var value : new Object[]{emptySet, emptyFrozenSet}) {
+      assertFalse(truthy(value));
+      assertTrue(TruthinessIntrinsics.$not$(value));
+    }
+    for (var value : new Object[]{nonEmptySet, nonEmptyFrozenSet}) {
+      assertTrue(truthy(value));
+      assertFalse(TruthinessIntrinsics.$not$(value));
+    }
   }
 }

@@ -1,9 +1,11 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyType;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyTypeError;
@@ -1337,6 +1339,54 @@ public final class DictIntrinsicsTest {
 
       assertThrows(NullPointerException.class, () -> _update_(null, dictOf()));
       assertThrows(NullPointerException.class, () -> _update_(dict, null));
+    }
+  }
+  @Nested
+  public final class SetAndFrozenSetKeys {
+    @Test
+    public void frozenSetCanBeUsedAsDictionaryKey() {
+      var dict = dictOf();
+      var key = PyFrozenSet.of(PySet.of(1L, 2L));
+
+      DictIntrinsics.$set$(dict, key, "value");
+
+      assertEquals("value", DictIntrinsics.$get$(dict, key));
+      assertEquals(1, dict.size());
+    }
+
+    @Test
+    public void equalFrozenSetFindsExistingDictionaryKey() {
+      var dict = dictOf();
+      var insertedKey = PyFrozenSet.of(PySet.of(1L, 2L));
+      var lookupKey = PyFrozenSet.of(PySet.of(2L, 1L));
+      DictIntrinsics.$set$(dict, insertedKey, "value");
+
+      assertEquals("value", DictIntrinsics.$get$(dict, lookupKey));
+      assertTrue(DictIntrinsics.$in$(dict, lookupKey));
+    }
+
+    @Test
+    public void mutableSetCannotBeUsedAsDictionaryKey() {
+      var dict = dictOf();
+      var key = PySet.of(1L, 2L);
+
+      assertThrows(PyTypeError.class, () -> DictIntrinsics.$set$(dict, key, "value"));
+      assertThrows(PyTypeError.class, () -> DictIntrinsics.$get$(dict, key));
+      assertEquals(0, dict.size());
+    }
+
+    @Test
+    public void fromKeysAcceptsMutableAndFrozenSetsAsIterables() {
+      var mutable = (PyDict<?, ?>) _fromkeys_(PyType.DICT, PySet.of(1L, 2L), "value");
+      var frozen = (PyDict<?, ?>) _fromkeys_(
+          PyType.DICT, PyFrozenSet.of(PySet.of(2L, 1L)), "value");
+
+      assertEquals(2, mutable.size());
+      assertEquals(2, frozen.size());
+      assertEquals("value", mutable.get(1L));
+      assertEquals("value", mutable.get(2L));
+      assertEquals("value", frozen.get(1L));
+      assertEquals("value", frozen.get(2L));
     }
   }
 }
