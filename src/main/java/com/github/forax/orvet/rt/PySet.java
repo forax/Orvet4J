@@ -430,20 +430,15 @@ public final class PySet<E> {
     return entryCount;
   }
 
-  /** True when the entry position currently holds a live entry. */
+  /// True when the entry position currently holds a live entry.
   public boolean isLive(int entryIndex) {
     checkOwner();
     Objects.checkIndex(entryIndex, entryCount);
     return values[entryIndex] != null;
   }
 
-  public E rawValueAt(int entryIndex) {
+  public long layoutVersion() {
     checkOwner();
-    Objects.checkIndex(entryIndex, entryCount);
-    return values[entryIndex];
-  }
-
-  public long version() {
     return modVersion;
   }
 

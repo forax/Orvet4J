@@ -51,12 +51,12 @@ public sealed interface PyIterator {
 
     public SetIterator(PySet<?> set) {
       this.set = set;
-      this.version = set.version();
+      this.version = set.layoutVersion();  // do owner check
       super();
     }
 
     public Object next() {
-      if (version != set.version()) {
+      if (version != set.layoutVersion()) {
         throw new PyRuntimeError("Set changed size during iteration");
       }
       while (index < set.entryCount()) {
