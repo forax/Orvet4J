@@ -494,25 +494,30 @@ public final class PySetTest {
     }
 
     @Test
-    public void popReturnsTheMostRecentElementsAfterIand() {
+    public void popReturnsTheElementsInTableSlotOrderAfterIand() {
       var set = PySet.of(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
       set.iand(PySet.of(1L, 3L, 5L));
       assertEquals(List.of(1L, 3L, 5L), elementsInInsertionOrder(set));
-      assertEquals(5L, set.pop());
-      assertEquals(3L, set.pop());
+      // pop() removes the entry stored at the lowest probe-table slot, like CPython;
+      // the surviving elements 1, 3, 5 are stored at their own slots in increasing order
       assertEquals(1L, set.pop());
+      assertEquals(3L, set.pop());
+      assertEquals(5L, set.pop());
       assertEquals(0, set.size());
     }
 
     @Test
     public void popWorksWhenElementsCollideInTheTable() {
-      // multiples of 16 share their low bits, hence their first probe slot in a 16-slot table
+      // multiples of 16 share their low bits, hence their first probe slot; pop() removes the
+      // entry at the lowest probe-table slot, so the removal order interleaves the colliding
+      // elements exactly like CPython's set_pop does
       var set = new PySet<Long>();
       for (var i = 0L; i < 12L; i++) {
         set.add(i * 16);
       }
-      for (var i = 11L; i >= 0L; i--) {
-        assertEquals(i * 16, set.pop());
+      var expectedOrder = List.of(0L, 32L, 64L, 96L, 128L, 160L, 16L, 48L, 80L, 112L, 144L, 176L);
+      for (var expected : expectedOrder) {
+        assertEquals(expected, set.pop());
       }
       assertEquals(0, set.size());
     }

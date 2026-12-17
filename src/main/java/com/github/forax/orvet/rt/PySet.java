@@ -24,7 +24,7 @@ import java.util.Set;
 /// element count, so add/remove churn never grows the memory footprint without bound.
 ///
 /// Python does not specify a set iteration order; Orvet guarantees the insertion order and
-/// {@link #pop()} removes the most recently inserted element.
+/// {@link #pop()} removes the entry stored at the lowest probe-table slot.
 ///
 /// A PySet is confined to the thread that created it. Using it from another thread raises a Python RuntimeError.
 public final class PySet<E> {
@@ -266,20 +266,18 @@ public final class PySet<E> {
     return true;
   }
 
-  /// Python `pop()`: removes and returns the most recently inserted element,
-  /// raises KeyError on an empty set.
+  /// Python `pop()`: removes and returns the entry stored at the lowest probe-table slot, like
+  /// CPython's `set_pop` (an arbitrary element from the Python point of view), raises KeyError
+  /// on an empty set.
   public E pop() {
     checkOwner();
     if (size == 0) {
       throw new PyKeyError("'pop from an empty set'");
     }
-    var entryIndex = entryCount - 1;
-    while (values[entryIndex] == null) {
-      entryIndex--;
-    }
+    var entryIndex = firstLiveEntry();
     var removed = values[entryIndex];
     unlink(findSlotOfEntry(entryIndex));  // the entry is known to be live
-    // reclaim the tail when the popped entry was the last appended one
+    // reclaim the tail when the removed entry was one of the last appended ones
     while (entryCount > 0 && values[entryCount - 1] == null) {
       entryCount--;
     }
@@ -557,6 +555,18 @@ public final class PySet<E> {
       slot = ((int) (slot * 5 + 1 + perturb)) & mask;
       perturb >>>= 5;
     }
+  }
+
+  /// Returns the live entry stored at the lowest probe-table slot (the one `pop()` removes),
+  /// or -1 when the set is empty.
+  private int firstLiveEntry() {
+    for (var slot = 0; slot < table.length; slot++) {
+      var raw = table[slot];
+      if (raw != EMPTY && raw != DELETED) {
+        return raw - 1;
+      }
+    }
+    return -1;
   }
 
   /// Returns the table slot that points at the live entry `entryIndex`. Only compares entry

@@ -4,10 +4,12 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
@@ -32,6 +34,8 @@ public final class TruthinessIntrinsics {
       case PyList<?> list -> { return !list.isEmpty(); }
       case PyDict<?,?> dict -> { return !dict.isEmpty(); }
       case PyDictView view -> { return !view.isEmpty(); }
+      case PySet<?> set -> { return set.size() != 0; }
+      case PyFrozenSet<?> frozen -> { return frozen.size() != 0; }
       case PyRange range -> { return !RangeIntrinsics.$isEmpty$(range); }
       case PySlice _, PyFunction _, PyType _ -> { return true; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.truthy(foreign, foreign); }

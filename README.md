@@ -62,10 +62,10 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Assignment expressions | The walrus operator `name := value` |
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
-| Collections | Lists, dictionaries and tuples |
+| Collections | Lists, dictionaries, sets, frozensets and tuples |
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `range` and `slice` |
-| Iteration | Iteration over strings, lists, tuples, dictionaries and ranges |
+| Iteration | Iteration over strings, lists, tuples, dictionaries, sets and ranges |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 | Exceptions | `raise expr`, `assert`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |
 
@@ -73,7 +73,8 @@ Some implementation details are worth noting:
 
 - Integers use JVM `long` values when possible and promote to `BigInteger` when necessary.
 - Ranges have their own immutable runtime representation and support lazy iteration.
-- Lists and dictionaries are mutable; everything else is immutable.
+- Lists, sets and dictionaries are mutable; everything else is immutable.
+- Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
@@ -89,7 +90,6 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- Set operations and set literals.
 - List, dictionary and set comprehensions.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
@@ -103,9 +103,9 @@ Imports of Python modules are supported through the CPython foreign object integ
 
 The current implementation includes the following builtins:
 
-`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `hash`,
-`hex`, `id`, `int`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
-`slice`, `str`, `sum`, `tuple` and `type`.
+`abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `frozenset`, `hash`,
+`hex`, `id`, `int`, `iter`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
+`set`, `slice`, `sorted`, `str`, `sum`, `tuple` and `type`.
 
 
 ### Supported method calls
@@ -120,6 +120,11 @@ The following methods are supported:
   and `zfill`.
 - `list`: `append`, `clear`, `copy`, `count`, `extend`, `index`, `insert`, `pop`, `remove`,
   `reverse` and `sort`.
+- `set`: `add`, `clear`, `copy`, `difference`, `difference_update`, `discard`, `intersection`,
+  `intersection_update`, `isdisjoint`, `issubset`, `issuperset`, `pop`, `remove`,
+  `symmetric_difference`, `symmetric_difference_update`, `union`, `update` and `__contains__`.
+- `frozenset`: the non-mutating subset of the `set` methods (`copy`, `difference`, `intersection`,
+  `isdisjoint`, `issubset`, `issuperset`, `symmetric_difference`, `union` and `__contains__`).
 - `dict`: `clear`, `copy`, `fromkeys`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update` and `values`.
 - `tuple`: `count` and `index`.
 Methods not listed above, attribute reads on Orvet-native values, and attribute writes remain unsupported.

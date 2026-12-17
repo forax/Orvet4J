@@ -2,7 +2,9 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyForeignObject;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyTypeError;
@@ -92,6 +94,8 @@ public final class ArithmeticIntrinsics {
           default -> { return subGeneric(left, right); }
         }
       }
+      case PySet<?> l -> { return SetIntrinsics.difference(l, right); }
+      case PyFrozenSet<?> l -> { return SetIntrinsics.difference(l, right); }
       default -> { return subGeneric(left, right); }
     }
   }
@@ -233,6 +237,8 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("&", AND, left, right); }
         }
       }
+      case PySet<?> l -> { return SetIntrinsics.bitAnd(l, right); }
+      case PyFrozenSet<?> l -> { return SetIntrinsics.bitAnd(l, right); }
       default -> { return bitwiseGeneric("&", AND, left, right); }
     }
   }
@@ -246,6 +252,8 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("|", OR, left, right); }
         }
       }
+      case PySet<?> l -> { return SetIntrinsics.bitOr(l, right); }
+      case PyFrozenSet<?> l -> { return SetIntrinsics.bitOr(l, right); }
       default -> { return bitwiseGeneric("|", OR, left, right); }
     }
   }
@@ -259,6 +267,8 @@ public final class ArithmeticIntrinsics {
           default -> { return bitwiseGeneric("^", XOR, left, right); }
         }
       }
+      case PySet<?> l -> { return SetIntrinsics.bitXor(l, right); }
+      case PyFrozenSet<?> l -> { return SetIntrinsics.bitXor(l, right); }
       default -> { return bitwiseGeneric("^", XOR, left, right); }
     }
   }
@@ -322,6 +332,8 @@ public final class ArithmeticIntrinsics {
   @Intrinsic
   public static Object $isub$(Object left, Object right) {
     switch (left) {
+      case PySet<?> set -> { return SetIntrinsics.inPlaceDifference(set, right); }
+      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceDifference(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceSubtract(foreign, left, right); }
       default -> { return $sub$(left, right); }
     }
@@ -392,6 +404,8 @@ public final class ArithmeticIntrinsics {
   @Intrinsic
   public static Object $iand$(Object left, Object right) {
     switch (left) {
+      case PySet<?> set -> { return SetIntrinsics.inPlaceAnd(set, right); }
+      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceAnd(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceAnd(foreign, left, right); }
       default -> { return $bitAnd$(left, right); }
     }
@@ -400,6 +414,8 @@ public final class ArithmeticIntrinsics {
   @Intrinsic
   public static Object $ior$(Object left, Object right) {
     switch (left) {
+      case PySet<?> set -> { return SetIntrinsics.inPlaceOr(set, right); }
+      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceOr(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceOr(foreign, left, right); }
       default -> { return $bitOr$(left, right); }
     }
@@ -408,6 +424,8 @@ public final class ArithmeticIntrinsics {
   @Intrinsic
   public static Object $ixor$(Object left, Object right) {
     switch (left) {
+      case PySet<?> set -> { return SetIntrinsics.inPlaceXor(set, right); }
+      case PyFrozenSet<?> frozen -> { return SetIntrinsics.inPlaceXor(frozen, right); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.inplaceXor(foreign, left, right); }
       default -> { return $bitXor$(left, right); }
     }

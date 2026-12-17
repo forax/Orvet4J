@@ -4,6 +4,7 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -50,6 +51,7 @@ public final class TypeIntrinsics {
         };
       }
       case PySet<?> _ -> { return PyType.SET; }
+      case PyFrozenSet<?> _ -> { return PyType.FROZENSET; }
       case PyRange _ -> { return PyType.RANGE; }
       case PySlice _ -> { return PyType.SLICE; }
       case PyType _ -> { return PyType.TYPE; }

@@ -36,8 +36,8 @@ public final class ConformanceTestIT {
   /// Tests that are known to fail, keyed by their path relative to the conformance
   /// directory (the same name may exist in several folders, e.g. `lexer.py`).
   private static final Set<String> WELL_KNOWN_FAILURES = Set.of(
-      "micropython/basics/dict_update.py", "micropython/basics/dict_iterator.py",
-      "micropython/basics/dict_specialmeth.py", "micropython/float/float_format_ints_doubleprec.py",
+      "micropython/basics/dict_update.py", "micropython/basics/dict_specialmeth.py",
+      "micropython/float/float_format_ints_doubleprec.py",
       "micropython/basics/exception1.py", "micropython/basics/sys_exit.py",
       "micropython/basics/errno1.py", "micropython/basics/int_bytes_intbig.py",
       "micropython/float/math_fun_int.py", "micropython/basics/exceptpoly2.py",

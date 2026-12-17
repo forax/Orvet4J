@@ -79,6 +79,7 @@ final class Builtins {
           variadic("tuple"),
           variadic("list"),
           variadic("set"),
+          variadic("frozenset"),
           fixedWithDefaults("dict", PyFunction.VARARGS | PyFunction.KWARGS, 0, 0, EMPTY),
           variadicAndKeywordRest("dict_keys"),
           variadicAndKeywordRest("dict_values"),
@@ -152,6 +153,8 @@ final class Builtins {
           specialized("repr", CLINIC_FIXED, StringIntrinsics.class, String.class, "object"),
           fixedWithDefaults("round", CLINIC_FIXED, 0, 2, new Object[] { PyNone.INSTANCE }, "number", "ndigits"),
           fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
+          variadic("iter"),
+          variadic("sorted"),
 
           // -- Not yet implemented --
 
@@ -160,10 +163,8 @@ final class Builtins {
           variadic("anext"),
           variadic("enumerate"),
           variadic("filter"),
-          variadic("iter"),
           variadic("map"),
           variadic("next"),
-          variadic("sorted"),
           variadic("reversed"),
           variadic("zip"),
 
@@ -171,7 +172,6 @@ final class Builtins {
           variadic("bytearray"),
           variadic("bytes"),
           variadic("complex"),
-          variadic("frozenset"),
           variadic("frozendict"),  // 3.15
           variadic("memoryview"),
           variadic("object"),
@@ -640,7 +640,32 @@ final class Builtins {
 
   @SuppressWarnings("unused")
   public static Object _set_(Object... a) {
-    return PySet.of(a);
+    requireCount("set", a.length, 0, 1);
+    if (a.length == 0) {
+      return new PySet<>();
+    }
+    var result = new PySet<>();
+    var it = IteratorIntrinsics.$iterator$(a[0]);
+    Object item;
+    while ((item = IteratorIntrinsics.$next$(it)) != null) {
+      result.add(item);
+    }
+    return result;
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _frozenset_(Object... a) {
+    requireCount("frozenset", a.length, 0, 1);
+    if (a.length == 0) {
+      return PyFrozenSet.of();
+    }
+    var result = new PySet<>();
+    var it = IteratorIntrinsics.$iterator$(a[0]);
+    Object item;
+    while ((item = IteratorIntrinsics.$next$(it)) != null) {
+      result.add(item);
+    }
+    return PyFrozenSet.of(result);
   }
 
   @SuppressWarnings("unused")
@@ -665,6 +690,39 @@ final class Builtins {
     while ((item = IteratorIntrinsics.$next$(it)) != null) {
       result.append(item);
     }
+    return result;
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _iter_(Object... args) {
+    requireCount("iter", args.length, 1, 2);
+    if (args.length == 2) {
+      throw new UnimplementedFeatureError("builtin 'iter' with a sentinel not yet implemented");
+    }
+    if (args[0] instanceof PyIterator iterator) {
+      return iterator;
+    }
+    return IteratorIntrinsics.$iterator$(args[0]);
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _sorted_(Object... args) {
+    requireCount("sorted", args.length, 1, 1);
+    var result = new PyList<>();
+    var it = IteratorIntrinsics.$iterator$(args[0]);
+    Object item;
+    while ((item = IteratorIntrinsics.$next$(it)) != null) {
+      result.append(item);
+    }
+    result.sort((left, right) -> {
+      if (ComparisonIntrinsics.$lt$(left, right)) {
+        return -1;
+      }
+      if (ComparisonIntrinsics.$lt$(right, left)) {
+        return 1;
+      }
+      return 0;
+    });
     return result;
   }
 

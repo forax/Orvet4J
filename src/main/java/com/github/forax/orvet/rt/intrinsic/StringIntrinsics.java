@@ -5,6 +5,7 @@ import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
+import com.github.forax.orvet.rt.PyFrozenSet;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -235,6 +236,7 @@ public final class StringIntrinsics {
       case PyDict<?,?> dict -> { return dictRepr(dict); }
       case PyDictView view -> { return dictViewRepr(view); }
       case PySet<?> set -> { return setRepr(set); }
+      case PyFrozenSet<?> frozen -> { return frozenRepr(frozen); }
       case PyFunction f -> { return functionRepr(f); }
       case PyRange r -> { return rangeRepr(r); }
       case PySlice s -> { return s.toString(); }
@@ -254,6 +256,7 @@ public final class StringIntrinsics {
       case PyDict<?,?> dict -> { return dictRepr(dict); }
       case PyDictView view -> { return dictViewRepr(view); }
       case PySet<?> set -> { return setRepr(set); }
+      case PyFrozenSet<?> frozen -> { return frozenRepr(frozen); }
       case Boolean b -> { return b ? "True" : "False"; }
       case Long l -> { return Long.toString(l); }
       case BigInteger b -> { return intString(b); }
@@ -529,6 +532,34 @@ public final class StringIntrinsics {
       return builder.append('}').toString();
     } finally {
       leaveRepr(set);
+    }
+  }
+
+  private static String frozenRepr(PyFrozenSet<?> frozen) {
+    if (!enterRepr(frozen)) {
+      return "frozenset(...)";
+    }
+    try {
+      var delegate = frozen.delegate();
+      if (delegate.size() == 0) {
+        return "frozenset()";
+      }
+      var builder = new StringBuilder("frozenset({");
+      var first = true;
+      for(var i = 0; i < delegate.entryCount(); i++) {
+        var value = delegate.valueAt(i);
+        if (value == null) {
+          continue;
+        }
+        if (!first) {
+          builder.append(", ");
+        }
+        first = false;
+        builder.append($repr$(value));
+      }
+      return builder.append("})").toString();
+    } finally {
+      leaveRepr(frozen);
     }
   }
 
