@@ -19,7 +19,9 @@ import java.util.Set;
 /// Elements are stored in insertion order in parallel arrays (hashes/values) indexed by an
 /// open-addressing probe table using the same `slot = slot * 5 + 1 + perturb` scheme as CPython.
 /// Removals are lazy: the table slot becomes a tombstone and the entry value becomes null, and
-/// only a table resize compacts the arrays, so removal is O(1) on average.
+/// only a rebuild compacts the arrays, so removal is O(1) on average. A rebuild is triggered when
+/// the entry arrays are full or when tombstones crowd the table; it re-sizes both from the live
+/// element count, so add/remove churn never grows the memory footprint without bound.
 ///
 /// Python does not specify a set iteration order; Orvet guarantees the insertion order and
 /// {@link #pop()} removes the most recently inserted element.
@@ -37,7 +39,7 @@ public final class PySet<E> {
   private E[] values;
   private int size;      // number of live entries
 
-  // entries are only appended; a removed entry leaves a null hole that the next resize compacts
+  // entries are only appended; a removed entry leaves a null hole that the next rebuild compacts
   private int entryCount; // length of the used prefix of hashes/values (live + deleted)
   private long modVersion; // bumped by every structural change, guards the iterators
 
@@ -84,14 +86,18 @@ public final class PySet<E> {
   public boolean add(E element) {
     Objects.requireNonNull(element);
     checkOwner();
-    var hash = HashingIntrinsics.$hash$(element);
+    return addHashed(element, HashingIntrinsics.$hash$(element));
+  }
+
+  /// Same as [#add] for an element whose hash is already known.
+  private boolean addHashed(E element, long hash) {
     if (findSlot(element, hash) >= 0) {
       return false;
     }
-    ensureEntryCapacity(entryCount + 1);
-    // Keep load factor <= 2/3 across live entries and tombstones
-    if ((usedSlots + 1) * 3 >= table.length * 2) {
-      resizeTable(table.length << 1);
+    // Rebuild when the entry arrays are full, or to keep the load factor <= 2/3 across live
+    // entries and tombstones. The rebuild compacts the holes and sizes everything from `size`.
+    if (entryCount == values.length || (usedSlots + 1) * 3 >= table.length * 2) {
+      rebuild();
     }
     var entryIndex = entryCount++;
     hashes[entryIndex] = hash;
@@ -112,13 +118,13 @@ public final class PySet<E> {
     for (var i = 0; i < this.entryCount; i++) {
       var value = this.values[i];
       if (value != null) {
-        result.add(value);
+        result.addHashed(value, this.hashes[i]);
       }
     }
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
       if (value != null) {
-        result.add(value);
+        result.addHashed(value, other.hashes[i]);
       }
     }
     return result;
@@ -137,14 +143,14 @@ public final class PySet<E> {
       for (var i = 0; i < this.entryCount; i++) {
         var candidate = this.values[i];
         if (candidate != null && other.containsValue(candidate, this.hashes[i])) {
-          result.add(candidate);
+          result.addHashed(candidate, this.hashes[i]);
         }
       }
     } else {
       for (var i = 0; i < other.entryCount; i++) {
         var candidate = other.values[i];
         if (candidate != null && this.containsValue(candidate, other.hashes[i])) {
-          result.add(candidate);
+          result.addHashed(candidate, other.hashes[i]);
         }
       }
     }
@@ -162,13 +168,13 @@ public final class PySet<E> {
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
       if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
-        result.add(candidate);
+        result.addHashed(candidate, this.hashes[i]);
       }
     }
     for (var i = 0; i < other.entryCount; i++) {
       var candidate = other.values[i];
       if (candidate != null && !this.containsValue(candidate, other.hashes[i])) {
-        result.add(candidate);
+        result.addHashed(candidate, other.hashes[i]);
       }
     }
     return result;
@@ -184,7 +190,7 @@ public final class PySet<E> {
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
       if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
-        result.add(candidate);
+        result.addHashed(candidate, this.hashes[i]);
       }
     }
     return result;
@@ -272,7 +278,7 @@ public final class PySet<E> {
       entryIndex--;
     }
     var removed = values[entryIndex];
-    unlink(findSlot(removed, hashes[entryIndex]));
+    unlink(findSlotOfEntry(entryIndex));  // the entry is known to be live
     // reclaim the tail when the popped entry was the last appended one
     while (entryCount > 0 && values[entryCount - 1] == null) {
       entryCount--;
@@ -312,7 +318,7 @@ public final class PySet<E> {
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
       if (value != null) {
-        add(value);
+        addHashed(value, other.hashes[i]);
       }
     }
     return this;
@@ -336,7 +342,7 @@ public final class PySet<E> {
       }
       var hash = this.hashes[i];
       if (!other.containsValue(candidate, hash)) {
-        unlink(findSlot(candidate, hash));
+        unlink(findSlotOfEntry(i));
       }
     }
     return this;
@@ -360,7 +366,7 @@ public final class PySet<E> {
       if (slot >= 0) {
         unlink(slot);
       } else {
-        add(candidate);
+        addHashed(candidate, hash);
       }
     }
     return this;
@@ -377,7 +383,10 @@ public final class PySet<E> {
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
       if (value != null) {
-        discard(value);
+        var slot = findSlot(value, other.hashes[i]);
+        if (slot >= 0) {
+          unlink(slot);
+        }
       }
     }
     return this;
@@ -550,6 +559,21 @@ public final class PySet<E> {
     }
   }
 
+  /// Returns the table slot that points at the live entry `entryIndex`. Only compares entry
+  /// indices, so it never calls the user-defined `__hash__`/`__eq__` (the hash is in `hashes`).
+  private int findSlotOfEntry(int entryIndex) {
+    var target = entryIndex + 1;
+    var hash = hashes[entryIndex];
+    var mask = table.length - 1;
+    var slot = ((int) hash) & mask;
+    var perturb = hash >>> 5L;
+    while (table[slot] != target) {
+      slot = ((int) (slot * 5 + 1 + perturb)) & mask;
+      perturb >>>= 5;
+    }
+    return slot;
+  }
+
   /// Marks the entry held by `slot` as deleted; the entry position becomes a null hole
   /// compacted away by the next table resize.
   private void unlink(int slot) {
@@ -579,32 +603,29 @@ public final class PySet<E> {
     }
   }
 
-  private void ensureEntryCapacity(int required) {
-    if (required <= values.length) {
-      return;
-    }
-    var nextCapacity = values.length << 1;
-    hashes = Arrays.copyOf(hashes, nextCapacity);
-    values = Arrays.copyOf(values, nextCapacity);
-  }
-
-  private void resizeTable(int newCapacity) {
-    // Rebuild the probe table and compact the deleted positions out of the parallel arrays
-    var nextHashes = new long[hashes.length];
+  /// Rebuilds the parallel arrays and the probe table from the live entries.
+  ///
+  /// Deleted positions are compacted away, the entry capacity becomes twice the live count (at
+  /// least `DEFAULT_ENTRY_CAPACITY`) and the table is sized for that capacity. Both depend on
+  /// `size` only, so repeated add/remove cycles cannot make them grow without bound, and
+  /// there is always room for at least one more entry afterwards.
+  private void rebuild() {
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, size << 1);
+    var nextHashes = new long[entryCapacity];
     @SuppressWarnings("unchecked")
-    var nextValues = (E[]) new Object[values.length];
-    var nextHighWater = 0;
+    var nextValues = (E[]) new Object[entryCapacity];
+    var count = 0;
     for (var i = 0; i < entryCount; i++) {
       if (values[i] != null) {
-        nextHashes[nextHighWater] = hashes[i];
-        nextValues[nextHighWater] = values[i];
-        nextHighWater++;
+        nextHashes[count] = hashes[i];
+        nextValues[count] = values[i];
+        count++;
       }
     }
     hashes = nextHashes;
     values = nextValues;
-    entryCount = nextHighWater;  // equals size
-    table = new int[newCapacity];
+    entryCount = count;  // equals size
+    table = new int[tableCapacityFor(entryCapacity)];
     usedSlots = 0;
     for (var i = 0; i < entryCount; i++) {
       insertIntoTable(hashes[i], i);

@@ -7,6 +7,7 @@ import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
+import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple.PyTuple1;
 import com.github.forax.orvet.rt.PyTuple.PyTuple2;
@@ -191,6 +192,12 @@ public final class StringIntrinsicsTest {
     }
 
     @Test
+    public void strSet() {
+      assertEquals("set()", StringIntrinsics.$str$(new PySet<>()));
+      assertEquals("{1, 2}", StringIntrinsics.$str$(PySet.of(1L, 2L)));
+    }
+
+    @Test
     public void strOfStringsInsideContainersIsQuoted() {
       assertEquals("(\"it's\",)", $str$(new PyTuple1("it's")));
       assertEquals("['a\\nb']", $str$(new PyList<>("a\nb")));
@@ -359,6 +366,12 @@ public final class StringIntrinsicsTest {
       var outer = new PyDict<>();
       outer.put("inner", inner);
       assertEquals("{'inner': {'x': (1,)}}", $repr$(outer));
+    }
+
+    @Test
+    public void strSet() {
+      assertEquals("set()", StringIntrinsics.$repr$(new PySet<>()));
+      assertEquals("{1, 2}", StringIntrinsics.$repr$(PySet.of(1L, 2L)));
     }
 
     @Test

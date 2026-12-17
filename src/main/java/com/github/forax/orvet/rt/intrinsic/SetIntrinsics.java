@@ -8,18 +8,7 @@ public final class SetIntrinsics {
   }
 
   public static boolean equals(PySet<?> left, PySet<?> right) {
-    if (left == right) {
-      return true;
-    }
-    if (left.size() != right.size()) {
-      return false;
-    }
-    for (var i = 0; i < left.entryCount(); i++) {
-      var value = left.valueAt(i);
-      if (value != null && !right.contains(value)) {
-        return false;
-      }
-    }
-    return true;
+    // PySet.equals compares with the stored hashes, so __hash__ is not called again
+    return left == right || left.equals(right);
   }
 }

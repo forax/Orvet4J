@@ -10,7 +10,7 @@ import java.util.concurrent.Executors;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
-import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 public final class PySetTest {
@@ -26,7 +26,6 @@ public final class PySetTest {
     }
     return list;
   }
-
 
 
   @Test
@@ -267,7 +266,7 @@ public final class PySetTest {
 
     // numeric equality across boxed types, like CPython {1} == {1.0}
     var longs = PySet.of(1L, 2L);
-    var doubles = new PySet<Object>();
+    var doubles = new PySet<>();
     doubles.add(1.0);
     doubles.add(2.0);
     assertEquals(longs, doubles);
@@ -359,7 +358,7 @@ public final class PySetTest {
         elementsInInsertionOrder(set));
     assertEquals(6, set.entryCount());
 
-    // crossing the table load threshold triggers a resize that compacts the holes away
+    // filling the entry arrays triggers a rebuild that compacts the holes away
     for (var i = 5L; i < 12L; i++) {
       set.add(i);
     }
@@ -393,11 +392,7 @@ public final class PySetTest {
     assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
   }
 
-  @Test
-  public void pythonReprMatchesCPython() {
-    assertEquals("set()", StringIntrinsics.$repr$(new PySet<Long>()));
-    assertEquals("{1, 2}", StringIntrinsics.$repr$(PySet.of(1L, 2L)));
-  }
+
 
   @Test
   public void sizeAndHashCodeCheckOwnerOnForeignThread() {
@@ -414,8 +409,138 @@ public final class PySetTest {
   @Test
   public void nestedSetIsATypeErrorLikeCPython() {
     var inner = PySet.of(1L);
-    var outer = new PySet<Object>();
+    var outer = new PySet<>();
     var thrown = assertThrows(PyTypeError.class, () -> outer.add(inner));
     assertEquals("unhashable type: 'set'", thrown.getMessage());
+  }
+
+
+  @Nested
+  public final class PySetChurn {
+
+    @Test
+    public void addDiscardOfTheSameElementDoesNotGrowTheEntries() {
+      var set = new PySet<Long>();
+      for (var i = 0; i < 1_000_000; i++) {
+        set.add(7L);
+        set.discard(7L);
+      }
+      assertEquals(0, set.size());
+      // used to be 1_000_000: nothing was ever compacted because no table resize was triggered
+      assertTrue(set.entryCount() <= 16, "entryCount = " + set.entryCount());
+    }
+
+    @Test
+    public void addDiscardOfDistinctElementsDoesNotGrowTheEntries() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 1_000_000L; i++) {
+        set.add(i);
+        set.discard(i);
+      }
+      assertEquals(0, set.size());
+      assertTrue(set.entryCount() <= 16, "entryCount = " + set.entryCount());
+    }
+
+    @Test
+    public void slidingWindowKeepsTheEntriesProportionalToTheLiveSize() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 1_000_000L; i++) {
+        set.add(i);
+        if (i >= 10) {
+          set.remove(i - 10);
+        }
+      }
+      assertEquals(10, set.size());
+      assertTrue(set.entryCount() <= 32, "entryCount = " + set.entryCount());
+      for (var i = 999_990L; i < 1_000_000L; i++) {
+        assertTrue(set.contains(i));
+      }
+      assertFalse(set.contains(999_989L));
+    }
+
+    @Test
+    public void addPopChurnTerminatesAndStaysSmall() {
+      // pop() leaves tombstones in the table; they must be cleaned up before the table is full
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 1_000_000L; i++) {
+        set.add(i);
+        assertEquals(i, set.pop());
+      }
+      assertEquals(0, set.size());
+      assertTrue(set.entryCount() <= 16, "entryCount = " + set.entryCount());
+    }
+
+    @Test
+    public void rebuildKeepsInsertionOrderAndMembership() {
+      var set = new PySet<Long>();
+      var expected = new ArrayList<Long>();
+      for (var i = 0L; i < 100L; i++) {
+        set.add(i);
+        expected.add(i);
+      }
+      for (var i = 0L; i < 100L; i += 2L) {
+        set.discard(i);
+        expected.remove(i);
+      }
+      for (var i = 100L; i < 400L; i++) {  // forces several rebuilds over a holey array
+        set.add(i);
+        expected.add(i);
+      }
+      assertEquals(expected, elementsInInsertionOrder(set));
+      assertEquals(expected.size(), set.size());
+      for (var i = 0L; i < 400L; i++) {
+        assertEquals(expected.contains(i), set.contains(i), "element " + i);
+      }
+    }
+
+    @Test
+    public void popReturnsTheMostRecentElementsAfterIand() {
+      var set = PySet.of(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
+      set.iand(PySet.of(1L, 3L, 5L));
+      assertEquals(List.of(1L, 3L, 5L), elementsInInsertionOrder(set));
+      assertEquals(5L, set.pop());
+      assertEquals(3L, set.pop());
+      assertEquals(1L, set.pop());
+      assertEquals(0, set.size());
+    }
+
+    @Test
+    public void popWorksWhenElementsCollideInTheTable() {
+      // multiples of 16 share their low bits, hence their first probe slot in a 16-slot table
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 12L; i++) {
+        set.add(i * 16);
+      }
+      for (var i = 11L; i >= 0L; i--) {
+        assertEquals(i * 16, set.pop());
+      }
+      assertEquals(0, set.size());
+    }
+
+    @Test
+    public void inPlaceAndPureOperationsAgreeAcrossRebuilds() {
+      var a = new PySet<Long>();
+      var b = new PySet<Long>();
+      for (var i = 0L; i < 200L; i++) {
+        a.add(i);
+        b.add(i * 2);
+      }
+      var union = a.or(b);
+      var inter = a.and(b);
+      var xor = a.xor(b);
+      var diff = a.sub(b);
+
+      var ior = a.copy().ior(b);
+      var iand = a.copy().iand(b);
+      var ixor = a.copy().ixor(b);
+      var isub = a.copy().isub(b);
+
+      assertEquals(union, ior);
+      assertEquals(inter, iand);
+      assertEquals(xor, ixor);
+      assertEquals(diff, isub);
+      assertEquals(200 + 100, union.size());  // evens above 199 add 100 new elements
+      assertEquals(100, inter.size());
+    }
   }
 }
