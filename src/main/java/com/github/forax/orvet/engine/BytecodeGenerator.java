@@ -1,11 +1,13 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.Block;
+import com.github.forax.orvet.ast.ComprehensionLowering;
 import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.ast.Target;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
+import com.github.forax.orvet.engine.ScopeAnalyzer;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionAnalysis;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 import com.github.forax.orvet.rt.Dictionary;
@@ -97,6 +99,7 @@ public final class BytecodeGenerator {
   private static final Handle BSM_SPECIALIZE = bsm("bsmSpecialize", BSM_PREFIX + "Ljava/lang/Class;" + CALL_SITE);
   private static final Handle BSM_UNPACK = bsm("bsmUnpack", BSM_PREFIX + "[I" + CALL_SITE);
   private static final Handle BSM_DEF = bsm("bsmDef", BSM_PREFIX + "I" + CALL_SITE);
+  private static final Handle BSM_COMPREHENSION = bsm("bsmComprehension", BSM_PREFIX + "I" + CALL_SITE);
   private static final Handle BSM_CALL = bsm("bsmCall", BSM_PREFIX + "I[Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_METHOD_CALL = bsm("bsmMethodCall", BSM_PREFIX + "I[Ljava/lang/String;" + CALL_SITE);
   private static final Handle BSM_GET_GLOBAL = bsm("bsmGetGlobal", BSM_PREFIX + "Ljava/lang/String;" + CALL_SITE);
@@ -266,6 +269,70 @@ public final class BytecodeGenerator {
       return cw.toByteArray();
     } catch (MethodTooLargeException _) {
       throw new SemanticErrorException("method bytecode limit", def.line(), def.column());
+    }
+  }
+
+  /// (Object iterator, Object x captures) -> Object; the descriptor of the generated static
+  /// method, of the call site and of the bootstrap lookup of a comprehension.
+  private static MethodType comprehensionType(int captureCount) {
+    var types = new ArrayList<Class<?>>();
+    types.add(Object.class);  // the iterator over the outermost iterable
+    for (var i = 0; i < captureCount; i++) {
+      types.add(Object.class);
+    }
+    return MethodType.methodType(Object.class, types);
+  }
+
+  /// The name of the static method of a generated hidden comprehension class; shared with
+  /// the runtime that links the call site.
+  public static final String COMPREHENSION_METHOD_NAME = "comprehension";
+
+  /// The nominal name of every generated hidden comprehension class; hidden classes may share
+  /// one name as long as they are defined by the same package and loader.
+  private static final String COMPREHENSION_CLASS_NAME = GEN_PACKAGE + "Comprehension";
+
+  /// Generates the static method of a lowered comprehension: the iterator over the outermost
+  /// iterable is the first parameter, followed by the values of the free variables of the
+  /// comprehension, in `captureNames` order (the same order as the call site pushes them).
+  /// There is no `self` slot and no function object; the body always ends with the return
+  /// of the result local, so no trailing `None` return is emitted.
+  public static byte[] generateComprehension(FunctionScopeContext context, Dictionary dictionary,
+                                             Stmt.FunctionDef lowered, FunctionScope scope) {
+    var analysis = scope.analysis();
+    var captures = captureNames(lowered, analysis);
+    var parameterCount = 1 + captures.size();
+    if (parameterCount > MAX_PARAMETERS) {
+      throw new SemanticErrorException("comprehension '" + lowered.name() + "' has too many captured variables ("
+          + parameterCount + ", at most " + MAX_PARAMETERS + " are supported)", lowered.line(), lowered.column());
+    }
+
+    var cw = newClassWriter(COMPREHENSION_CLASS_NAME);
+    var descriptor = comprehensionType(captures.size()).toMethodDescriptorString();
+    var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, COMPREHENSION_METHOD_NAME, descriptor, null, null);
+    mv.visitCode();
+
+    var emitter = new Emitter(mv, context, dictionary, lowered, analysis.freeVariables(), scope.globals());
+    emitter.declare(ComprehensionLowering.ITERATOR);
+    for (var capture : captures) {
+      emitter.declare(capture);
+    }
+    for (var local : analysis.locals()) {
+      if (!emitter.slots.containsKey(local)) {
+        emitter.declare(local);
+      }
+    }
+
+    scope.childByDef().forEach(context::registerScope);
+
+    emitter.block(lowered.body());
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+    cw.visitEnd();
+
+    try {
+      return cw.toByteArray();
+    } catch (MethodTooLargeException _) {
+      throw new SemanticErrorException("method bytecode limit", lowered.line(), lowered.column());
     }
   }
 
@@ -608,6 +675,7 @@ public final class BytecodeGenerator {
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
         case Stmt.Global _ -> { }
+        case Stmt.Collect s -> collect(s);
         case Stmt.Assert s -> assertStmt(s);
         case Stmt.Raise s -> {
           expr(s.exception());
@@ -654,6 +722,30 @@ public final class BytecodeGenerator {
         }
         mv.visitMethodInsn(INVOKESTATIC, RT, "importModule", "(Ljava/lang/String;Ljava/lang/String;)" + O, false);
         storeName(item.boundName());
+      }
+    }
+
+    /// Appends one result to the result local of a lowered comprehension, with the same
+    /// paths as the displays: `$append$` for a list, `PySet.add` for a set and `PyDict.put`
+    /// for a dictionary, where the key is evaluated before the value.
+    private void collect(Stmt.Collect s) {
+      loadName(s.result());
+      switch (s.kind()) {
+        case LIST -> {
+          expr(s.value());
+          mv.visitMethodInsn(INVOKESTATIC, LIST, "$append$", "(L" + PY_LIST + ";" + O + ")V", false);
+        }
+        case SET -> {
+          expr(s.value());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_SET, "add", "(" + O + ")Z", false);
+          mv.visitInsn(POP);
+        }
+        case DICT -> {
+          expr(s.key().orElseThrow());
+          expr(s.value());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_DICT, "put", "(" + O + O + ")" + O, false);
+          mv.visitInsn(POP);
+        }
       }
     }
 
@@ -1001,6 +1093,37 @@ public final class BytecodeGenerator {
       storeName(def.name());
     }
 
+    /// A comprehension compiles to a call to a static method of a hidden class linked on
+    /// first execution: the iterator over the outermost iterable and the values of the free
+    /// variables of the comprehension are pushed, in `captureNames` order, then the
+    /// bootstrap generates the class from the already analyzed lowered function.
+    private void comprehension(Expr.Comprehension c) {
+      var lowered = c.lowered();
+      // a comprehension at module level is a top-level function; a comprehension nested in
+      // a function is a child scope, never resolve it here, it would build an unrelated tree
+      var scope = function == null ?
+          context.resolveScope(lowered) :
+          context.scopeOf(lowered);
+      if (function == null) {
+        // the lazy path runs no analysis at module level: the outermost iterable is
+        // evaluated here, where a named expression is forbidden (as CPython does)
+        ScopeAnalyzer.collectModuleIterableBindings(c);
+      }
+      var captures = captureNames(lowered, scope.analysis());
+      if (1 + captures.size() > MAX_PARAMETERS) {
+        throw semanticError("comprehension '" + lowered.name() + "' has too many captured variables ("
+            + (1 + captures.size()) + ", at most " + MAX_PARAMETERS + " are supported)", c.line(), c.column());
+      }
+      expr(c.firstIterable());
+      intrinsic(ITERATION, "$iterator$", UNARY);
+      for (var capture : captures) {
+        loadName(capture);
+      }
+      mv.visitInvokeDynamicInsn(COMPREHENSION_METHOD_NAME,
+          comprehensionType(captures.size()).toMethodDescriptorString(),
+          BSM_COMPREHENSION, dictionary.register(lowered));
+    }
+
     // ------------------------------------------------------------------ conditions
 
     /// Evaluate e as a condition and jump when its truthiness equals jumpIf.
@@ -1197,6 +1320,7 @@ public final class BytecodeGenerator {
         case Expr.TupleDisplay d -> tupleDisplay(d);
         case Expr.SetDisplay d -> setDisplay(d);
         case Expr.DictDisplay d -> dictDisplay(d);
+        case Expr.Comprehension c -> comprehension(c);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
       }
     }

@@ -48,6 +48,8 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.FactorContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Finally_blockContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.File_inputContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.For_stmtContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.For_if_clauseContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.For_if_clausesContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.FstringContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_conversionContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Fstring_format_specContext;
@@ -166,6 +168,7 @@ public final class ASTBuilder {
   private int loopDepth;
 
   private boolean namedAssignmentSeen;
+  private boolean comprehensionSeen;
   private boolean globalDeclarationSeen;
 
   private ASTBuilder(CharStream input) {
@@ -184,7 +187,7 @@ public final class ASTBuilder {
     var tree = parser.file_input();
     var builder = new ASTBuilder(input);
     var body = builder.fileInput(tree);
-    return new Script(body, builder.namedAssignmentSeen);
+    return new Script(body, builder.namedAssignmentSeen, builder.comprehensionSeen);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -619,22 +622,26 @@ public final class ASTBuilder {
     var savedInFunction = inFunction;
     var savedLoopDepth = loopDepth;
     var savedNamedAssignment = namedAssignmentSeen;
+    var savedComprehension = comprehensionSeen;
     var savedGlobalDeclaration = globalDeclarationSeen;
     inFunction = true;
     loopDepth = 0;  // a def resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
+    comprehensionSeen = false;  // and the comprehension seen
     globalDeclarationSeen = false;  // and the global declaration seen
     var body = block(one(raw, BlockContext.class));
     var hasNamedAssignment = namedAssignmentSeen;
+    var hasComprehension = comprehensionSeen;
     var hasGlobalDeclaration = globalDeclarationSeen;
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
+    comprehensionSeen = savedComprehension;
     globalDeclarationSeen = savedGlobalDeclaration;
 
     return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
         Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
-        hasNamedAssignment, hasGlobalDeclaration,
+        hasNamedAssignment, hasComprehension, hasGlobalDeclaration,
         body, line(ctx), column(ctx));
   }
 
@@ -1192,11 +1199,11 @@ public final class ASTBuilder {
       case GroupContext g -> group(g);
       case GenexpContext g -> throw unsupported("generator expression", g);
       case ListContext l -> new Expr.ListDisplay(starNamedExpressions(l), line(l), column(l));
-      case ListcompContext c -> throw unsupported("list comprehension", c);
+      case ListcompContext c -> listComp(c);
       case DictContext d -> dictDisplay(d);
       case SetContext s -> new Expr.SetDisplay(starNamedExpressions(s), line(s), column(s));
-      case DictcompContext c -> throw unsupported("dict comprehension", c);
-      case SetcompContext c -> throw unsupported("set comprehension", c);
+      case DictcompContext c -> dictComp(c);
+      case SetcompContext c -> setComp(c);
       case TerminalNode t -> switch (t.getText()) {
         case "True" -> new Expr.Literal(Boolean.TRUE, line(t), column(t));
         case "False" -> new Expr.Literal(Boolean.FALSE, line(t), column(t));
@@ -1388,5 +1395,59 @@ public final class ASTBuilder {
       }
     }
     return new Expr.DictDisplay(entries, line(ctx), column(ctx));
+  }
+
+  // -- comprehensions
+
+  /// `[element for target in iterable if filter ...]`; the element is a named expression, so a
+  /// walrus is parsed normally and rejected later by the scope analyzer.
+  private Expr listComp(ListcompContext ctx) {
+    var element = namedExpression(one(ctx, Named_expressionContext.class));
+    var clauses = forIfClauses(one(ctx, For_if_clausesContext.class));
+    comprehensionSeen = true;
+    return new Expr.ListComprehension(element, clauses,
+        ComprehensionLowering.list(element, clauses, line(ctx), column(ctx)), line(ctx), column(ctx));
+  }
+
+  /// `{element for target in iterable if filter ...}`.
+  private Expr setComp(SetcompContext ctx) {
+    var element = namedExpression(one(ctx, Named_expressionContext.class));
+    var clauses = forIfClauses(one(ctx, For_if_clausesContext.class));
+    comprehensionSeen = true;
+    return new Expr.SetComprehension(element, clauses,
+        ComprehensionLowering.set(element, clauses, line(ctx), column(ctx)), line(ctx), column(ctx));
+  }
+
+  /// `{key: value for target in iterable if filter ...}`; the pair comes from a `kvpair`.
+  private Expr dictComp(DictcompContext ctx) {
+    var kv = one(ctx, KvpairContext.class);
+    var expressions = all(kv, ExpressionContext.class);
+    var key = expression(expressions.get(0));
+    var value = expression(expressions.get(1));
+    var clauses = forIfClauses(one(ctx, For_if_clausesContext.class));
+    comprehensionSeen = true;
+    return new Expr.DictComprehension(key, value, clauses,
+        ComprehensionLowering.dict(key, value, clauses, line(ctx), column(ctx)), line(ctx), column(ctx));
+  }
+
+  private List<Expr.Comprehension.Clause> forIfClauses(For_if_clausesContext ctx) {
+    var clauses = new ArrayList<Expr.Comprehension.Clause>();
+    for (var clause : all(ctx, For_if_clauseContext.class)) {
+      clauses.add(forIfClause(clause));
+    }
+    return clauses;
+  }
+
+  /// One `for target in iterable if filter ...` clause; the first disjunction is the iterable
+  /// and the remaining ones are the filters.
+  private Expr.Comprehension.Clause forIfClause(For_if_clauseContext ctx) {
+    if (has(ctx, "async")) {
+      throw unsupported("async comprehension", ctx);
+    }
+    var target = starTargets(one(ctx, Star_targetsContext.class));
+    var disjunctions = all(ctx, DisjunctionContext.class);
+    var iterable = disjunction(disjunctions.getFirst());
+    var filters = disjunctions.stream().skip(1).map(this::disjunction).toList();
+    return new Expr.Comprehension.Clause(target, iterable, filters, line(ctx), column(ctx));
   }
 }

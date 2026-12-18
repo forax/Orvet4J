@@ -109,6 +109,16 @@ public final class RT {
     return FunctionSupport.DefCallSite.def(loader.context, loader.dictionary, type, astIndex);
   }
 
+  /// The bootstrap of a comprehension call site: the dictionary argument is the index of the
+  /// lowered function of the comprehension; on first execution the hidden class implementing
+  /// the loop is generated from the already analyzed function and linked, then the constant
+  /// call site is cached.
+  @SuppressWarnings("unused")
+  public static CallSite bsmComprehension(MethodHandles.Lookup lookup, String name, MethodType type, int astIndex) {
+    var loader = (RT.FunctionClassLoader) lookup.lookupClass().getClassLoader();
+    return FunctionSupport.ComprehensionCallSite.comprehension(lookup, loader.context, loader.dictionary, type, astIndex);
+  }
+
   @SuppressWarnings("unused")
   public static CallSite bsmCall(MethodHandles.Lookup lookup, String name, MethodType type, int positionalCount, String... keywordNames) {
     return FunctionSupport.FunctionCallSite.call(type, positionalCount, keywordNames);

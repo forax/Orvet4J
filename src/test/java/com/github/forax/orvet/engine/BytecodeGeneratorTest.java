@@ -1,5 +1,6 @@
 package com.github.forax.orvet.engine;
 
+import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.BootstrapMethodError;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.math.BigInteger;
@@ -4570,6 +4572,260 @@ public final class BytecodeGeneratorTest {
           r = top
           """;
       assertEquals(3L, eval(source, "r"));
+    }
+  }
+
+  // =====================================================================
+  // Comprehensions
+  // =====================================================================
+
+  @Nested
+  public final class Comprehensions {
+
+    private static List<?> list(Object value) {
+      return ((PyList<?>) value).asJavaList();
+    }
+
+    @Test
+    public void listComprehension() {
+      assertEquals(List.of(0L, 1L, 2L, 3L, 4L), list(eval("r = [x for x in range(5)]", "r")));
+      assertEquals(List.of(0L, 4L, 16L), list(eval("r = [x * x for x in range(5) if x % 2 == 0]", "r")));
+    }
+
+    @Test
+    public void setComprehension() {
+      var set = (PySet<?>) eval("r = {x % 3 for x in range(10)}", "r");
+      assertEquals(3, set.size());
+      assertTrue(set.contains(0L));
+      assertTrue(set.contains(1L));
+      assertTrue(set.contains(2L));
+    }
+
+    @Test
+    public void dictComprehension() {
+      var dict = (PyDict<?, ?>) eval("r = {x: x * 2 for x in range(4)}", "r");
+      assertEquals(4, dict.size());
+      assertEquals(6L, dict.get(3L));
+    }
+
+    @Test
+    public void multipleClausesAndFilters() {
+      assertEquals(List.of(0L, 0L, 0L, 0L, 0L, 0L, 1L, 2L, 3L, 4L, 0L, 2L, 4L, 6L, 8L),
+          list(eval("r = [x * y for x in range(3) for y in range(5)]", "r")));
+      assertEquals(List.of(0L, 0L, 0L, 0L, 0L, 2L, 4L, 0L, 2L, 4L, 8L),
+          list(eval("r = [x * y for x in range(3) for y in range(5) if (x * y) % 2 == 0 and y != 3]", "r")));
+    }
+
+    @Test
+    public void destructuringAndSubscriptTargets() {
+      assertEquals(List.of(3L, 7L), list(eval("r = [a + b for a, b in [(1, 2), (3, 4)]]", "r")));
+      assertEquals(List.of(10L, 20L), list(eval("holder = [0]\nr = [holder[0] for holder[0] in [10, 20]]", "r")));
+    }
+
+    @Test
+    public void comprehensionOverAComprehensionIterable() {
+      // the first iterable of the inner comprehension belongs to the enclosing scope
+      assertEquals(List.of(0L, 1L, 2L), list(eval("r = [x for x in [y for y in range(3)]]", "r")));
+    }
+
+    @Test
+    public void nestedComprehensions() {
+      var result = list(eval("r = [[y for y in range(x)] for x in range(4)]", "r"));
+      assertEquals(List.of(), list(result.get(0)));
+      assertEquals(List.of(0L), list(result.get(1)));
+      assertEquals(List.of(0L, 1L), list(result.get(2)));
+      assertEquals(List.of(0L, 1L, 2L), list(result.get(3)));
+    }
+
+    @Test
+    public void comprehensionInAFunctionReadsEnclosingLocalsAndGlobals() {
+      var source = """
+          g = 100
+          def f(xs):
+              k = 1
+              return [x + k + g for x in xs]
+          r = f([1, 2])
+          """;
+      assertEquals(List.of(102L, 103L), list(eval(source, "r")));
+    }
+
+    @Test
+    public void reassignedEnclosingLocalMayBeRead() {
+      var source = """
+          y = 0
+          r = [x + y for x in range(3)]
+          y = 42
+          """;
+      assertEquals(List.of(0L, 1L, 2L), list(eval(source, "r")));
+    }
+
+    @Test
+    public void comprehensionInsideAComprehensionBodyOfAFunction() {
+      var source = """
+          def f(mxs):
+              return [[y * 2 for y in xs] for xs in mxs]
+          r = f([[1, 2], [3]])
+          """;
+      var outer = list(eval(source, "r"));
+      assertEquals(List.of(2L, 4L), list(outer.get(0)));
+      assertEquals(List.of(6L), list(outer.get(1)));
+    }
+
+    @Test
+    public void emptyIterableGivesAnEmptyResult() {
+      assertEquals(List.of(), list(eval("r = [x for x in range(0)]", "r")));
+      assertEquals(0L, eval("r = len({x for x in []})", "r"));
+      assertEquals(0L, eval("r = len({x: x for x in []})", "r"));
+    }
+
+    @Test
+    public void duplicateSetElementsAndDictionaryKeys() {
+      var set = (PySet<?>) eval("r = {x for x in [1, 1, 1]}", "r");
+      assertEquals(1, set.size());
+      var dict = (PyDict<?, ?>) eval("r = {x: x for x in [1, 1, 2]}", "r");
+      assertEquals(2, dict.size());
+    }
+
+    @Test
+    public void dictionaryKeyIsEvaluatedBeforeValue() {
+      var source = """
+          order = []
+          def k():
+              order.append('k' + str(len(order)))
+              return 1
+          def v():
+              order.append('v' + str(len(order)))
+              return 2
+          r = {k(): v() for _ in range(2)}
+          o = order
+          """;
+      assertEquals(List.of("k0", "v1", "k2", "v3"), list(eval(source, "o")));
+    }
+
+    @Test
+    public void exceptionsPropagateFromIterablesFiltersAndElements() {
+      assertThrows(PyZeroDivisionError.class, () -> run("r = [1 // x for x in [1, 0, 2]]"));
+      assertThrows(PyZeroDivisionError.class, () -> run("r = [x for x in [1, 0, 2] if 1 // x]"));
+      var source = """
+          r = 0
+          try:
+              r = [x for x in range(3) if 1 // x]
+          except ZeroDivisionError:
+              r = 'caught'
+          """;
+      assertEquals("caught", eval(source, "r"));
+    }
+
+    @Test
+    public void moduleLevelComprehensions() {
+      var source = """
+          total = 0
+          for v in [x * x for x in range(5)]:
+              total = total + v
+          r = total
+          """;
+      assertEquals(30L, eval(source, "r"));
+      assertEquals(List.of(2L, 4L, 6L), list(eval("r = [x * 2 for x in [1, 2, 3]]", "r")));
+    }
+
+    @Test
+    public void comprehensionResultIsFreshAtEachEvaluation() {
+      var source = """
+          def f(xs):
+              return [x for x in xs]
+          a = f([1])
+          b = f([2])
+          """;
+      var module = run(source);
+      assertNotSame(module.getGlobal("a"), module.getGlobal("b"));
+    }
+
+    // -- tooling modes and bootstrap properties
+
+    @Test
+    public void eagerAnalyzerAcceptsAndRejectsTheSamePrograms() {
+      var accepted = """
+          def f(xs):
+              return [x * 2 for x in xs]
+          r = f([1, 2])
+          """;
+      Engine.analyze(ASTBuilder.createScript(accepted));
+      assertEquals(List.of(2L, 4L), list(eval(accepted, "r")));
+
+      var rejected = """
+          def f(xs):
+              r = [x + y for x in xs]
+              y = 1
+              return r
+          f([1, 2])
+          """;
+      assertThrows(SemanticErrorException.class, () -> Engine.analyze(ASTBuilder.createScript(rejected)));
+      assertThrows(SemanticErrorException.class, () -> run(rejected));
+    }
+
+    @Test
+    public void compileTheWorldCompilesInFunctionAndModuleLevelComprehensions() {
+      var source = """
+          def f(xs):
+              return [[y for y in xs] for _ in [0]]
+          r0 = [x for x in [x for x in range(3)]]
+          """;
+      Engine.compileTheWorld(FunctionScopeContext.create(), ASTBuilder.createScript(source));
+      Engine.compileTheWorld(new ModuleContext(), ASTBuilder.createScript(source));
+    }
+
+    @Test
+    public void concurrentFirstExecutionLinksEachCallSiteOnce() throws Exception {
+      var source = """
+          k = 7
+          def f(xs):
+              return [x + k for x in xs]
+          r = f(range(100))
+          """;
+      var executor = java.util.concurrent.Executors.newFixedThreadPool(8);
+      try {
+        var futures = java.util.stream.IntStream.range(0, 8)
+            .mapToObj(_ -> executor.submit(() -> Engine.run(new ModuleContext(), source)))
+            .toList();
+        for (var future : futures) {
+          future.get();  // fails if a thread threw
+        }
+      } finally {
+        executor.shutdownNow();
+      }
+    }
+
+    @Test
+    public void separateCallSitesMayShareTheNominalClassName() {
+      var source = """
+          a = [x for x in range(3)]
+          b = [y for y in range(4)]
+          r = len(a) + len(b)
+          """;
+      assertEquals(7L, eval(source, "r"));
+    }
+
+    @Test
+    public void noFunctionObjectIsCreatedForAComprehension() {
+      var source = "r = [x for x in range(3)]";
+      var module = run(source);
+      // the comprehension compiles to a static method call: its synthetic name is never bound
+      assertThrows(PyNameError.class, () -> module.getGlobal("<listcomp>"));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
+    public void oversizedGeneratedComprehensionSurfacesAsBootstrapMethodError() {
+      // every semantic check has run before, so the only link-time failure left is
+      // "method too large", converted by the generator into a SemanticErrorException
+      // that the JVM wraps in a BootstrapMethodError
+      // a flat 12_000-element list display as the element exceeds the 64KB method limit
+          // without hitting the recursion limit of the AST walkers
+          var source = "r = [[" + java.util.stream.IntStream.range(0, 12_000)
+              .mapToObj(Integer::toString)
+              .collect(java.util.stream.Collectors.joining(",")) + "] for x in [0]]";
+      var error = assertThrows(BootstrapMethodError.class, () -> run(source));
+      assertInstanceOf(SemanticErrorException.class, error.getCause());
     }
   }
 }

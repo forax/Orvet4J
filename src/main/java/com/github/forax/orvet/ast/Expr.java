@@ -213,6 +213,70 @@ public sealed interface Expr {
     }
   }
 
+  /// Common interface of the three comprehension forms: `[element for ...]`, `{element for ...}`
+  /// and `{key: value for ...}`.
+  ///
+  /// A comprehension is lowered, when the AST is built, into the synthetic [Stmt.FunctionDef]
+  /// returned by [lowered]: its free variables are the implicit parameters of the generated
+  /// static method, and the iterator over the outermost iterable is its only declared parameter.
+  /// No closure and no [com.github.forax.orvet.rt.PyFunction] are ever created.
+  sealed interface Comprehension extends Expr {
+    /// One `for target in iterable if filter ...` clause of a comprehension.
+    ///
+    /// The first iterable is evaluated in the enclosing scope of the comprehension; every
+    /// other expression (the later iterables, the filters and the produced element) belongs
+    /// to the lowered function.
+    record Clause(Target target, Expr iterable, List<Expr> filters, int line, int column) {
+      public Clause {
+        requireNonNull(target);
+        requireNonNull(iterable);
+        filters = List.copyOf(filters);
+      }
+    }
+
+    List<Clause> clauses();
+
+    /// The synthetic function the comprehension is lowered into; its body computes and returns
+    /// the result. Its only declared parameter is the iterator over the outermost iterable.
+    Stmt.FunctionDef lowered();
+
+    /// The iterable of the first clause, the one evaluated in the enclosing scope.
+    default Expr firstIterable() {
+      return clauses().getFirst().iterable();
+    }
+  }
+
+  /// `[element for target in iterable if filter ...]`.
+  record ListComprehension(Expr element, List<Comprehension.Clause> clauses,
+                           Stmt.FunctionDef lowered, int line, int column) implements Comprehension {
+    public ListComprehension {
+      requireNonNull(element);
+      clauses = List.copyOf(clauses);
+      requireNonNull(lowered);
+    }
+  }
+
+  /// `{element for target in iterable if filter ...}`.
+  record SetComprehension(Expr element, List<Comprehension.Clause> clauses,
+                          Stmt.FunctionDef lowered, int line, int column) implements Comprehension {
+    public SetComprehension {
+      requireNonNull(element);
+      clauses = List.copyOf(clauses);
+      requireNonNull(lowered);
+    }
+  }
+
+  /// `{key: value for target in iterable if filter ...}`; the key is evaluated before the value.
+  record DictComprehension(Expr key, Expr value, List<Comprehension.Clause> clauses,
+                           Stmt.FunctionDef lowered, int line, int column) implements Comprehension {
+    public DictComprehension {
+      requireNonNull(key);
+      requireNonNull(value);
+      clauses = List.copyOf(clauses);
+      requireNonNull(lowered);
+    }
+  }
+
   /// An f-string (PEP 498 and PEP 701), possibly the concatenation of adjacent string and
   /// f-string literals, as a sequence of literal text and replacement fields. A sequence
   /// without replacement field is a [Literal] instead.

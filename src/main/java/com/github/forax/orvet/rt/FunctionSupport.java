@@ -139,6 +139,43 @@ final class FunctionSupport {
     }
   }
 
+  /// The bootstrap support of a comprehension call site.
+  ///
+  /// A comprehension compiles to an `invokedynamic` calling a static method of a hidden
+  /// class generated on first execution from the lowered function of the comprehension;
+  /// no closure and no function object are ever created, the free variables of the
+  /// comprehension are passed as plain arguments.
+  ///
+  /// ```
+  /// (Object iterator, Object x captures) -> Object
+  /// ```
+  static final class ComprehensionCallSite {
+    private ComprehensionCallSite() {
+      throw new AssertionError();
+    }
+
+    static CallSite comprehension(MethodHandles.Lookup lookup, ModuleContext context,
+                                  Dictionary dictionary, MethodType type, int astIndex) {
+      var def = dictionary.lookup(astIndex);
+      var scope = context.scopeOf(def);  // registered while the enclosing code was generated
+      // the definite-assignment check runs when the body is compiled
+      ScopeAnalyzer.checkDefiniteAssignment(scope);
+      var bytes = BytecodeGenerator.generateComprehension(context, dictionary, def, scope);
+
+      MethodHandle target;
+      try {
+        // STRONG, in the package and the loader of the caller, so nested comprehensions and
+        // the global call sites work from inside the hidden class
+        var hidden = lookup.defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.STRONG);
+        target = hidden.findStatic(hidden.lookupClass(),
+            BytecodeGenerator.COMPREHENSION_METHOD_NAME, type);
+      } catch (IllegalAccessException | NoSuchMethodException e) {
+        throw new AssertionError(e);
+      }
+      return new ConstantCallSite(target);
+    }
+  }
+
   /// Handles megamorphic function calls when a call site exceeds the PIC depth limit.
   ///
   /// Also serves as the backend execution engine for direct reflection-like calls

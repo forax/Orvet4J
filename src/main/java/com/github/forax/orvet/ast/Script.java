@@ -5,11 +5,13 @@ import static java.util.Objects.requireNonNull;
 public final class Script {
   private final Block body;
   private final boolean hasNamedAssignment;  // if `false` avoid walrus analysis later
+  private final boolean hasComprehension;    // if `false` avoid comprehension analysis later
 
-  Script(Block body, boolean hasNamedAssignment) {
+  Script(Block body, boolean hasNamedAssignment, boolean hasComprehension) {
     requireNonNull(body);
     this.body = body;
     this.hasNamedAssignment = hasNamedAssignment;
+    this.hasComprehension = hasComprehension;
   }
 
   public Block body() {
@@ -20,11 +22,16 @@ public final class Script {
     return hasNamedAssignment;
   }
 
+  public boolean hasComprehension() {
+    return hasComprehension;
+  }
+
   @Override
   public String toString() {
     return "Script[" +
         "body=" + body +
-        ", hasNamedAssignment=" + hasNamedAssignment + ']';
+        ", hasNamedAssignment=" + hasNamedAssignment +
+        ", hasComprehension=" + hasComprehension + ']';
   }
 
 }

@@ -135,6 +135,31 @@ public sealed interface Stmt {
     }
   }
 
+  /// Internal statement: appends one result inside the body of a lowered comprehension;
+  /// the parser never produces it.
+  ///
+  /// {@code result} is the hidden local that receives the elements (the empty list, set or
+  /// dictionary created at the start of the lowered body). It is emitted directly with the
+  /// append/add/put paths of the displays instead of going through a method call or a
+  /// subscript store, and for a dictionary the key is evaluated before the value.
+  record Collect(Kind kind, String result, Optional<Expr> key, Expr value, int line, int column)
+      implements Stmt {
+    public Collect {
+      requireNonNull(kind);
+      requireNonNull(result);
+      requireNonNull(key);
+      requireNonNull(value);
+      if (kind == Kind.DICT && key.isEmpty()) {
+        throw new IllegalArgumentException("a dictionary collect needs a key");
+      }
+      if (kind != Kind.DICT && key.isPresent()) {
+        throw new IllegalArgumentException("only a dictionary collect has a key");
+      }
+    }
+
+    public enum Kind { LIST, SET, DICT }
+  }
+
   /// `parameters` contains every declared parameter in order, including the positional-only
   /// ones (a prefix of the list) and the keyword-only ones (a suffix of the list),
   /// so it matches the parameter slots of the compiled body.
@@ -145,10 +170,11 @@ public sealed interface Stmt {
   /// parameter; they can only be passed by keyword.
   ///
   /// `hasNamedAssignment` is true if an `Expr.NamedAssignment` is used by this function.
+  /// `hasComprehension` is true if a comprehension is used by this function.
   /// `hasGlobalDeclaration` is true if a [Global] statement is used by this function.
   record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
                      Optional<Param> rest, Optional<Param> keywordRest,
-                     boolean hasNamedAssignment, boolean hasGlobalDeclaration,
+                     boolean hasNamedAssignment, boolean hasComprehension, boolean hasGlobalDeclaration,
                      Block body, int line, int column) implements Stmt {
 
     public record Param(String name, Optional<Expr> defaultExpr, int line, int column) {

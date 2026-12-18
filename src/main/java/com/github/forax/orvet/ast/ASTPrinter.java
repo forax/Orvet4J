@@ -122,6 +122,9 @@ final class ASTPrinter {
                   item.line(), item.column()))
           .toList());
       case Stmt.Global s -> node("global", l, c, s.names());
+      case Stmt.Collect s -> node("collect", l, c, prepend(s.result(),
+          prepend(s.kind().name().toLowerCase(),
+              s.key().map(key -> list(expr(key), expr(s.value()))).orElseGet(() -> list(expr(s.value()))))));
     };
   }
 
@@ -181,8 +184,26 @@ final class ASTPrinter {
       case Expr.DictDisplay e -> node("dict", l, c, e.entries().stream()
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());
+      case Expr.ListComprehension e -> node("listcomp", l, c,
+          prepend(expr(e.element()), comprehensionClauses(e.clauses())));
+      case Expr.SetComprehension e -> node("setcomp", l, c,
+          prepend(expr(e.element()), comprehensionClauses(e.clauses())));
+      case Expr.DictComprehension e -> node("dictcomp", l, c,
+          prepend(expr(e.key()), prepend(expr(e.value()), comprehensionClauses(e.clauses()))));
       case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
     };
+  }
+
+  private List<String> comprehensionClauses(List<Expr.Comprehension.Clause> clauses) {
+    return clauses.stream()
+        .map(clause -> {
+          var parts = new ArrayList<String>();
+          parts.add(target(clause.target()));
+          parts.add(expr(clause.iterable()));
+          clause.filters().forEach(filter -> parts.add(expr(filter)));
+          return node("for", clause.line(), clause.column(), parts);
+        })
+        .toList();
   }
 
   private String fstringParts(List<Expr.FStringPart> parts) {

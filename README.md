@@ -39,7 +39,7 @@ Execution on the JVM
 
 Orvet uses JVM objects to represent Python values. Dynamic operations such as arithmetic, comparisons,
 global variable access and function calls are linked through `invokedynamic` call sites.
-Function bodies are compiled lazily, when they are first called.
+Function and comprehension bodies are compiled lazily, when they are first called.
 
 
 ## Python language support
@@ -63,6 +63,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
 | Collections | Lists, dictionaries, sets, frozensets and tuples |
+| Comprehensions | List, set and dictionary comprehensions with multiple `for` clauses, several `if`<br/>filters per clause, and destructuring or subscript targets |
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries, sets and ranges |
@@ -77,6 +78,7 @@ Some implementation details are worth noting:
 - Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
+- Named expressions (the walrus operator) are rejected anywhere inside a comprehension.
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
@@ -90,7 +92,7 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- List, dictionary and set comprehensions.
+- Generator expressions (`(x for x in ...)`), `async` comprehensions and `async for`.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.

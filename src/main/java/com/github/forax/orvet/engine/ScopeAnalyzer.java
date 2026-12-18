@@ -1,5 +1,6 @@
 package com.github.forax.orvet.engine;
 
+import com.github.forax.orvet.ast.ComprehensionLowering;
 import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
@@ -40,6 +41,8 @@ public final class ScopeAnalyzer {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
     private final boolean hasNamedAssignment;
+    private final boolean hasComprehension;
+    private final boolean comprehension;      // true only for the scope of a lowered comprehension
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
@@ -51,11 +54,17 @@ public final class ScopeAnalyzer {
     private final ArrayList<FunctionScope> children;
     // identity based, FunctionDef is a record so two identical defs are equals()
     private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> childByDef;
+    /// While it is non-zero, pass 1 is traversing the outermost iterable of a comprehension
+    /// in this scope, where a named expression is forbidden.
+    private int outermostIterableDepth;
 
-    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function, boolean hasNamedAssignment) {
+    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function,
+                          boolean hasNamedAssignment, boolean hasComprehension) {
       this.parent = parent;
       this.function = function;
       this.hasNamedAssignment = hasNamedAssignment;
+      this.hasComprehension = hasComprehension;
+      this.comprehension = function != null && ComprehensionLowering.isLowered(function);
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
@@ -125,6 +134,18 @@ public final class ScopeAnalyzer {
       return List.copyOf(children);
     }
 
+    /// `true` if this is the scope of a lowered comprehension.
+    public boolean isComprehension() {
+      return comprehension;
+    }
+
+    /// The implicit parameters of a comprehension scope: the values the call site passes
+    /// to the generated static method, in order. They are the free variables of the
+    /// comprehension, i.e. the names read from an enclosing function or comprehension scope.
+    public List<String> comprehensionImplicitParameters() {
+      return List.copyOf(frees);
+    }
+
     Map<Stmt.FunctionDef, FunctionScope> childByDef() {
       return childByDef;
     }
@@ -170,12 +191,27 @@ public final class ScopeAnalyzer {
     checkDefiniteAssignment(scope.function.body().stmts(), scope);
   }
 
+  /// Pass 1 on the outermost iterable of a comprehension whose enclosing scope is the module.
+  ///
+  /// The lazy path runs no scope analysis at module level, so a named expression in the
+  /// outermost iterable of a module-level comprehension is rejected here, when the call site
+  /// of the comprehension is emitted; `analyzeAll` performs the same rejection through its
+  /// own pass 1. A comprehension nested inside the iterable is collected too, rejecting a
+  /// named expression in its own outermost iterable or body.
+  public static void collectModuleIterableBindings(Expr.Comprehension comprehension) {
+    var moduleScope = new FunctionScope(/*parent=*/null, /*function=*/null,
+        /*hasNamedAssignment=*/false, /*hasComprehension=*/true);
+    moduleScope.outermostIterableDepth = 1;
+    collectExprBindings(comprehension.firstIterable(), moduleScope, /*inLoop=*/false);
+  }
+
   /// Eager analysis of a whole script, all four passes on everything, module level included.
   /// Meant for tests; the interpreter should use the lazy entry points.
   public static Map<Stmt.FunctionDef, FunctionAnalysis> analyzeAll(Script script) {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
-    var module = new FunctionScope(/*parent=*/null, /*function=*/null, script.hasNamedAssignment());  // never escapes
+    var module = new FunctionScope(/*parent=*/null, /*function=*/null,
+        script.hasNamedAssignment(), script.hasComprehension());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module);
@@ -200,7 +236,8 @@ public final class ScopeAnalyzer {
   // ---------------------------------------------------------------------
 
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
-    var scope = new FunctionScope(parent, function, function.hasNamedAssignment());
+    var scope = new FunctionScope(parent, function,
+        function.hasNamedAssignment(), function.hasComprehension());
     function.parameters().forEach(scope::addParam);
     if (function.rest().isPresent()) {
       scope.addParam(function.rest().get());
@@ -264,6 +301,7 @@ public final class ScopeAnalyzer {
           }
         }
         case Stmt.FunctionDef _ -> { }  // a nested function declares its own globals
+        case Stmt.Collect _ -> { }  // the lowered body of a comprehension declares no global
         case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Continue _,
              Stmt.Del _, Stmt.ExprStmt _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> { }
       }
@@ -382,6 +420,14 @@ public final class ScopeAnalyzer {
           }
         }
       }
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        // the produced value (and the key of a dictionary comprehension) may contain a
+        // walrus to reject or a nested comprehension to collect
+        if (key.isPresent()) {
+          collectExprBindings(key.get(), scope, inLoop);
+        }
+        collectExprBindings(value, scope, inLoop);
+      }
       case Stmt.Raise _ -> { }
       case Stmt.Global _ -> { }  // a compile-time declaration, no binding of its own
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
@@ -441,12 +487,21 @@ public final class ScopeAnalyzer {
 
   /// Registers the bindings that an expression performs in the current scope: the name of an
   /// assignment expression (walrus operator) is a local of the function it appears in.
+  ///
+  /// A named expression is rejected anywhere inside a comprehension, including inside its
+  /// outermost iterable (which is evaluated in the enclosing scope), matching CPython for
+  /// the iterable; the other positions are legal in CPython and are an intentional
+  /// restriction here.
   private static void collectExprBindings(Expr expr, FunctionScope scope, boolean inLoop) {
-    if (!scope.hasNamedAssignment) {
+    if (!scope.hasNamedAssignment && !scope.hasComprehension && scope.outermostIterableDepth == 0) {
       return;
     }
     switch (expr) {
       case Expr.NamedAssignment(var name, var value, var line, var column) -> {
+        if (scope.comprehension || scope.outermostIterableDepth > 0) {
+          throw new SemanticErrorException(
+              "assignment expression cannot be used in a comprehension", line, column);
+        }
         // a walrus target declared global binds the module global, it is not a local
         if (scope.globals.contains(name)) {
           checkGlobalBindingOrder(name, line, column, scope);
@@ -532,6 +587,19 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> collectFStringParts(parts, scope, inLoop);
+      case Expr.Comprehension c -> {
+        // the outermost iterable is evaluated in the enclosing scope, where a named
+        // expression is forbidden; the counter rejects a walrus while it is traversed
+        scope.outermostIterableDepth++;
+        try {
+          collectExprBindings(c.firstIterable(), scope, inLoop);
+        } finally {
+          scope.outermostIterableDepth--;
+        }
+        // the lowered function becomes a child scope; its synthetic name is never bound
+        // as a local of the enclosing scope
+        collectFunction(c.lowered(), scope);
+      }
     }
   }
 
@@ -608,6 +676,12 @@ public final class ScopeAnalyzer {
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
       case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        if (key.isPresent()) {
+          resolveExpr(key.get(), scope);
+        }
+        resolveExpr(value, scope);
+      }
       case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         // the exception type names are compiler metadata, they resolve no variable
@@ -721,6 +795,12 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
+      case Expr.Comprehension c -> {
+        // the outermost iterable resolves in the enclosing scope; a name read there is a
+        // free of the enclosing function, not of the comprehension
+        resolveExpr(c.firstIterable(), scope);
+        resolveStatements(c.lowered().body().stmts(), scope.inner(c.lowered()));
+      }
     }
   }
 
@@ -791,9 +871,17 @@ public final class ScopeAnalyzer {
     }
   }
 
+  /// The child of {@code scope} that captures {@code name} with a closure, or `null`.
+  ///
+  /// A comprehension child is skipped and the scan continues: a comprehension receives its
+  /// free variables as arguments at each evaluation, so it can read a local that is
+  /// reassigned or assigned inside a loop, unlike a nested function.
   private static FunctionScope findCapturingChild(FunctionScope scope, String name) {
     for (var child : scope.children) {
       if (child.frees.contains(name)) {
+        if (child.comprehension) {
+          continue;
+        }
         return child;
       }
     }
@@ -954,6 +1042,13 @@ public final class ScopeAnalyzer {
       }
       case Stmt.Global _ -> {
         return Optional.of(assigned);  // a compile-time declaration, it completes normally
+      }
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        if (key.isPresent()) {
+          checkExpr(key.get(), scope, assigned);
+        }
+        checkExpr(value, scope, assigned);
+        return Optional.of(assigned);
       }
       case Stmt.Raise(var exception, _, _) -> {
         checkExpr(exception, scope, assigned);
@@ -1193,6 +1288,23 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> checkFStringParts(parts, scope, assigned);
+      case Expr.Comprehension c -> {
+        // 1. the outermost iterable is checked in the enclosing scope
+        checkExpr(c.firstIterable(), scope, assigned);
+        // 2. every free of the comprehension that is a local of the enclosing scope must be
+        // assigned at this point; the value is passed immediately, so the exception-alias
+        // restriction does not apply
+        var child = scope.inner(c.lowered());
+        for (var name : child.frees) {
+          if (scope.locals.contains(name) && !assigned.contains(name)) {
+            throw new SemanticErrorException(
+                "local variable '" + name + "' may be used before assignment", c.line(), c.column());
+          }
+        }
+        // 3. the body of the comprehension is checked when the enclosing function is checked,
+        // not at link time
+        checkDefiniteAssignment(child);
+      }
     }
   }
 

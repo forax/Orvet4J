@@ -1,6 +1,8 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
+import com.github.forax.orvet.ast.Expr;
+import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -2134,4 +2136,302 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
-}}
+
+  // =====================================================================
+  // Comprehensions
+  // =====================================================================
+
+  @Nested
+  public final class Comprehensions {
+
+    /// The lowered function of the comprehension held by the statement at `index`
+    /// (an assignment or an expression statement at module level).
+    private static Stmt.FunctionDef lowered(Script script, int index) {
+      var expr = switch (script.body().stmts().get(index)) {
+        case Stmt.Assign(var _, var value, _, _) -> value;
+        case Stmt.ExprStmt(var value, _, _) -> value;
+        default -> throw new AssertionError("no comprehension at " + index);
+      };
+      return ((Expr.Comprehension) expr).lowered();
+    }
+
+    private static ScopeAnalyzer.FunctionAnalysis byIndex(
+        Map<Stmt.FunctionDef, ScopeAnalyzer.FunctionAnalysis> result, Script script, int index) {
+      var analysis = result.get(lowered(script, index));
+      if (analysis == null) {
+        var names = result.keySet().stream().map(Stmt.FunctionDef::name).toList();
+        throw new AssertionError("no analysis for the comprehension at " + index + " among " + names);
+      }
+      return analysis;
+    }
+
+    private static void assertRejectedAt(String source, String messageFragment, int line, int column) {
+      var ex = assertThrows(SemanticErrorException.class, () -> analyze(source));
+      assertTrue(ex.getMessage().contains(messageFragment),
+          () -> "expected message containing '" + messageFragment
+              + "' but was: " + ex.getMessage());
+      assertEquals(line, ex.line(), () -> ex.getMessage());
+      assertEquals(column, ex.column(), () -> ex.getMessage());
+    }
+
+    @Test
+    public void resultIsKeyedOnTheLoweredFunction() {
+      var script = ASTBuilder.createScript("r = [x for x in xs]");
+      var result = ScopeAnalyzer.analyzeAll(script);
+      assertTrue(result.containsKey(lowered(script, 0)));
+      assertEquals(1, result.size());  // the module scope is not in the result
+    }
+
+    @Test
+    public void targetsAreLocalsOfTheComprehensionAndDoNotLeak() {
+      var script = ASTBuilder.createScript("r = [x for x in xs]");
+      var analysis = byIndex(ScopeAnalyzer.analyzeAll(script), script, 0);
+      assertEquals(Set.of(".0", ".r", "x"), analysis.locals());
+      assertEquals(Set.of(), analysis.freeVariables());
+    }
+
+    @Test
+    public void outermostIterableResolvesInTheEnclosingScope() {
+      var script = ASTBuilder.createScript("""
+          def f(xs):
+              k = 3
+              return [x + k for x in xs]
+          """);
+      var result = ScopeAnalyzer.analyzeAll(script);
+      // k, read inside the lowered body, becomes a free of the comprehension and an
+      // implicit parameter of the generated method
+      assertEquals(Set.of("k"), byName(result, "<listcomp>").freeVariables());
+      // xs, read as the outermost iterable in the enclosing scope, is not a free of the
+      // comprehension; it is a parameter of f, so f captures nothing
+      assertFalse(byName(result, "<listcomp>").freeVariables().contains("xs"));
+      assertEquals(Set.of(), byName(result, "f").freeVariables());
+    }
+
+    @Test
+    public void moduleGlobalsDoNotBecomeImplicitParameters() {
+      var script = ASTBuilder.createScript("""
+          xs = [1, 2]
+          r = [x for x in xs]
+          """);
+      var analysis = byIndex(ScopeAnalyzer.analyzeAll(script), script, 1);
+      assertEquals(Set.of(), analysis.freeVariables());
+    }
+
+    @Test
+    public void enclosingLocalBecomesAnImplicitParameter() {
+      var script = ASTBuilder.createScript("""
+          def f(xs):
+              k = 3
+              return [x + k for x in xs]
+          """);
+      ScopeAnalyzer.analyzeAll(script);
+      var fScope = ScopeAnalyzer.resolveTopLevel(
+          (Stmt.FunctionDef) script.body().stmts().getFirst());
+      var compScope = fScope.children().getFirst();
+      assertEquals(List.of("k"), compScope.comprehensionImplicitParameters());
+    }
+
+    @Test
+    public void comprehensionIsAFunctionScope() {
+      var script = ASTBuilder.createScript("""
+          def f(xs):
+              return [x for x in xs]
+          """);
+      ScopeAnalyzer.analyzeAll(script);
+      var fDef = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      var compDef = ((Expr.Comprehension) ((Stmt.Return) fDef.body().stmts().getFirst()).value()).lowered();
+      var scope = ScopeAnalyzer.resolveTopLevel(fDef);
+      var child = scope.children().getFirst();
+      assertTrue(child.isComprehension());
+      assertSame(compDef, child.definition());
+      assertEquals("<listcomp>", compDef.name());
+      // comprehension scopes appear in childByDef like any nested function
+      assertSame(child, scope.childByDef().get(compDef));
+    }
+
+    @Test
+    public void laterIterablesFiltersElementKeyAndValueResolveInTheComprehension() {
+      var script = ASTBuilder.createScript("""
+          def f(a, b, c, d, e):
+              return {k: v for k in a for v in b if k > c if v < d for _ in e}
+          """);
+      var analysis = byName(ScopeAnalyzer.analyzeAll(script), "<dictcomp>");
+      // only the first iterable resolves in the enclosing scope; the later iterables and
+      // the filters are part of the lowered body, so b, c, d and e are free variables
+      assertEquals(Set.of("b", "c", "d", "e"), analysis.freeVariables());
+      assertEquals(Set.of(".0", ".r", "k", "v", "_"), analysis.locals());
+    }
+
+    @Test
+    public void forwardingThroughAParentComprehension() {
+      var script = ASTBuilder.createScript("""
+          def f(xs):
+              return [[y for y in xs] for _ in [1, 2]]
+          """);
+      var result = ScopeAnalyzer.analyzeAll(script);
+      // the outer comprehension never reads xs itself, but the first iterable of its child
+      // resolves in its scope, so xs is forwarded through it
+      var f = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      var outer = (Expr.Comprehension) ((Stmt.Return) f.body().stmts().getFirst()).value();
+      var inner = (Expr.Comprehension) ((Expr.ListComprehension) outer).element();
+      // xs is an implicit parameter of the outer comprehension, even though the outer body
+      // never reads it itself; the inner evaluates its first iterable in the outer scope,
+      // so it needs no parameter of its own
+      assertEquals(Set.of("xs"), result.get(outer.lowered()).freeVariables());
+      assertEquals(Set.of(), result.get(inner.lowered()).freeVariables());
+    }
+
+    @Test
+    public void comprehensionInANestedFunctionReadsAGrandparentLocal() {
+      var result = analyze("""
+          def outer():
+              a = 1
+              def inner():
+                  return [a + x for x in xs]
+              return inner
+          """);
+      assertEquals(Set.of("a"), byName(result, "inner").freeVariables());
+      assertEquals(Set.of("a"), byName(result, "<listcomp>").freeVariables());
+    }
+
+    @Test
+    public void reassignedAndLoopAssignedLocalsMayBeRead() {
+      // a comprehension receives its free variables as arguments, so unlike a nested
+      // function it may read a local that is reassigned or assigned inside a loop
+      assertAccepts("""
+          def f(xs):
+              total = 0
+              for i in xs:
+                  total = total + i
+              return [total + x for x in xs]
+          """);
+      assertAccepts("""
+          def f(xs):
+              k = 1
+              k = 2
+              return [x + k for x in xs]
+          """);
+    }
+
+    @Test
+    public void enclosingLocalAssignedAfterTheComprehensionIsRejected() {
+      assertRejected("""
+          def f(xs):
+              r = [x + y for x in xs]
+              y = 1
+              return r
+          """, "may be used before assignment");
+      // the error is reported at the position of the comprehension, when the enclosing
+      // function is analyzed
+      assertRejectedAt("""
+          def f(xs):
+              r = [x + y for x in xs]
+              y = 1
+              return r
+          """, "may be used before assignment", 2, 8);
+    }
+
+    @Test
+    public void unassignedTargetReadInItsOwnClauseIterableIsRejected() {
+      assertRejected("r = [y for x in xs for y in [y]]", "may be used before assignment");
+    }
+
+    @Test
+    public void exceptionAliasMayBeReadByAComprehension() {
+      // the value is passed immediately to the generated method, so it is still alive,
+      // unlike for a nested function
+      assertAccepts("""
+          def f(xs):
+              try:
+                  pass
+              except ValueError as e:
+                  return [x + e for x in xs]
+              return []
+          """);
+    }
+
+    @Test
+    public void walrusIsRejectedInsideAComprehension() {
+      // element
+      assertRejectedAt("r = [v := x for x in xs]",
+          "assignment expression cannot be used in a comprehension", 1, 5);
+      // value of a dictionary comprehension
+      assertRejectedAt("r = {x: (v := 1) for x in xs}",
+          "assignment expression cannot be used in a comprehension", 1, 9);
+      // filter
+      assertRejectedAt("r = [x for x in xs if (v := x)]",
+          "assignment expression cannot be used in a comprehension", 1, 23);
+      // later iterable
+      assertRejectedAt("r = [x for x in xs for y in (v := ys)]",
+          "assignment expression cannot be used in a comprehension", 1, 29);
+      // outermost iterable, evaluated in the enclosing function
+      assertRejectedAt("def f():\n    return [x for x in (v := xs)]",
+          "assignment expression cannot be used in a comprehension", 2, 24);
+      // outermost iterable of a module-level comprehension
+      assertRejectedAt("r = [x for x in (v := xs)]",
+          "assignment expression cannot be used in a comprehension", 1, 17);
+      // inside an f-string field
+      assertRejectedAt("r = [x for x in f'{(v := 1)}']",
+          "assignment expression cannot be used in a comprehension", 1, 20);
+      // inside a nested comprehension
+      assertRejectedAt("r = [x for x in [v := 1 for y in xs]]",
+          "assignment expression cannot be used in a comprehension", 1, 17);
+    }
+
+    @Test
+    public void walrusIsStillLegalOutsideAComprehension() {
+      assertAccepts("""
+          def f(xs):
+              w = (n := 3)
+              return [x + n for x in xs]
+          """);
+    }
+
+    @Test
+    public void globalDeclarationInTheEnclosingFunction() {
+      // a read of a name declared global stays a global lookup, it never becomes a parameter
+      var script = ASTBuilder.createScript("""
+          def f():
+              global n
+              return [n for x in range(3)]
+          """);
+      var analysis = byName(ScopeAnalyzer.analyzeAll(script), "<listcomp>");
+      assertEquals(Set.of(), analysis.freeVariables());
+      // a comprehension target named like a declared global is still a comprehension local:
+      // the comprehension scope has its own (empty) globals
+      var script2 = ASTBuilder.createScript("""
+          def f():
+              global n
+              return [n for n in range(3)]
+          """);
+      var analysis2 = byName(ScopeAnalyzer.analyzeAll(script2), "<listcomp>");
+      assertTrue(analysis2.locals().contains("n"));
+      assertEquals(Set.of(), analysis2.freeVariables());
+      // an outer function with a local n: the read resolves as a global because of the
+      // declaration, mirroring the pre-existing behavior of nested functions
+      assertAccepts("""
+          def outer():
+              n = 1
+              def inner():
+                  global n
+                  return [n for x in range(3)]
+              return inner
+          """);
+    }
+
+    @Test
+    public void comprehensionOfEveryKindHasAScope() {
+      var script = ASTBuilder.createScript("""
+          a = [x for x in xs]
+          b = {x for x in xs}
+          c = {x: x for x in xs}
+          """);
+      var result = ScopeAnalyzer.analyzeAll(script);
+      assertTrue(result.containsKey(lowered(script, 0)));
+      assertTrue(result.containsKey(lowered(script, 1)));
+      assertTrue(result.containsKey(lowered(script, 2)));
+      assertEquals(3, result.size());
+    }
+  }
+}
+}

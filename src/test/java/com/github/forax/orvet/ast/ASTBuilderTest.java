@@ -237,7 +237,6 @@ public final class ASTBuilderTest {
   public void bracesThatAreNotSetDisplays() {
     assertAst("{}\n", "(block (expr (dict)))");
     assertAst("{1: 2}\n", "(block (expr (dict (entry 1 2))))");
-    assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
     assertUnsupported("x = {*values}\n", "star expression", 1, 5);
   }
 
@@ -429,9 +428,6 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedExpressions() {
     assertUnsupported("x = lambda: 1\n", "lambda", 1, 4);
-    assertUnsupported("x = [i for i in y]\n", "list comprehension", 1, 4);
-    assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
-    assertUnsupported("x = {i: i for i in y}\n", "dict comprehension", 1, 4);
     assertUnsupported("x = (i for i in y)\n", "generator expression", 1, 4);
     assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
@@ -840,7 +836,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false);
+      return new Script(block(1, 1, stmts), false, false);
     }
 
     private static Expr.Name name(String id) {
@@ -1016,7 +1012,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false);
+          1, 1)), 1, 1), false, false);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1345,6 +1341,133 @@ public final class ASTBuilderTest {
               return f'{(x := 5)}'
           """);
       assertTrue(functionDef(script, "f").hasNamedAssignment());
+    }
+  }
+
+  @Nested
+  public final class Comprehensions {
+
+    private static Expr stmtExpr(Script script) {
+      return ((Stmt.ExprStmt) script.body().stmts().getFirst()).expr();
+    }
+
+    /// Prints the lowered function of the comprehension of a script whose first statement
+    /// is an expression statement holding it.
+    private static String printLowered(String source) {
+      var expr = stmtExpr(ASTBuilder.createScript(source));
+      var lowered = ((Expr.Comprehension) expr).lowered();
+      return ASTPrinter.print(new Script(new Block(List.of(lowered), 1, 1), false, false), false);
+    }
+
+    @Test
+    public void listComprehension() {
+      assertAst("x = [i for i in y]\n", "(block (assign [x] (listcomp i (for i y))))");
+      assertAst("x = [i for i in y if c]\n", "(block (assign [x] (listcomp i (for i y c))))");
+      assertAst("x = [i for i in y if a if b]\n", "(block (assign [x] (listcomp i (for i y a b))))");
+      assertAst("x = [i for i in y for j in z]\n", "(block (assign [x] (listcomp i (for i y) (for j z))))");
+      assertAst("x = [i + j for i in y for j in z if i < j if c]\n",
+          "(block (assign [x] (listcomp (+ i j) (for i y) (for j z (compare i < j) c))))");
+    }
+
+    @Test
+    public void setAndDictComprehensions() {
+      assertAst("x = {i for i in y}\n", "(block (assign [x] (setcomp i (for i y))))");
+      assertAst("x = {i: i * 2 for i in y if c}\n",
+          "(block (assign [x] (dictcomp i (* i 2) (for i y c))))");
+    }
+
+    @Test
+    public void comprehensionPositions() {
+      assertAstAt("[x for x in y]\n", "(block@1:0 (expr@1:0 (listcomp@1:0 x@1:1 (for@1:3 x@1:7 y@1:12))))");
+      assertAstAt("{x: x for x in y}\n",
+          "(block@1:0 (expr@1:0 (dictcomp@1:0 x@1:1 x@1:4 (for@1:6 x@1:10 y@1:15))))");
+    }
+
+    @Test
+    public void comprehensionTargets() {
+      // destructuring and subscript targets
+      assertAst("x = [i for a, b in y]\n", "(block (assign [x] (listcomp i (for (tuple a b) y))))");
+      assertAst("x = [i for a[0] in y]\n", "(block (assign [x] (listcomp i (for (subscript a 0) y))))");
+    }
+
+    @Test
+    public void comprehensionAsACallArgument() {
+      assertAst("f([i for i in y])\n", "(block (expr (call f (listcomp i (for i y)))))");
+    }
+
+    @Test
+    public void walrusIsParsedByTheBuilder() {
+      // a walrus inside a comprehension is rejected by the scope analyzer, not by the parser
+      var script = ASTBuilder.createScript("x = [(v := i) for i in y]\n");
+      assertTrue(script.hasNamedAssignment());
+      assertTrue(script.hasComprehension());
+    }
+
+    @Test
+    public void asyncComprehensionIsRejected() {
+      assertUnsupported("x = [i async for i in y]\n", "async comprehension", 1, 7);
+      assertUnsupported("x = {i async for i in y}\n", "async comprehension", 1, 7);
+      assertUnsupported("x = {i: i async for i in y}\n", "async comprehension", 1, 10);
+    }
+
+    @Test
+    public void loweredListOfAListComprehension() {
+      assertEquals("""
+          (block (def <listcomp> [.0] rest=- kwrest=- (block (assign [.r] (list)) (for i .0 (block (if i (block (collect .r list i)) (block))) (block)) (return .r))))
+          """.trim(), printLowered("[i for i in y if i]\n"));
+    }
+
+    @Test
+    public void loweredListOfAMultiClauseComprehension() {
+      assertEquals("""
+          (block (def <listcomp> [.0] rest=- kwrest=- (block (assign [.r] (list)) (for i .0 (block (if a (block (if b (block (for j w (block (collect .r list i)) (block))) (block))) (block))) (block)) (return .r))))
+          """.trim(), printLowered("[i for i in y if a if b for j in w]\n"));
+    }
+
+    @Test
+    public void loweredListOfSetAndDictComprehensions() {
+      assertEquals("""
+          (block (def <setcomp> [.0] rest=- kwrest=- (block (assign [.r] (set)) (for i .0 (block (collect .r set i)) (block)) (return .r))))
+          """.trim(), printLowered("{i for i in y}\n"));
+      assertEquals("""
+          (block (def <dictcomp> [.0] rest=- kwrest=- (block (assign [.r] (dict)) (for i .0 (block (collect .r dict k v)) (block)) (return .r))))
+          """.trim(), printLowered("{k: v for i in y}\n"));
+    }
+
+    @Test
+    public void loweredShape() {
+      var lowered = ((Expr.Comprehension) stmtExpr(ASTBuilder.createScript("[i for i in y]\n"))).lowered();
+      assertEquals("<listcomp>", lowered.name());
+      assertEquals(1, lowered.parameters().size());
+      assertEquals(".0", lowered.parameters().getFirst().name());
+      assertEquals(0, lowered.positionalOnlyCount());
+      assertEquals(0, lowered.keywordOnlyCount());
+      assertFalse(lowered.rest().isPresent());
+      assertFalse(lowered.keywordRest().isPresent());
+      assertFalse(lowered.hasGlobalDeclaration());
+      assertTrue(lowered.hasNamedAssignment());   // conservative, only gates pass 1
+      assertTrue(lowered.hasComprehension());     // conservative, only gates pass 1
+      // the outermost iterable is not part of the lowered body: it is replaced by .0
+      var forStmt = (Stmt.For) lowered.body().stmts().get(1);
+      assertEquals(".0", ((Expr.Name) forStmt.iter()).id());
+    }
+
+    @Test
+    public void comprehensionSetsTheScriptFlag() {
+      assertTrue(ASTBuilder.createScript("x = [i for i in y]\n").hasComprehension());
+      assertTrue(ASTBuilder.createScript("x = {i for i in y}\n").hasComprehension());
+      assertTrue(ASTBuilder.createScript("x = {i: i for i in y}\n").hasComprehension());
+      assertFalse(ASTBuilder.createScript("x = [1]\n").hasComprehension());
+    }
+
+    @Test
+    public void comprehensionInAFunctionSetsTheFlag() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              return [i for i in y]
+          """);
+      assertTrue(((Stmt.FunctionDef) script.body().stmts().getFirst()).hasComprehension());
+      assertFalse(script.hasComprehension());  // the comprehension is inside the function
     }
   }
 }
