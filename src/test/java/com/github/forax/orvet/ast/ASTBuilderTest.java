@@ -237,7 +237,6 @@ public final class ASTBuilderTest {
   public void bracesThatAreNotSetDisplays() {
     assertAst("{}\n", "(block (expr (dict)))");
     assertAst("{1: 2}\n", "(block (expr (dict (entry 1 2))))");
-    assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
     assertUnsupported("x = {*values}\n", "star expression", 1, 5);
   }
 
@@ -429,10 +428,9 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedExpressions() {
     assertUnsupported("x = lambda: 1\n", "lambda", 1, 4);
-    assertUnsupported("x = [i for i in y]\n", "list comprehension", 1, 4);
-    assertUnsupported("x = {i for i in y}\n", "set comprehension", 1, 4);
-    assertUnsupported("x = {i: i for i in y}\n", "dict comprehension", 1, 4);
-    assertUnsupported("x = (i for i in y)\n", "generator expression", 1, 4);
+    assertUnsupported("v = [x async for x in xs]\n", "async comprehension", 1, 7);
+    assertUnsupported("d = {k: v async for k, v in items}\n", "async comprehension", 1, 10);
+    assertUnsupported("v = (i for i in y)\n", "generator expression", 1, 4);
     assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
     assertUnsupported("await x\n", "await", 1, 0);
@@ -1345,6 +1343,192 @@ public final class ASTBuilderTest {
               return f'{(x := 5)}'
           """);
       assertTrue(functionDef(script, "f").hasNamedAssignment());
+    }
+  }
+
+
+  @Nested
+  public final class Comprehensions {
+
+    @Test
+    public void listComprehension() {
+      assertAst("v = [x for x in values]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x values (block (collect LIST $comp$0$acc $comp$0$x)) (block))) $comp$0$acc)))");
+    }
+
+    @Test
+    public void listComprehensionWithFilter() {
+      assertAst("v = [x * 2 for x in values if x > 0]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x values (block (if (compare $comp$0$x > 0) (block (collect LIST $comp$0$acc (* $comp$0$x 2))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void twoClauses() {
+      assertAst("v = [x + y for x in xs for y in ys]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (for $comp$0$y ys (block (collect LIST $comp$0$acc (+ $comp$0$x $comp$0$y))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void twoFiltersInOneClause() {
+      assertAst("v = [x for x in xs if x > 0 if x < 10]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (if (compare $comp$0$x > 0) (block (if (compare $comp$0$x < 10) "
+              + "(block (collect LIST $comp$0$acc $comp$0$x)) (block))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void filterBetweenClauses() {
+      assertAst("v = [x + y for x in xs if x > 0 for y in ys if y < 10]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (if (compare $comp$0$x > 0) (block (for $comp$0$y ys (block "
+              + "(if (compare $comp$0$y < 10) (block (collect LIST $comp$0$acc (+ $comp$0$x $comp$0$y))) (block))) (block))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void setComprehension() {
+      assertAst("v = {x for x in values}\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (set)) "
+              + "(for $comp$0$x values (block (collect SET $comp$0$acc $comp$0$x)) (block))) $comp$0$acc)))");
+    }
+
+    @Test
+    public void dictComprehension() {
+      assertAst("d = {x: x * x for x in values if x > 0}\n",
+          "(block (assign [d] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (dict)) "
+              + "(for $comp$0$x values (block (if (compare $comp$0$x > 0) "
+              + "(block (collect DICT $comp$0$acc $comp$0$x (* $comp$0$x $comp$0$x))) (block))) (block))) "
+              + "$comp$0$acc)))");
+      assertAst("d = {x: y for x in xs for y in ys if y > 0}\n",
+          "(block (assign [d] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (dict)) "
+              + "(for $comp$0$x xs (block (for $comp$0$y ys (block (if (compare $comp$0$y > 0) "
+              + "(block (collect DICT $comp$0$acc $comp$0$x $comp$0$y)) (block))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void firstIterableIsNotRenamed() {
+      // the first iterable is evaluated in the containing scope, so its own target is not visible
+      assertAst("v = [x for x in x]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x x (block (collect LIST $comp$0$acc $comp$0$x)) (block))) $comp$0$acc)))");
+    }
+
+    @Test
+    public void laterIterableSeesEarlierTarget() {
+      assertAst("v = [y for x in xs for y in x]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (for $comp$0$y $comp$0$x (block (collect LIST $comp$0$acc $comp$0$y)) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void duplicateTargetNamesAcrossClauses() {
+      // the second `x` simply replaces the mapping of the first, no special case needed
+      assertAst("v = [x * 2 for x in xs for x in x]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (for $comp$0$x $comp$0$x (block (collect LIST $comp$0$acc (* $comp$0$x 2))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void tupleAndStarredTargets() {
+      assertAst("v = [first for first, *rest in pairs]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$first $comp$0$rest] (block (assign [$comp$0$acc] (list)) "
+              + "(for (tuple $comp$0$first (star $comp$0$rest)) pairs (block (collect LIST $comp$0$acc $comp$0$first)) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void subscriptTarget() {
+      // the subscript sub-expression is parsed with the renaming active, so `a` is the iteration variable
+      assertAst("v = [a[i] for a in xs]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$a] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$a xs (block (collect LIST $comp$0$acc (subscript $comp$0$a i))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void nestedComprehension() {
+      assertAst("m = [[y for y in row] for row in matrix]\n",
+          "(block (assign [m] (blockexpr [$comp$0$acc $comp$0$row] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$row matrix (block (collect LIST $comp$0$acc (blockexpr [$comp$1$acc $comp$1$y] "
+              + "(block (assign [$comp$1$acc] (list)) (for $comp$1$y $comp$0$row (block (collect LIST $comp$1$acc $comp$1$y)) (block))) "
+              + "$comp$1$acc))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void nestedComprehensionShadowingAnOuterVariable() {
+      // the inner comprehension is the first iterable of the outer one, so its `x` is its own
+      assertAst("v = [x for x in [x for x in xs]]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x (blockexpr [$comp$1$acc $comp$1$x] (block (assign [$comp$1$acc] (list)) "
+              + "(for $comp$1$x xs (block (collect LIST $comp$1$acc $comp$1$x)) (block))) $comp$1$acc) "
+              + "(block (collect LIST $comp$0$acc $comp$0$x)) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void walrusInElementKeepsItsSourceName() {
+      assertAst("v = [(last := x) for x in values]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x values (block (collect LIST $comp$0$acc (:= last $comp$0$x))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void walrusInFilterBindsInTheContainingScope() {
+      assertAst("v = [x for x in xs if (y := 1) for y in ys]\n",
+          "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (list)) "
+              + "(for $comp$0$x xs (block (if (:= y 1) (block (for $comp$0$y ys "
+              + "(block (collect LIST $comp$0$acc $comp$0$x)) (block))) (block))) (block))) "
+              + "$comp$0$acc)))");
+    }
+
+    @Test
+    public void walrusInComprehensionSetsTheFlag() {
+      assertTrue(ASTBuilder.createScript("v = [(last := x) for x in values]\n").hasNamedAssignment());
+      var script = ASTBuilder.createScript("""
+          def f(values):
+              return [(last := x) for x in values]
+          """);
+      var def = (Stmt.FunctionDef) script.body().stmts().getFirst();
+      assertTrue(def.hasNamedAssignment());
+    }
+
+    @Test
+    public void comprehensionPositions() {
+      assertAstAt("v = [x * 2 for x in values if x > 0]\n",
+          "(block@1:0 (assign@1:0 [v@1:0] (blockexpr@1:4 [$comp$0$acc $comp$0$x] (block@1:4 "
+              + "(assign@1:4 [$comp$0$acc@1:4] (list@1:4)) (for@1:11 $comp$0$x@1:15 values@1:20 (block@1:11 "
+              + "(if@1:30 (compare@1:30 $comp$0$x@1:30 > 0@1:34) (block@1:30 (collect@1:5 LIST $comp$0$acc@1:5 "
+              + "(*@1:5 $comp$0$x@1:5 2@1:9))) (block@1:30))) (block@1:11))) $comp$0$acc@1:4)))");
+    }
+
+
+    @Test
+    public void walrusInAnIterableIsASyntaxError() {
+      assertSyntaxError("v = [x for x in (w := xs)]\n", 1, 17);
+      // also inside a comprehension nested in an iterable
+      assertSyntaxError("v = [x for x in [[y := 2]]]\n", 1, 18);
+    }
+
+    @Test
+    public void walrusRebindingAnIterationVariableIsASyntaxError() {
+      assertSyntaxError("v = [x := 1 for x in xs]\n", 1, 5);
+      assertSyntaxError("v = [x for x in xs if (x := 1)]\n", 1, 23);
+    }
+
+    @Test
+    public void walrusRebindingAnEnclosingIterationVariableIsASyntaxError() {
+      assertSyntaxError("v = [[x := 1 for y in z] for x in w]\n", 1, 6);
     }
   }
 }

@@ -605,6 +605,7 @@ public final class BytecodeGenerator {
         case Stmt.If s -> ifStmt(s);
         case Stmt.While s -> whileStmt(s);
         case Stmt.For s -> forStmt(s);
+        case Stmt.Collect s -> collectStmt(s);
         case Stmt.FunctionDef s -> functionDef(s);
         case Stmt.Import s -> importStmt(s);
         case Stmt.Global _ -> { }
@@ -972,6 +973,33 @@ public final class BytecodeGenerator {
       mv.visitLabel(end);
     }
 
+    /// Adds one element to the accumulator of the enclosing block expression, with the same
+    /// runtime calls the displays use; the accumulator stays on the operand stack while the
+    /// element is evaluated, and for a dictionary the key is evaluated before the value.
+    private void collectStmt(Stmt.Collect s) {
+      loadName(s.accumulator());
+      switch (s.kind()) {
+        case LIST -> {
+          mv.visitTypeInsn(CHECKCAST, PY_LIST);
+          expr(s.value());
+          mv.visitMethodInsn(INVOKESTATIC, LIST, "$append$", "(L" + PY_LIST + ";" + O + ")V", false);
+        }
+        case SET -> {
+          mv.visitTypeInsn(CHECKCAST, PY_SET);
+          expr(s.value());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_SET, "add", "(" + O + ")Z", false);
+          mv.visitInsn(POP);
+        }
+        case DICT -> {
+          mv.visitTypeInsn(CHECKCAST, PY_DICT);
+          expr(s.key().orElseThrow());
+          expr(s.value());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_DICT, "put", "(" + O + O + ")" + O, false);
+          mv.visitInsn(POP);
+        }
+      }
+    }
+
     /// Captured values are pushed in `freeVariables` order, the order `insertArguments` binds them.
     /// A function defined at module level captures nothing: its free names are globals.
     private void functionDef(Stmt.FunctionDef def) {
@@ -1198,6 +1226,17 @@ public final class BytecodeGenerator {
         case Expr.SetDisplay d -> setDisplay(d);
         case Expr.DictDisplay d -> dictDisplay(d);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
+        case Expr.BlockExpr b -> {
+          // real JVM local slots, also at module level where slots is otherwise empty, so
+          // the generated names are neither module globals nor pre-declared function locals
+          for (var local : b.locals()) {
+            if (!slots.containsKey(local)) {
+              declare(local);
+            }
+          }
+          block(b.body());
+          expr(b.result());  // leaves exactly one object on the stack
+        }
       }
     }
 

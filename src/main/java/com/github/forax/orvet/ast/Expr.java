@@ -226,6 +226,16 @@ public sealed interface Expr {
     }
   }
 
+  /// Executes [body], then evaluates [result]. The names in `locals` are private to the block.
+  record BlockExpr(Block body, Expr result, List<String> locals, int line, int column)
+      implements Expr {
+    public BlockExpr {
+      requireNonNull(body);
+      requireNonNull(result);
+      locals = List.copyOf(locals);
+    }
+  }
+
   /// One part of an f-string: either literal text or a replacement field.
   ///
   /// A format specification is itself a sequence of [FStringPart], so replacement fields can be

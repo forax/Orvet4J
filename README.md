@@ -60,6 +60,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Comparisons | Equality, identity, ordering, chained comparisons and membership |
 | Boolean expressions | `and`, `or`, `not`, conditional expressions and truth-value testing |
 | Assignment expressions | The walrus operator `name := value` |
+| Comprehensions | List, set and dictionary comprehensions with multiple `for` clauses, `if` filters,<br/> tuple/list-style and starred targets |
 | Strings | Literals, concatenation, repetition, comparison, containment, iteration, indexing and slicing |
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
 | Collections | Lists, dictionaries, sets, frozensets and tuples |
@@ -90,7 +91,7 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- List, dictionary and set comprehensions.
+- Generator expressions and lazy sequences.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.

@@ -1,5 +1,6 @@
 package com.github.forax.orvet.engine;
 
+import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
@@ -2929,15 +2930,15 @@ public final class BytecodeGeneratorTest {
     public void emptyStarredResult() {
       var module = run("a, *rest = [1]");
       assertEquals(1L, module.getGlobal("a"));
-      assertEquals(new PyList<Object>(), module.getGlobal("rest"));
+      assertEquals(new PyList<>(), module.getGlobal("rest"));
 
       var bothEnds = run("a, *rest, z = [1, 2]");
       assertEquals(1L, bothEnds.getGlobal("a"));
-      assertEquals(new PyList<Object>(), bothEnds.getGlobal("rest"));
+      assertEquals(new PyList<>(), bothEnds.getGlobal("rest"));
       assertEquals(2L, bothEnds.getGlobal("z"));
 
       var headOnly = run("*head, tail = (1,)");
-      assertEquals(new PyList<Object>(), headOnly.getGlobal("head"));
+      assertEquals(new PyList<>(), headOnly.getGlobal("head"));
       assertEquals(1L, headOnly.getGlobal("tail"));
     }
 
@@ -3092,7 +3093,7 @@ public final class BytecodeGeneratorTest {
               out.append(rest)
           """;
 
-      assertEquals(new PyList<Object>(new PyList<Object>(2L, 3L), new PyList<Object>(), new PyList<Object>(6L)),
+      assertEquals(new PyList<Object>(new PyList<Object>(2L, 3L), new PyList<>(), new PyList<Object>(6L)),
           eval(source, "out"));
     }
 
@@ -4570,6 +4571,329 @@ public final class BytecodeGeneratorTest {
           r = top
           """;
       assertEquals(3L, eval(source, "r"));
+    }
+  }
+
+  @Nested
+  public final class Comprehensions {
+
+    // ------------------------------------------------------------------ the three kinds
+
+    @Test
+    public void listComprehensionAtModuleAndFunctionLevel() {
+      var expected = new PyList<>(0L, 2L, 4L, 6L, 8L, 10L, 12L, 14L, 16L, 18L);
+      assertEquals(expected, eval("v = [x * 2 for x in range(10)]", "v"));
+      assertEquals(expected, eval("""
+          def f():
+              return [x * 2 for x in range(10)]
+          
+          v = f()
+          """, "v"));
+    }
+
+    @Test
+    public void setComprehensionWithFilterAtModuleAndFunctionLevel() {
+      var expected = new PyList<>(0L, 2L, 4L, 6L, 8L);
+      assertEquals(expected, eval("v = sorted({x for x in range(10) if x % 2 == 0})", "v"));
+      assertEquals(expected, eval("""
+          def f():
+              return sorted({x for x in range(10) if x % 2 == 0})
+          
+          v = f()
+          """, "v"));
+    }
+
+    @Test
+    public void dictComprehensionAtModuleAndFunctionLevel() {
+      assertEquals(true, eval("""
+          d = {x: x * x for x in range(5)}
+          ok = d == {0: 0, 1: 1, 2: 4, 3: 9, 4: 16} and len(d) == 5
+          """, "ok"));
+      assertEquals(true, eval("""
+          def f():
+              d = {x: x * x for x in range(5)}
+              return d == {0: 0, 1: 1, 2: 4, 3: 9, 4: 16} and len(d) == 5
+
+          ok = f()
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ clauses and filters
+
+    @Test
+    public void twoClausesWithTheLaterIterableSeeingTheEarlierTarget() {
+      assertEquals(new PyList<>(0L, 0L, 1L), eval("v = [y for x in range(3) for y in range(x)]", "v"));
+      assertEquals(3, ((PyList<?>) eval("v = [(x, y) for x in range(3) for y in range(x)]", "v")).size());
+      assertEquals(true, eval("v = [(x, y) for x in range(3) for y in range(x)]\nok = v[2] == (2, 1)", "ok"));
+    }
+
+    @Test
+    public void twoFiltersOfOneClauseAreNestedNotAnAnd() {
+      assertEquals(new PyList<>(2L, 3L), eval("v = [i for i in range(10) if i > 1 if i < 4]", "v"));
+      assertEquals(true, eval("v = [i for i in range(10) if i > 1 if i < 4]\nok = v == [2, 3]", "ok"));
+    }
+
+    @Test
+    public void aFilterBetweenClausesAppliesToTheFollowingLoop() {
+      assertEquals(true, eval("""
+          v = [(x, y) for x in range(4) if x % 2 == 0 for y in range(x)]
+          ok = v == [(2, 0), (2, 1)]
+          """, "ok"));
+    }
+
+    @Test
+    public void emptyIterableProducesAnEmptyResult() {
+      assertEquals(new PyList<>(), eval("v = [x for x in []]", "v"));
+      assertEquals(true, eval("v = {x for x in []}\nok = len(v) == 0", "ok"));
+      assertEquals(true, eval("v = {x: x for x in []}\nok = len(v) == 0", "ok"));
+    }
+
+    // ------------------------------------------------------------------ collection semantics
+
+    @Test
+    public void duplicateSetElementsAndRepeatedDictKeys() {
+      assertEquals(true, eval("""
+          v = {x % 3 for x in range(10)}
+          ok = v == {0, 1, 2} and len(v) == 3
+          """, "ok"));
+      // the last write wins, the key keeps the position of its first insertion
+      assertEquals(true, eval("""
+          d = {x % 2: x for x in range(10)}
+          ks = [k for k in d]
+          ok = d[0] == 8 and d[1] == 9 and len(d) == 2 and ks == [0, 1]
+          """, "ok"));
+    }
+
+    @Test
+    public void nestedComprehensionsReuseTheSameVariableNames() {
+      assertEquals(true, eval("""
+          matrix = [[1, 2], [3, 4]]
+          m = [[y * 10 for y in row] for row in matrix]
+          ok = m == [[10, 20], [30, 40]]
+          """, "ok"));
+      assertEquals(true, eval("""
+          m = [[y for y in row] for row in [[1], [2]]]
+          ok = m == [[1], [2]]
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ scoping
+
+    @Test
+    public void iterationVariablesNeverLeak() {
+      assertEquals(true, eval("""
+          x = 42
+          lost = [x for x in range(3)]
+          ok = x == 42 and len(lost) == 3
+          """, "ok"));
+      assertEquals(true, eval("""
+          def f():
+              x = 42
+              lost = [x for x in range(3)]
+              return x == 42
+
+          ok = f()
+          """, "ok"));
+    }
+
+    @Test
+    public void walrusBindsInTheContainingScope() {
+      // at module level, the walrus target becomes a module global
+      assertEquals(9L, eval("v = [(last := x) for x in range(10)]", "last"));
+      // inside a function with an assignment before the comprehension, the walrus
+      // rebinding is visible after it
+      assertEquals(9L, eval("""
+          def f():
+              last = 0
+              v = [(last := x) for x in range(10)]
+              return last
+
+          ok = f()
+          """, "ok"));
+      // a walrus in a filter binds in the containing scope; it is readable at module level
+      assertEquals(9L, eval("""
+          last = 0
+          v = [x for x in range(10) if (last := x) > 8]
+          ok = last
+          """, "ok"));
+      // and usable inside the comprehension body, after the filter passed
+      assertEquals(true, eval("""
+          def f(values):
+              pairs = [(x, flag) for x in values if (flag := x % 2) == 1]
+              return pairs
+          ok = f(range(6)) == [(1, 1), (3, 1), (5, 1)]
+          """, "ok"));
+    }
+
+    @Test
+    public void rebindingTheSetBuiltinDoesNotBreakSetComprehensions() {
+      // the accumulator is created by an intrinsic, not by a lookup of the `set` builtin
+      assertEquals(true, eval("""
+          set = 42
+          v = {x % 2 for x in range(6)}
+          set = len(v)
+          ok = set == 2 and v == {0, 1}
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ evaluation order
+
+    @Test
+    public void evaluationOrderOfIterablesAndElements() {
+      // the first iterable is evaluated once, in the containing scope
+      assertEquals(true, eval("""
+          log = []
+          def m(v):
+              log.append(v)
+              return v
+          v = [m(i) for i in (m(1), m(2))]
+          ok = v == [1, 2] and log == [1, 2, 1, 2]
+          """, "ok"));
+      // a later iterable is evaluated at every iteration with earlier targets visible
+      assertEquals(true, eval("""
+          log = []
+          def m(v):
+              log.append(v)
+              return v
+          v = [y for x in (m(1), m(2)) for y in (m(x * 10),)]
+          ok = v == [10, 20] and log == [1, 2, 10, 20]
+          """, "ok"));
+    }
+
+    @Test
+    public void evaluationOrderOfFiltersAndElements() {
+      assertEquals(true, eval("""
+          log = []
+          def m(v):
+              log.append(v)
+              return v
+          v = [m(i) for i in (m(1), m(2)) if m(i) > 1]
+          ok = v == [2] and log == [1, 2, 1, 2, 2]
+          """, "ok"));
+      // multiple filters of one clause run in source order, before the element
+      assertEquals(true, eval("""
+          log = []
+          def m(v):
+              log.append(v)
+              return v
+          v = [i for i in (1, 2, 3, 4) if m(i) > 1 if m(i) < 4]
+          ok = v == [2, 3] and log == [1, 2, 2, 3, 3, 4, 4]
+          """, "ok"));
+    }
+
+    @Test
+    public void dictKeyIsEvaluatedBeforeItsValue() {
+      assertEquals(true, eval("""
+          log = []
+          def m(v):
+              log.append(v)
+              return v
+          d = {m(k): m(k * 10) for k in (1, 2)}
+          ok = d == {1: 10, 2: 20} and log == [1, 10, 2, 20]
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ fresh accumulator
+
+    @Test
+    public void eachExecutionGetsAFreshAccumulator() {
+      assertEquals(true, eval("""
+          def collect(n):
+              return [i for i in range(n)]
+          a = collect(3)
+          b = collect(2)
+          a.append(99)
+          ok = len(a) == 4 and len(b) == 2 and a[3] == 99
+          """, "ok"));
+      // inside a recursive function
+      assertEquals(true, eval("""
+          def rec(n):
+              if n == 0:
+                  return []
+              return [n * 10 + i for i in range(2)] + rec(n - 1)
+          ok = rec(2) == [20, 21, 10, 11]
+          """, "ok"));
+      // inside a loop
+      assertEquals(true, eval("""
+          out = []
+          for n in range(3):
+              out = out + [n for i in range(1)]
+          ok = out == [0, 1, 2]
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ operand stack (risk R1)
+
+    @Test
+    public void comprehensionInOperandPositions() {
+      // tuple elements: a backward branch while an uninitialized tuple is on the stack
+      assertEquals(true, eval("""
+          pair = (1, [i for i in range(3)])
+          quad = (0, [i for i in range(2)], 2, [j for j in range(2)])
+          ok = pair[1] == [0, 1, 2] and quad[1] == [0, 1] and quad[3] == [0, 1] and len(quad) == 4
+          """, "ok"));
+      // binary operator operand and call argument
+      assertEquals(6L, eval("v = 1 + len([i for i in range(5)])", "v"));
+      assertEquals(true, eval("""
+          def f(xs):
+              return len(xs)
+          ok = f([i for i in range(4)]) == 4
+          """, "ok"));
+      // f-string replacement field
+      assertEquals("[0, 1, 2]", eval("v = f'{[i for i in range(3)]}'", "v"));
+      // try body
+      assertEquals(true, eval("""
+          try:
+              t = [i for i in range(2)]
+          except ZeroDivisionError:
+              t = []
+          ok = len(t) == 2
+          """, "ok"));
+      // finally body, emitted once per exit path
+      assertEquals(true, eval("""
+          def with_finally():
+              try:
+                  return [i for i in range(3)]
+              finally:
+                  pass
+          ok = len(with_finally()) == 3
+          """, "ok"));
+      // default parameter value
+      assertEquals(true, eval("""
+          def defaulted(n=[i for i in range(3)]):
+              return len(n)
+          ok = defaulted() == 3
+          """, "ok"));
+    }
+
+    // ------------------------------------------------------------------ exceptions
+
+    @Test
+    public void exceptionFromAComprehensionPropagatesAndLeavesTheFunctionUsable() {
+      assertEquals(true, eval("""
+          def risky():
+              return [1 // x for x in (1, 0, 2)]
+          caught = False
+          try:
+              risky()
+          except ZeroDivisionError:
+              caught = True
+          after = [i for i in range(3)]
+          ok = caught and len(after) == 3
+          """, "ok"));
+    }
+
+    @Test
+    public void compileTheWorldCompilesFunctionsWithComprehensions() {
+      var context = FunctionScopeContext.create();
+      var script = ASTBuilder.createScript("""
+          def f(values):
+              return [x * 2 for x in values if x > 0]
+
+          g = {k: v for k, v in [(1, 2)]}
+          """);
+
+      Engine.compileTheWorld(context, script);
     }
   }
 }

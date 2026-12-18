@@ -2134,4 +2134,143 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
-}}
+
+
+  @Nested
+  public final class Comprehensions {
+
+    @Test
+    public void iterationVariablesDoNotLeakIntoTheLocals() {
+      var result = analyze("""
+          def f():
+              x = 42
+              v = [x for x in range(3)]
+              return x
+          """);
+      var analysis = byName(result, "f");
+      assertEquals(Set.of("x", "v"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void generatedNamesAreNeitherLocalsNorFreeVariables() {
+      var result = analyze("""
+          def f(values):
+              return [x * 2 for x in values]
+          """);
+      var analysis = byName(result, "f");
+      assertEquals(Set.of("values"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void walrusInsideAComprehensionIsALocalOfTheFunction() {
+      var result = analyze("""
+          def f(values):
+              last = 0
+              out = [(last := x) for x in values]
+              return out
+          """);
+      var analysis = byName(result, "f");
+      assertEquals(Set.of("values", "last", "out"), analysis.locals());
+    }
+
+    @Test
+    public void walrusInAFilterIsALocalOfTheFunction() {
+      var result = analyze("""
+          def f(values):
+              v = [x for x in values if (flag := x) > 0]
+              return v
+          """);
+      var analysis = byName(result, "f");
+      assertEquals(Set.of("values", "v", "flag"), analysis.locals());
+    }
+
+    @Test
+    public void walrusDeclaredGlobalCreatesNoLocal() {
+      var result = analyze("""
+          def f(values):
+              global last
+              v = [(last := x) for x in values]
+              return v
+          """);
+      var analysis = byName(result, "f");
+      assertEquals(Set.of("values", "v"), analysis.locals());
+    }
+
+    @Test
+    public void aWalrusOfAZeroIterationComprehensionMayBeUsedBeforeAssignment() {
+      assertRejected("""
+          def f():
+              v = [(last := x) for x in []]
+              print(last)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void aWalrusOfAFilteredComprehensionMayBeUsedBeforeAssignment() {
+      assertRejected("""
+          def f(values):
+              v = [x for x in values if (last := x) > 0]
+              print(last)
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void walrusAssignedBeforeTheComprehensionStaysDefinitelyAssignedAfterIt() {
+      assertAccepts("""
+          def f(values):
+              last = 0
+              v = [(last := x) for x in values]
+              print(last)
+          """);
+    }
+
+    @Test
+    public void aNameWalrusAssignedInAComprehensionCanNotBeCapturedByANestedFunction() {
+      assertRejected("""
+          def f(values):
+              v = [(last := x) for x in values]
+              def g():
+                  return last
+              return g
+          """, "assigned inside a loop");
+    }
+
+    @Test
+    public void nestedComprehensionsAndComprehensionsInLoopsAndTriesAreAccepted() {
+      assertAccepts("""
+          def f(matrix):
+              m = [[y for y in row] for row in matrix]
+              return m
+          """);
+      assertAccepts("""
+          def f(xs):
+              v = [y for y in [x for x in xs]]
+              return v
+          """);
+      assertAccepts("""
+          def f(n):
+              total = 0
+              try:
+                  v = [i for i in range(n)]
+              except ValueError:
+                  v = []
+              while n > 0:
+                  w = [i for i in range(n)]
+                  n -= 1
+              return total
+          """);
+    }
+
+    @Test
+    public void comprehensionCollectsNoGlobals() {
+      assertAccepts("""
+          def f(values):
+              v = [x for x in values if x > 0]
+              return v
+          """);
+    }
+  }
+}
+}

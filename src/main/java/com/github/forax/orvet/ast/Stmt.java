@@ -208,4 +208,29 @@ public sealed interface Stmt {
       }
     }
   }
+
+
+
+  /// Adds one element to the accumulator held by the local `accumulator`.
+  /// Only valid inside an [Expr.BlockExpr] that declares `accumulator` as one of its locals.
+  ///
+  /// A LIST appends `value`, a SET adds `value`, and a DICT associates `key` with `value`
+  /// (the key is evaluated before the value); `key` is required for a DICT and forbidden
+  /// for the other kinds.
+  record Collect(Kind kind, String accumulator, Optional<Expr> key, Expr value,
+                 int line, int column) implements Stmt {
+
+    /// The kind of collection an element is added to by a [Collect].
+    public enum Kind { LIST, SET, DICT }
+
+    public Collect {
+      requireNonNull(kind);
+      requireNonNull(accumulator);
+      requireNonNull(key);
+      requireNonNull(value);
+      if ((kind == Kind.DICT) != key.isPresent()) {
+        throw new IllegalArgumentException("a key is required for DICT and forbidden otherwise");
+      }
+    }
+  }
 }

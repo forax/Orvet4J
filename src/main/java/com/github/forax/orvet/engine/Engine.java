@@ -135,8 +135,9 @@ public final class Engine {
           orElse.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
           finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
         }
-        case Stmt.Assert _, Stmt.Assign _, Stmt.AugAssign _, Stmt.Break _, Stmt.Continue _,
-             Stmt.Del _, Stmt.ExprStmt _, Stmt.Global _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> {}
+        case Stmt.Assert _, Stmt.Assign _, Stmt.AugAssign _, Stmt.Break _, Stmt.Collect _,
+             Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.Global _, Stmt.Import _,
+             Stmt.Raise _, Stmt.Return _ -> {}
       }
     }
   }

@@ -263,9 +263,9 @@ public final class ScopeAnalyzer {
             discoverGlobals(finallyBody.get().stmts(), scope);
           }
         }
-        case Stmt.FunctionDef _ -> { }  // a nested function declares its own globals
-        case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Continue _,
-             Stmt.Del _, Stmt.ExprStmt _, Stmt.Import _, Stmt.Raise _, Stmt.Return _ -> { }
+        case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Collect _,
+             Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.FunctionDef _, Stmt.Import _,
+             Stmt.Raise _, Stmt.Return _ -> { }
       }
     }
   }
@@ -333,6 +333,12 @@ public final class ScopeAnalyzer {
         }
       }
       case Stmt.ExprStmt(var expr, _, _) -> collectExprBindings(expr, scope, inLoop);
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        if (key.isPresent()) {
+          collectExprBindings(key.get(), scope, inLoop);
+        }
+        collectExprBindings(value, scope, inLoop);
+      }
       case Stmt.Return(var value, _, _) -> {
         rejectTransferInFinally("'return'", finallyDepth, stmt);
         collectExprBindings(value, scope, inLoop);
@@ -532,6 +538,57 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> collectFStringParts(parts, scope, inLoop);
+      case Expr.BlockExpr(var body, var result, _, _, _) -> {
+        collectBlockExprBindings(body.stmts(), scope, inLoop);
+        collectExprBindings(result, scope, /*inLoop=*/true);
+      }
+    }
+  }
+
+  /// Registers the bindings of the statements of a [Expr.BlockExpr] without registering the
+  /// block's own targets: the generated names of a comprehension are backed by JVM local
+  /// slots and never appear in [FunctionScope#locals].
+  private static void collectBlockExprBindings(List<Stmt> stmts, FunctionScope scope, boolean inLoop) {
+    for (var stmt : stmts) {
+      switch (stmt) {
+        case Stmt.Assign(_, var value, _, _) -> collectExprBindings(value, scope, inLoop);
+        case Stmt.For(var target, var iter, var body, _, _, _) -> {
+          collectExprBindings(iter, scope, inLoop);  // the iterable is evaluated once
+          collectBlockExprTargetExprs(target, scope, /*inLoop=*/true);
+          collectBlockExprBindings(body.stmts(), scope, /*inLoop=*/true);
+        }
+        case Stmt.If(var test, var body, var orElse, _, _) -> {
+          collectExprBindings(test, scope, inLoop);
+          collectBlockExprBindings(body.stmts(), scope, inLoop);
+          collectBlockExprBindings(orElse.stmts(), scope, inLoop);
+        }
+        case Stmt.Collect(_, _, var key, var value, _, _) -> {
+          if (key.isPresent()) {
+            collectExprBindings(key.get(), scope, inLoop);
+          }
+          collectExprBindings(value, scope, inLoop);
+        }
+        case Stmt.ExprStmt(var expr, _, _) -> collectExprBindings(expr, scope, inLoop);
+        default -> throw new AssertionError("unexpected statement in a block expression: " + stmt);
+      }
+    }
+  }
+
+  /// The expressions read by a target, visited without binding the names it introduces
+  /// (only the subscript sub-expressions of a `for` target can contain a walrus).
+  private static void collectBlockExprTargetExprs(Target target, FunctionScope scope, boolean inLoop) {
+    switch (target) {
+      case Target.NameTarget _ -> { }
+      case Target.SubscriptTarget(var value, var index, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
+        collectExprBindings(index, scope, inLoop);
+      }
+      case Target.SequenceTarget(var elements, _, _) -> {
+        for (var element : elements) {
+          collectBlockExprTargetExprs(element, scope, inLoop);
+        }
+      }
+      case Target.StarTarget(var inner, _, _) -> collectBlockExprTargetExprs(inner, scope, inLoop);
     }
   }
 
@@ -557,6 +614,12 @@ public final class ScopeAnalyzer {
   private static void resolveStatement(Stmt stmt, FunctionScope scope) {
     switch (stmt) {
       case Stmt.ExprStmt(var expr, _, _) -> resolveExpr(expr, scope);
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        if (key.isPresent()) {
+          resolveExpr(key.get(), scope);
+        }
+        resolveExpr(value, scope);
+      }
       case Stmt.Assign(var targets, var value, _, _) -> {
         for (var target : targets) {
           resolveTargetExprs(target, scope);
@@ -721,6 +784,10 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
+      case Expr.BlockExpr(var body, var result, _, _, _) -> {
+        resolveStatements(body.stmts(), scope);  // the generated names resolve as non-locals
+        resolveExpr(result, scope);
+      }
     }
   }
 
@@ -831,6 +898,13 @@ public final class ScopeAnalyzer {
     switch (stmt) {
       case Stmt.ExprStmt(var expr, _, _) -> {
         checkExpr(expr, scope, assigned);
+        return Optional.of(assigned);
+      }
+      case Stmt.Collect(_, _, var key, var value, _, _) -> {
+        if (key.isPresent()) {
+          checkExpr(key.get(), scope, assigned);
+        }
+        checkExpr(value, scope, assigned);
         return Optional.of(assigned);
       }
       case Stmt.Assign(var targets, var value, _, _) -> {
@@ -1193,6 +1267,18 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> checkFStringParts(parts, scope, assigned);
+      case Expr.BlockExpr(var body, var result, var locals, _, _) -> {
+        // the post-state of the loop body is the entry state intersected with the break
+        // states, so a walrus assigned by the comprehension is not definite afterwards,
+        // while everything assigned before it still is; the body always completes normally
+        var state = checkStmts(body.stmts(), scope, new LinkedHashSet<>(assigned), /*loop=*/null)
+            .orElseThrow(() -> new AssertionError("a block expression always completes normally"));
+        for (var local : locals) {
+          state.remove(local);  // the block's own names never escape
+        }
+        assigned.addAll(state);
+        checkExpr(result, scope, assigned);
+      }
     }
   }
 

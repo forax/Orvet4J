@@ -122,6 +122,10 @@ final class ASTPrinter {
                   item.line(), item.column()))
           .toList());
       case Stmt.Global s -> node("global", l, c, s.names());
+      case Stmt.Collect s -> s.key().isPresent()
+          ? node("collect", l, c, s.kind().name(), leaf(s.accumulator(), l, c),
+                 expr(s.key().orElseThrow()), expr(s.value()))
+          : node("collect", l, c, s.kind().name(), leaf(s.accumulator(), l, c), expr(s.value()));
     };
   }
 
@@ -182,6 +186,10 @@ final class ASTPrinter {
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());
       case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
+      case Expr.BlockExpr e -> node("blockexpr", l, c, list(
+          e.locals().stream().collect(Collectors.joining(" ", "[", "]")),
+          block(e.body()),
+          expr(e.result())));
     };
   }
 
