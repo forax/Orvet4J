@@ -202,10 +202,7 @@ public final class IntrinsicBytecodeSizeTest {
     }
 
     long u4() {
-      return ((long) u1() << 24)
-          | ((long) u1() << 16)
-          | ((long) u1() << 8)
-          | u1();
+      return ((long) u1() << 24) | ((long) u1() << 16) | ((long) u1() << 8) | u1();
     }
 
     void skip(long length) {
@@ -260,8 +257,7 @@ public final class IntrinsicBytecodeSizeTest {
               "Intrinsic method has no Code attribute: " + fullname);
 
           if (size >= MAX_CODE_LENGTH) {
-            violations.add(
-                classFile.getFileName() + ": " + fullname + " = " + size + " bytes");
+            violations.add(classFile.getFileName() + ": " + fullname + " = " + size + " bytes");
           }
         }
       }
