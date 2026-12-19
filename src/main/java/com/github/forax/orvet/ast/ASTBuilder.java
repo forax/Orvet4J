@@ -410,9 +410,7 @@ public final class ASTBuilder {
   private List<Target.SubscriptTarget> delTargets(Del_targetsContext ctx) {
     var list = new ArrayList<Target.SubscriptTarget>();
     for (var targetCtx : all(ctx, Del_targetContext.class)) {
-      for (var subscriptTarget : delTarget(targetCtx)) {
-        list.add(subscriptTarget);
-      }
+      list.addAll(delTarget(targetCtx));
     }
     return list;
   }
