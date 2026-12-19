@@ -54,13 +54,23 @@ public final class PySet<E> {
     this(DEFAULT_ENTRY_CAPACITY, DEFAULT_TABLE_CAPACITY, Thread.currentThread());
   }
 
+  private PySet(long[] hashes, E[] values, int size, int entryCount, int[] table, int usedSlots, Thread ownerThread) {
+    this.hashes = hashes;
+    this.values = values;
+    this.size = size;
+    this.entryCount = entryCount;
+    this.table = table;
+    this.usedSlots = usedSlots;
+    this.ownerThread = ownerThread;  // final write, not enough for the JMM, good enough in practice
+    super();
+  }
+
   @SuppressWarnings("unchecked")
   private PySet(int entryCapacity, int tableCapacity, Thread ownerThread) {
-    this.hashes = new long[entryCapacity];
-    this.values = (E[]) new Object[entryCapacity];
-    this.table = new int[tableCapacity];
-    this.ownerThread = ownerThread;
-    super();
+    var hashes = new long[entryCapacity];
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacity];
+    this(hashes, values, 0, 0, table, 0, ownerThread);
   }
 
   @SafeVarargs
@@ -329,17 +339,12 @@ public final class PySet<E> {
   }
 
   private PySet<E> copyWithOwner(Thread newOwnerThread) {
-    var copy = new PySet<E>(
-        Math.max(DEFAULT_ENTRY_CAPACITY, values.length),
-        table.length,
-        newOwnerThread);
-    System.arraycopy(this.hashes, 0, copy.hashes, 0, this.entryCount);
-    System.arraycopy(this.values, 0, copy.values, 0, this.entryCount);
-    System.arraycopy(this.table, 0, copy.table, 0, this.table.length);
-    copy.size = this.size;
-    copy.entryCount = this.entryCount;
-    copy.usedSlots = this.usedSlots;
-    return copy;
+    var entryCapacityy = Math.max(DEFAULT_ENTRY_CAPACITY, values.length);
+    var tableCapacity = table.length;
+    var hashes = Arrays.copyOf(this.hashes, entryCapacityy);
+    var values = Arrays.copyOf(this.values, entryCapacityy);
+    var table = Arrays.copyOf(this.table, tableCapacity);
+    return new PySet<>(hashes, values, size, entryCount, table, usedSlots, newOwnerThread);
   }
 
   public PySet<E> ior(PySet<? extends E> other) {
