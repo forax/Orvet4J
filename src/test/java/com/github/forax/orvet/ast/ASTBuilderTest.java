@@ -287,6 +287,8 @@ public final class ASTBuilderTest {
     assertAst("del a[0]\n", "(block (del (subscript a 0)))");
     assertAst("del a[0], b[1]\n", "(block (del (subscript a 0) (subscript b 1)))");
     assertAst("del (a[0])\n", "(block (del (subscript a 0)))");
+    assertAst("del (a[0], b[1])\n", "(block (del (subscript a 0) (subscript b 1)))");
+    assertAst("del ((a[0], b[1]), c[2])\n", "(block (del (subscript a 0) (subscript b 1) (subscript c 2)))");
   }
 
   @Test
@@ -469,7 +471,7 @@ public final class ASTBuilderTest {
     assertUnsupported("x @= 1\n", "matrix multiplication", 1, 2);
     assertUnsupported("x: int = 1\n", "annotation", 1, 1);
     assertUnsupported("del x\n", "del of a name", 1, 4);
-    assertUnsupported("del (a, b)\n", "del of a target list", 1, 4);
+    assertUnsupported("del (a, b)\n", "del of a name", 1, 5);
   }
 
   @Nested

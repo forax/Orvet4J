@@ -399,13 +399,21 @@ public final class ASTBuilder {
   }
 
   private Stmt delStmt(Del_stmtContext ctx) {
-    var targets = all(one(ctx, Del_targetsContext.class), Del_targetContext.class).stream()
-        .map(this::delTarget)
-        .toList();
+    var targets = delTargets(one(ctx, Del_targetsContext.class));
     return new Stmt.Del(targets, line(ctx), column(ctx));
   }
 
-  private Target.SubscriptTarget delTarget(Del_targetContext ctx) {
+  private List<Target.SubscriptTarget> delTargets(Del_targetsContext ctx) {
+    var list = new ArrayList<Target.SubscriptTarget>();
+    for (var targetCtx : all(ctx, Del_targetContext.class)) {
+      for (var subscriptTarget : delTarget(targetCtx)) {
+        list.add(subscriptTarget);
+      }
+    }
+    return list;
+  }
+
+  private List<Target.SubscriptTarget> delTarget(Del_targetContext ctx) {
     if (ctx.getChild(0) instanceof Del_t_atomContext atom) {
       if (atom.getChild(0) instanceof NameContext) {
         throw unsupported("del of a name", atom);
@@ -413,9 +421,13 @@ public final class ASTBuilder {
       if (atom.getChildCount() == 3 && atom.getChild(1) instanceof Del_targetContext inner) {
         return delTarget(inner);  // parenthesized target
       }
+      var targets = one(atom, Del_targetsContext.class);
+      if (targets != null && !all(targets, Del_targetContext.class).isEmpty()) {
+        return delTargets(targets);  // parenthesized or bracketed target list
+      }
       throw unsupported("del of a target list", atom);
     }
-    return subscriptTarget(ctx, "attribute deletion");
+    return List.of(subscriptTarget(ctx, "attribute deletion"));
   }
 
   private Stmt assignment(AssignmentContext ctx) {
