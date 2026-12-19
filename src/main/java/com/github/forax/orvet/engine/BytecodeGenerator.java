@@ -245,8 +245,12 @@ public final class BytecodeGenerator {
     for (var parameter : def.parameters()) {
       emitter.declare(parameter.name());
     }
-    def.rest().ifPresent(rest -> emitter.declare(rest.name()));
-    def.keywordRest().ifPresent(kw -> emitter.declare(kw.name()));
+    if (varargs) {
+      emitter.declare(def.rest().get().name());
+    }
+    if (keywordRest) {
+      emitter.declare(def.keywordRest().get().name());
+    }
     for (var local : analysis.locals()) {
       if (!emitter.slots.containsKey(local)) {
         emitter.declare(local);
@@ -694,11 +698,13 @@ public final class BytecodeGenerator {
           var handlerLabel = new Label();
           handlerLabels.add(handlerLabel);
           var names = handler.names();
-          var internalNames = names.isEmpty() ?
-              List.of(exceptionInternalName("BaseException")) :  // a bare except
-              names.stream().map(BytecodeGenerator::exceptionInternalName).toList();
-          for (var internalName : internalNames) {
-            registerRanges(tryStart, tryEnd, openFinally, handlerLabel, internalName);
+          if (names.isEmpty()) {
+            registerRanges(tryStart, tryEnd, openFinally, handlerLabel, exceptionInternalName("BaseException"));
+          } else {
+            for(var name : names) {
+              var exceptionInternalName = exceptionInternalName(name);
+              registerRanges(tryStart, tryEnd, openFinally, handlerLabel, exceptionInternalName);
+            }
           }
         }
         // normal completion of the body skips the handler code

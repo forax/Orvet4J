@@ -201,7 +201,9 @@ public final class ScopeAnalyzer {
 
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
     var scope = new FunctionScope(parent, function, function.hasNamedAssignment());
-    function.parameters().forEach(scope::addParam);
+    for (var parameter : function.parameters()) {
+      scope.addParam(parameter);
+    }
     if (function.rest().isPresent()) {
       scope.addParam(function.rest().get());
     }
@@ -1272,7 +1274,7 @@ public final class ScopeAnalyzer {
         // states, so a walrus assigned by the comprehension is not definite afterwards,
         // while everything assigned before it still is; the body always completes normally
         var state = checkStmts(body.stmts(), scope, new LinkedHashSet<>(assigned), /*loop=*/null)
-            .orElseThrow(() -> new AssertionError("a block expression always completes normally"));
+            .orElseThrow();  // a block expression always completes normally
         for (var local : locals) {
           state.remove(local);  // the block's own names never escape
         }
