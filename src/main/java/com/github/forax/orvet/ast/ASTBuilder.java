@@ -393,7 +393,11 @@ public final class ASTBuilder {
   }
 
   private Stmt.Global globalStmt(Global_stmtContext ctx) {
-    var names = all(ctx, NameContext.class).stream().map(ASTBuilder::identifier).toList();
+    var nameContexts = all(ctx, NameContext.class);
+    var names = new ArrayList<String>(nameContexts.size());
+    for (var nameContext : nameContexts) {
+      names.add(identifier(nameContext));
+    }
     globalDeclarationSeen = true;
     return new Stmt.Global(names, line(ctx), column(ctx));
   }
@@ -441,7 +445,11 @@ public final class ASTBuilder {
     if (has(ctx, ":")) {
       throw unsupported("annotation", terminal(ctx, ":"));
     }
-    var targets = all(ctx, Star_targetsContext.class).stream().map(this::starTargets).toList();
+    var targetContexts = all(ctx, Star_targetsContext.class);
+    var targets = new ArrayList<Target>(targetContexts.size());
+    for (var targetContext : targetContexts) {
+      targets.add(starTargets(targetContext));
+    }
     var value = annotatedRhs(one(ctx, Annotated_rhsContext.class));
     return new Stmt.Assign(targets, value, line(ctx), column(ctx));
   }
@@ -504,7 +512,10 @@ public final class ASTBuilder {
       }
       return target;
     }
-    var elements = items.stream().map(this::starTarget).toList();
+    var elements = new ArrayList<Target>(items.size());
+    for (var item : items) {
+      elements.add(starTarget(item));
+    }
     checkOneStarAtMost(elements, ctx);
     return new Target.SequenceTarget(elements, line(ctx), column(ctx));
   }
@@ -542,17 +553,21 @@ public final class ASTBuilder {
     if (seq == null) {
       return new Target.SequenceTarget(List.of(), line(ctx), column(ctx));  // '()' or '[]'
     }
-    var elements = all(seq, Star_targetContext.class).stream().map(this::starTarget).toList();
+    var targetContexts = all(seq, Star_targetContext.class);
+    var elements = new ArrayList<Target>(targetContexts.size());
+    for (var targetContext : targetContexts) {
+      elements.add(starTarget(targetContext));
+    }
     checkOneStarAtMost(elements, ctx);
     return new Target.SequenceTarget(elements, line(ctx), column(ctx));
   }
 
   private static void checkOneStarAtMost(List<Target> elements, ParserRuleContext ctx) {
-    var stars = elements.stream()
-        .filter(Target.StarTarget.class::isInstance)
-        .count();
-    if (stars > 1) {
-      throw syntaxError("multiple starred expressions in assignment", ctx);
+    var stars = 0;
+    for (var element : elements) {
+      if (element instanceof Target.StarTarget && ++stars > 1) {
+        throw syntaxError("multiple starred expressions in assignment", ctx);
+      }
     }
   }
 
@@ -1110,7 +1125,11 @@ public final class ASTBuilder {
     if (items.size() == 1 && ctx.getChildCount() == 1) {  // no comma
       return starExpression(items.getFirst());
     }
-    return new Expr.TupleDisplay(items.stream().map(this::starExpression).toList(), line(ctx), column(ctx));
+    var expressions = new ArrayList<Expr>(items.size());
+    for (var item : items) {
+      expressions.add(starExpression(item));
+    }
+    return new Expr.TupleDisplay(expressions, line(ctx), column(ctx));
   }
 
   private Expr starExpression(Star_expressionContext ctx) {
