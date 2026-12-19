@@ -506,6 +506,7 @@ public final class PySet<E> {
     return new AbstractSet<>() {
       @Override
       public int size() {
+        checkOwner();
         return size;
       }
 
