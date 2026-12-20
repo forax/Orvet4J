@@ -1526,13 +1526,25 @@ public final class ASTBuilderTest {
     public void walrusRebindingAnIterationVariableIsASyntaxError() {
       assertSyntaxError("v = [x := 1 for x in xs]\n", 1, 5);
       assertSyntaxError("v = [x for x in xs if (x := 1)]\n", 1, 23);
-      assertSyntaxError("[i for i in range(5) if (j := 0) for j in range(5)]\n");
-      assertSyntaxError("[i for i in range(5) if (j := 0) for j, k in [(0, 1)]]\n");
+      // a later-clause rebinding is reported at the clause's iteration variable, as CPython does
+      assertSyntaxError("[i for i in range(5) if (j := 0) for j in range(5)]\n", 1, 37);
+      assertSyntaxError("[i for i in range(5) if (j := 0) for j, k in [(0, 1)]]\n", 1, 37);
+      assertSyntaxError("[i for i in range(5) if (k := 0) for j, k in [(0, 1)]]\n", 1, 40);
+      assertSyntaxError("[i for i in range(5) if (j := 0) for *j, k in [(0, 1)]]\n", 1, 38);
     }
 
     @Test
     public void walrusRebindingAnEnclosingIterationVariableIsASyntaxError() {
       assertSyntaxError("v = [[x := 1 for y in z] for x in w]\n", 1, 6);
+    }
+
+    @Test
+    public void walrusAndIterationVariableInDifferentComprehensionsIsAllowed() {
+      // CPython: the inner-loop check is confined to the comprehension containing the walrus;
+      // an iteration variable of another comprehension only shadows the walrus binding
+      ASTBuilder.createScript("[i for i in xs if [(j := 0) for _ in ys] for j in zs]\n");
+      ASTBuilder.createScript("[i for i in xs if [(j := 0) for _ in ys] for j, k in zs]\n");
+      ASTBuilder.createScript("[i for i in xs if (j := 0) if [[y for j in zs]] ]\n");
     }
   }
 }

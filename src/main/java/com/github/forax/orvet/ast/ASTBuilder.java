@@ -166,7 +166,7 @@ public final class ASTBuilder {
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
 
-  private record ComprehensionFrame(HashMap<String, String> renameMap, HashSet<String> iterationNames) {}
+  private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets) {}
 
   /// The frames of the comprehensions currently being built, innermost first.
   private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
@@ -597,22 +597,10 @@ public final class ASTBuilder {
     return false;
   }
 
-  /// True if name belongs to an iteration variable of an active comprehension.
-  private boolean isLaterIterationVariable(String name) {
-    for (var frame : comprehensionFrames) {
-      if (frame.iterationNames().contains(name)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// The names bound by a `star_targets` parse tree: only the names directly inside a
-  /// `star_atom`; the `name` of an attribute target and the sub-expressions read by a
-  /// subscript target are not bindings.
-  private static void collectTargetNames(ParseTree tree, List<String> names) {
+  /// The name contexts bound by a `star_targets` parse tree (recursively).
+  private static void collectTargetNames(ParseTree tree, List<NameContext> names) {
     if (tree instanceof Star_atomContext atom && atom.getChild(0) instanceof NameContext name) {
-      names.add(identifier(name));
+      names.add(name);
       return;
     }
     if (tree instanceof TerminalNode) {
@@ -632,15 +620,19 @@ public final class ASTBuilder {
     locals.add(acc);
 
     var clauses = all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class);
-    var iterationNames = new HashSet<String>();
+    // collect the target of each iteration variable upfront,
+    // so a walrus target can be matched against a clause
+    var iterationTargets = new HashMap<String, NameContext>();
     for (var clause : clauses) {
-      var names = new ArrayList<String>();
-      collectTargetNames(one(clause, Star_targetsContext.class), names);
-      iterationNames.addAll(names);
+      var targets = new ArrayList<NameContext>();
+      collectTargetNames(one(clause, Star_targetsContext.class), targets);
+      for (var target : targets) {
+        iterationTargets.putIfAbsent(identifier(target), target);
+      }
     }
 
     var renameMap = new HashMap<String, String>();
-    var frame = new ComprehensionFrame(renameMap, iterationNames);
+    var frame = new ComprehensionFrame(renameMap, iterationTargets);
     comprehensionFrames.push(frame);
     try {
       var steps = new ArrayList<CompStep>();
@@ -658,9 +650,10 @@ public final class ASTBuilder {
         }
         // map every source name of this clause to a fresh generated name, overriding any
         // earlier mapping, so `[... for x in xs for x in x]` needs no special case
-        var names = new ArrayList<String>();
-        collectTargetNames(one(clause, Star_targetsContext.class), names);
-        for (var name : names) {
+        var targets = new ArrayList<NameContext>();
+        collectTargetNames(one(clause, Star_targetsContext.class), targets);
+        for (var target : targets) {
+          var name = identifier(target);
           var generated = "$comp$" + n + "$" + name;
           renameMap.put(name, generated);
           locals.add(generated);
@@ -1108,15 +1101,19 @@ public final class ASTBuilder {
           "assignment expression cannot be used in a comprehension iterable expression",
           line(name), column(name));
     }
-    if (isIterationVariable(id)) {
-      throw new SyntaxErrorException(
-          "assignment expression cannot rebind comprehension iteration variable '" + id + "'",
-          line(name), column(name));
-    }
-    if (isLaterIterationVariable(id)) {
-      throw new SyntaxErrorException(
-          "comprehension inner loop cannot rebind assignment expression target '" + id + "'",
-          line(name), column(name));
+    var frame = comprehensionFrames.peek();
+    if (frame != null) {  // inside a comprehension
+      if (isIterationVariable(id)) {
+        throw new SyntaxErrorException(
+            "assignment expression cannot rebind comprehension iteration variable '" + id + "'",
+            line(name), column(name));
+      }
+      var target = frame.iterationTargets().get(id);
+      if (target != null) {
+        throw new SyntaxErrorException(
+            "comprehension inner loop cannot rebind assignment expression target '" + id + "'",
+            line(target), column(target));
+      }
     }
     namedAssignmentSeen = true;
     return new Expr.NamedAssignment(id, expression(ctx.expression()), line(name), column(name));
