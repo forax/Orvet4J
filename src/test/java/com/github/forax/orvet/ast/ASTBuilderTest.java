@@ -1487,9 +1487,9 @@ public final class ASTBuilderTest {
 
     @Test
     public void walrusInFilterBindsInTheContainingScope() {
-      assertAst("v = [x for x in xs if (y := 1) for y in ys]\n",
+      assertAst("v = [x for x in xs if (z := 1) for y in ys]\n",
           "(block (assign [v] (blockexpr [$comp$0$acc $comp$0$x $comp$0$y] (block (assign [$comp$0$acc] (list)) "
-              + "(for $comp$0$x xs (block (if (:= y 1) (block (for $comp$0$y ys "
+              + "(for $comp$0$x xs (block (if (:= z 1) (block (for $comp$0$y ys "
               + "(block (collect LIST $comp$0$acc $comp$0$x)) (block))) (block))) (block))) "
               + "$comp$0$acc)))");
     }
@@ -1526,6 +1526,8 @@ public final class ASTBuilderTest {
     public void walrusRebindingAnIterationVariableIsASyntaxError() {
       assertSyntaxError("v = [x := 1 for x in xs]\n", 1, 5);
       assertSyntaxError("v = [x for x in xs if (x := 1)]\n", 1, 23);
+      assertSyntaxError("[i for i in range(5) if (j := 0) for j in range(5)]\n");
+      assertSyntaxError("[i for i in range(5) if (j := 0) for j, k in [(0, 1)]]\n");
     }
 
     @Test

@@ -155,16 +155,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
-/**
- * Builds the AST from the ANTLR parse tree.
- * <p>
- * This is not a generated-visitor implementation: there is one typed method per grammar rule, and
- * every alternative that is not explicitly handled is rejected, so that a forgotten rule can never
- * be silently accepted.
- */
+/// Builds the AST from the ANTLR parse tree.
 public final class ASTBuilder {
   private final CharStream input;
   private boolean inFunction;
@@ -173,8 +166,10 @@ public final class ASTBuilder {
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
 
-  /// The renaming frames of the comprehensions currently being built, innermost first.
-  private final ArrayDeque<Map<String, String>> comprehensionScopes = new ArrayDeque<>();
+  private record ComprehensionFrame(HashMap<String, String> renameMap, HashSet<String> iterationNames) {}
+
+  /// The frames of the comprehensions currently being built, innermost first.
+  private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
 
   /// Greater than 0 while a comprehension iterable is parsed.
   private int comprehensionIterableDepth;
@@ -582,10 +577,9 @@ public final class ASTBuilder {
   private record CompFilterStep(Expr test, int line, int column) implements CompStep {}
 
   /// The generated name `name` maps to in the comprehensions currently being built,
-  /// innermost frame first, or `name` itself when no active frame renames it.
   private String rename(String name) {
-    for (var frame : comprehensionScopes) {  // head to tail: innermost to outermost
-      var renamed = frame.get(name);
+    for (var frame : comprehensionFrames) {
+      var renamed = frame.renameMap().get(name);
       if (renamed != null) {
         return renamed;
       }
@@ -595,8 +589,18 @@ public final class ASTBuilder {
 
   /// `true` if `name` is the source name of an iteration variable of a comprehension being built.
   private boolean isIterationVariable(String name) {
-    for (var frame : comprehensionScopes) {
-      if (frame.containsKey(name)) {
+    for (var frame : comprehensionFrames) {
+      if (frame.renameMap().containsKey(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// True if name belongs to an iteration variable of an active comprehension.
+  private boolean isLaterIterationVariable(String name) {
+    for (var frame : comprehensionFrames) {
+      if (frame.iterationNames().contains(name)) {
         return true;
       }
     }
@@ -627,10 +631,20 @@ public final class ASTBuilder {
     var locals = new ArrayList<String>();
     locals.add(acc);
 
-    comprehensionScopes.push(new HashMap<>());
+    var clauses = all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class);
+    var iterationNames = new HashSet<String>();
+    for (var clause : clauses) {
+      var names = new ArrayList<String>();
+      collectTargetNames(one(clause, Star_targetsContext.class), names);
+      iterationNames.addAll(names);
+    }
+
+    var renameMap = new HashMap<String, String>();
+    var frame = new ComprehensionFrame(renameMap, iterationNames);
+    comprehensionFrames.push(frame);
     try {
       var steps = new ArrayList<CompStep>();
-      for (var clause : all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class)) {
+      for (var clause : clauses) {
         if (has(clause, "async")) {
           throw unsupported("async comprehension", clause);
         }
@@ -644,12 +658,11 @@ public final class ASTBuilder {
         }
         // map every source name of this clause to a fresh generated name, overriding any
         // earlier mapping, so `[... for x in xs for x in x]` needs no special case
-        var frame = comprehensionScopes.getFirst();
         var names = new ArrayList<String>();
         collectTargetNames(one(clause, Star_targetsContext.class), names);
         for (var name : names) {
           var generated = "$comp$" + n + "$" + name;
-          frame.put(name, generated);
+          renameMap.put(name, generated);
           locals.add(generated);
         }
         var target = starTargets(one(clause, Star_targetsContext.class));
@@ -703,7 +716,7 @@ public final class ASTBuilder {
           new Expr.Name(acc, line(ctx), column(ctx)),
           List.copyOf(locals), line(ctx), column(ctx));
     } finally {
-      comprehensionScopes.pop();
+      comprehensionFrames.pop();
     }
   }
 
@@ -1098,6 +1111,11 @@ public final class ASTBuilder {
     if (isIterationVariable(id)) {
       throw new SyntaxErrorException(
           "assignment expression cannot rebind comprehension iteration variable '" + id + "'",
+          line(name), column(name));
+    }
+    if (isLaterIterationVariable(id)) {
+      throw new SyntaxErrorException(
+          "comprehension inner loop cannot rebind assignment expression target '" + id + "'",
           line(name), column(name));
     }
     namedAssignmentSeen = true;
