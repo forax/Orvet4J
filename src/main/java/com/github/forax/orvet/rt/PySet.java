@@ -61,31 +61,43 @@ public final class PySet<E> {
     this.entryCount = entryCount;
     this.table = table;
     this.usedSlots = usedSlots;
-    this.ownerThread = ownerThread;  // final write, not enough for the JMM, good enough in practice
-    super();
+    this.ownerThread = ownerThread;
   }
 
   @SuppressWarnings("unchecked")
   private PySet(int entryCapacity, int tableCapacity, Thread ownerThread) {
-    var hashes = new long[entryCapacity];
-    var values = (E[]) new Object[entryCapacity];
-    var table = new int[tableCapacity];
-    this(hashes, values, 0, 0, table, 0, ownerThread);
+    this.hashes = new long[entryCapacity];
+    this.values = (E[]) new Object[entryCapacity];
+    this.table = new int[tableCapacity];
+    this.size = 0;
+    this.entryCount = 0;
+    this.usedSlots = 0;
+    this.ownerThread = ownerThread;
   }
 
   @SafeVarargs
   public static <E> PySet<E> of(E... elements) {
-    var set = new PySet<E>();
-    for (var element : elements) {
-      Objects.requireNonNull(element);
-      set.add(element);
-    }
-    return set;
+    return of(Thread.currentThread(), elements);
   }
 
   @SafeVarargs
   public static <E> PySet<E> frozen(E... elements) {
-    return of(elements).freeze();
+    return of(null, elements);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <E> PySet<E> of(Thread ownerThread, E[] elements) {
+    Objects.requireNonNull(elements);
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, elements.length);
+    var hashes = new long[entryCapacity];
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacityFor(elements.length)];
+    var size = 0;
+    for (var element : elements) {
+      Objects.requireNonNull(element);
+      size = appendIfAbsent(element, HashingIntrinsics.$hash$(element), hashes, values, table, size);
+    }
+    return new PySet<>(hashes, values, size, size, table, size, ownerThread);
   }
 
   public int size() {
@@ -97,7 +109,7 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkOwner();
     var hash = HashingIntrinsics.$hash$(element);
-    return findSlot(element, hash) >= 0;
+    return findSlot(table, hashes, values, element, hash) >= 0;
   }
 
   /// Python-style insertion: if already present, leaves existing entry and insertion order intact.
@@ -109,7 +121,7 @@ public final class PySet<E> {
 
   /// Same as [#add] for an element whose hash is already known.
   private boolean addHashed(E element, long hash) {
-    if (findSlot(element, hash) >= 0) {
+    if (findSlot(table, hashes, values, element, hash) >= 0) {
       return false;
     }
     // Rebuild when the entry arrays are full, or to keep the load factor <= 2/3 across live
@@ -130,50 +142,56 @@ public final class PySet<E> {
     Objects.requireNonNull(other, "other");
     checkOwner();
     other.checkOwner();
-    var result = new PySet<E>(
-        Math.max(DEFAULT_ENTRY_CAPACITY, this.size + other.size),
-        tableCapacityFor(this.size + other.size),
-        ownerThread);
+    var estimated = this.size + other.size;
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, estimated);
+    var hashes = new long[entryCapacity];
+    @SuppressWarnings("unchecked")
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacityFor(estimated)];
+    var size = 0;
     for (var i = 0; i < this.entryCount; i++) {
       var value = this.values[i];
       if (value != null) {
-        result.addHashed(value, this.hashes[i]);
+        size = appendIfAbsent(value, this.hashes[i], hashes, values, table, size);
       }
     }
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
       if (value != null) {
-        result.addHashed(value, other.hashes[i]);
+        size = appendIfAbsent(value, other.hashes[i], hashes, values, table, size);
       }
     }
-    return result;
+    return new PySet<>(hashes, values, size, size, table, size, ownerThread);
   }
 
   public PySet<E> and(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
     checkOwner();
     other.checkOwner();
-    var result = new PySet<E>(DEFAULT_ENTRY_CAPACITY, DEFAULT_TABLE_CAPACITY, ownerThread);
-    if (this.size == 0 || other.size == 0) {
-      return result;
-    }
+    var estimated = Math.min(this.size, other.size);
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, estimated);
+    var hashes = new long[entryCapacity];
+    @SuppressWarnings("unchecked")
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacityFor(estimated)];
+    var size = 0;
 
     if (this.size <= other.size) {
       for (var i = 0; i < this.entryCount; i++) {
         var candidate = this.values[i];
-        if (candidate != null && other.containsValue(candidate, this.hashes[i])) {
-          result.addHashed(candidate, this.hashes[i]);
+        if (candidate != null && findSlot(other.table, other.hashes, other.values, candidate, this.hashes[i]) >= 0) {
+          size = appendIfAbsent(candidate, this.hashes[i], hashes, values, table, size);
         }
       }
     } else {
       for (var i = 0; i < other.entryCount; i++) {
         var candidate = other.values[i];
-        if (candidate != null && this.containsValue(candidate, other.hashes[i])) {
-          result.addHashed(candidate, other.hashes[i]);
+        if (candidate != null && findSlot(this.table, this.hashes, this.values, candidate, other.hashes[i]) >= 0) {
+          size = appendIfAbsent(candidate, other.hashes[i], hashes, values, table, size);
         }
       }
     }
-    return result;
+    return new PySet<>(hashes, values, size, size, table, size, ownerThread);
   }
 
   public PySet<E> xor(PySet<? extends E> other) {
@@ -181,40 +199,45 @@ public final class PySet<E> {
     checkOwner();
     other.checkOwner();
     var estimated = this.size + other.size;
-    var result = new PySet<E>(
-        Math.max(DEFAULT_ENTRY_CAPACITY, estimated),
-        tableCapacityFor(estimated),
-        ownerThread);
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, estimated);
+    var hashes = new long[entryCapacity];
+    @SuppressWarnings("unchecked")
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacityFor(estimated)];
+    var size = 0;
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
-      if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
-        result.addHashed(candidate, this.hashes[i]);
+      if (candidate != null && !(findSlot(other.table, other.hashes, other.values, candidate, this.hashes[i]) >= 0)) {
+        size = appendIfAbsent(candidate, this.hashes[i], hashes, values, table, size);
       }
     }
     for (var i = 0; i < other.entryCount; i++) {
       var candidate = other.values[i];
-      if (candidate != null && !this.containsValue(candidate, other.hashes[i])) {
-        result.addHashed(candidate, other.hashes[i]);
+      if (candidate != null && !(findSlot(this.table, this.hashes, this.values, candidate, other.hashes[i]) >= 0)) {
+        size = appendIfAbsent(candidate, other.hashes[i], hashes, values, table, size);
       }
     }
-    return result;
+    return new PySet<>(hashes, values, size, size, table, size, ownerThread);
   }
 
   public PySet<E> sub(PySet<? extends E> other) {
     Objects.requireNonNull(other, "other");
     checkOwner();
     other.checkOwner();
-    var result = new PySet<E>(
-        Math.max(DEFAULT_ENTRY_CAPACITY, this.size),
-        tableCapacityFor(this.size),
-        ownerThread);
+    var estimated = this.size;
+    var entryCapacity = Math.max(DEFAULT_ENTRY_CAPACITY, estimated);
+    var hashes = new long[entryCapacity];
+    @SuppressWarnings("unchecked")
+    var values = (E[]) new Object[entryCapacity];
+    var table = new int[tableCapacityFor(estimated)];
+    var size = 0;
     for (var i = 0; i < this.entryCount; i++) {
       var candidate = this.values[i];
-      if (candidate != null && !other.containsValue(candidate, this.hashes[i])) {
-        result.addHashed(candidate, this.hashes[i]);
+      if (candidate != null && !(findSlot(other.table, other.hashes, other.values, candidate, this.hashes[i]) >= 0)) {
+        size = appendIfAbsent(candidate, this.hashes[i], hashes, values, table, size);
       }
     }
-    return result;
+    return new PySet<>(hashes, values, size, size, table, size, ownerThread);
   }
 
   /// Python `isdisjoint()`: true when this set shares no element with `other`.
@@ -224,14 +247,14 @@ public final class PySet<E> {
     other.checkOwner();
     if (this.size <= other.size) {
       for (var i = 0; i < this.entryCount; i++) {
-        if (this.values[i] != null && other.containsValue(this.values[i], this.hashes[i])) {
+        if (this.values[i] != null && findSlot(other.table, other.hashes, other.values, this.values[i], this.hashes[i]) >= 0) {
           return false;
         }
       }
       return true;
     }
     for (var i = 0; i < other.entryCount; i++) {
-      if (other.values[i] != null && this.containsValue(other.values[i], other.hashes[i])) {
+      if (other.values[i] != null && findSlot(table, hashes, values, other.values[i], other.hashes[i]) >= 0) {
         return false;
       }
     }
@@ -247,7 +270,7 @@ public final class PySet<E> {
       return false;
     }
     for (var i = 0; i < this.entryCount; i++) {
-      if (this.values[i] != null && !other.containsValue(this.values[i], this.hashes[i])) {
+      if (this.values[i] != null && !(findSlot(other.table, other.hashes, other.values, this.values[i], this.hashes[i]) >= 0)) {
         return false;
       }
     }
@@ -267,7 +290,7 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkMutable();
     var hash = HashingIntrinsics.$hash$(element);
-    var slot = findSlot(element, hash);
+    var slot = findSlot(table, hashes, values, element, hash);
     if (slot < 0) {
       throw new PyKeyError(StringIntrinsics.$repr$(element));
     }
@@ -279,7 +302,7 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkMutable();
     var hash = HashingIntrinsics.$hash$(element);
-    var slot = findSlot(element, hash);
+    var slot = findSlot(table, hashes, values, element, hash);
     if (slot < 0) {
       return false;
     }
@@ -377,7 +400,7 @@ public final class PySet<E> {
         continue;
       }
       var hash = this.hashes[i];
-      if (!other.containsValue(candidate, hash)) {
+      if (!(findSlot(other.table, other.hashes, other.values, candidate, hash) >= 0)) {
         unlink(findSlotOfEntry(i));
       }
     }
@@ -398,7 +421,7 @@ public final class PySet<E> {
         continue;
       }
       var hash = other.hashes[i];
-      var slot = findSlot(candidate, hash);
+      var slot = findSlot(table, hashes, values, candidate, hash);
       if (slot >= 0) {
         unlink(slot);
       } else {
@@ -419,7 +442,7 @@ public final class PySet<E> {
     for (var i = 0; i < other.entryCount; i++) {
       var value = other.values[i];
       if (value != null) {
-        var slot = findSlot(value, other.hashes[i]);
+        var slot = findSlot(table, hashes, values, value, other.hashes[i]);
         if (slot >= 0) {
           unlink(slot);
         }
@@ -469,7 +492,7 @@ public final class PySet<E> {
     }
     for (var i = 0; i < entryCount; i++) {
       var value = values[i];
-      if (value != null && set.findSlot(value, hashes[i]) < 0) {
+      if (value != null && findSlot(set.table, set.hashes, set.values, value, hashes[i]) < 0) {
         return false;
       }
     }
@@ -565,12 +588,8 @@ public final class PySet<E> {
 
   // -- helpers
 
-  private boolean containsValue(Object candidate, long hash) {
-    return findSlot(candidate, hash) >= 0;
-  }
-
-  /// Returns the table slot holding `target`, or -1 when absent.
-  private int findSlot(Object target, long hash) {
+  /// Looks up a value in arrays being assembled for a new set.
+  private static int findSlot(int[] table, long[] hashes, Object[] values, Object target, long hash) {
     var mask = table.length - 1;
     var slot = ((int) hash) & mask;
     var perturb = hash >>> 5L;
@@ -591,11 +610,23 @@ public final class PySet<E> {
     }
   }
 
+  /// Adds a live entry to local arrays if it is not already present, and returns the new size.
+  /// The arrays are still private local state, will be published later
+  private static <E> int appendIfAbsent(
+      E element, long hash, long[] hashes, E[] values, int[] table, int size) {
+    if (findSlot(table, hashes, values, element, hash) >= 0) {
+      return size;
+    }
+    hashes[size] = hash;
+    values[size] = element;
+    insertIntoEmptyTable(table, hash, size);
+    return size + 1;
+  }
+
   /// Returns the live entry stored at the lowest probe-table slot (the one `pop()` removes),
   /// or -1 when the set is empty.
   private int firstLiveEntry() {
-    for (var slot = 0; slot < table.length; slot++) {
-      var raw = table[slot];
+    for (var raw : table) {
       if (raw != EMPTY && raw != DELETED) {
         return raw - 1;
       }
@@ -639,6 +670,22 @@ public final class PySet<E> {
         if (raw == EMPTY) {
           usedSlots++;  // reusing a tombstone keeps the used slot count unchanged
         }
+        table[slot] = entryIndex + 1;
+        return;
+      }
+      slot = ((int)(slot * 5 + 1 + perturb)) & mask;
+      perturb >>>= 5;
+    }
+  }
+
+  /// Inserts an entry into an initially empty table being assembled for a new set.
+  private static void insertIntoEmptyTable(int[] table, long hash, int entryIndex) {
+    var mask = table.length - 1;
+    var slot = ((int) hash) & mask;
+    var perturb = hash >>> 5;
+    while (true) {
+      var raw = table[slot];
+      if (raw == EMPTY || raw == DELETED) {
         table[slot] = entryIndex + 1;
         return;
       }
@@ -694,8 +741,8 @@ public final class PySet<E> {
     }
   }
 
-  /// Every mutation requires a mutable set owned by the current thread; the ownership
-  /// check is repeated here so a frozen set reports its immutability only to the owner thread.
+  /// Every mutation requires a mutable set owned by the current thread; a frozen set reports
+  /// its immutability regardless of which thread attempts the mutation.
   private void checkMutable() {
     if (Thread.currentThread() != ownerThread) {
       if (ownerThread == null) {
