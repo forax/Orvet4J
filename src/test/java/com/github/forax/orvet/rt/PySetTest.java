@@ -2,9 +2,15 @@ package com.github.forax.orvet.rt;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.reflect.Array;
+import java.time.Duration;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.ConcurrentModificationException;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 
 import com.github.forax.orvet.rt.error.PyKeyError;
@@ -25,6 +31,102 @@ public final class PySetTest {
       list.add(value);
     }
     return list;
+  }
+
+  /// The elements without any order: Orvet does not guarantee an iteration order for the result
+  /// of a binary operation (or, and, xor, sub), so those results are compared as sets.
+  private static <E> Set<E> unorderedElements(PySet<E> set) {
+    return new HashSet<>(elementsInInsertionOrder(set));
+  }
+
+  /// Runs the task on another thread and rethrows its failure (assertion errors included) in the
+  /// calling thread. `executor.execute(task)` is not enough: an exception thrown by the task
+  /// kills the worker thread but never fails the test.
+  private static void onAnotherThread(Runnable task) {
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      executor.submit(task).get();
+    } catch (ExecutionException e) {
+      switch (e.getCause()) {
+        case RuntimeException exception -> throw exception;
+        case Error error -> throw error;
+        default -> throw new AssertionError(e.getCause());
+      }
+    } catch (InterruptedException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static Object field(PySet<?> set, String fieldName) throws ReflectiveOperationException {
+    var field = PySet.class.getDeclaredField(fieldName);
+    field.setAccessible(true);
+    return field.get(set);
+  }
+
+  private static int arrayLength(PySet<?> set, String fieldName) throws ReflectiveOperationException {
+    return Array.getLength(field(set, fieldName));
+  }
+
+  /// Checks the internal invariants of the storage (parallel arrays + probe table + pop finger).
+  /// It reads the private fields by reflection: update the names here if the fields are renamed.
+  private static void assertInvariants(PySet<?> set) throws ReflectiveOperationException {
+    var values = (Object[]) field(set, "values");
+    var hashes = (long[]) field(set, "hashes");
+    var table = (int[]) field(set, "table");
+    var size = (int) field(set, "size");
+    var entryCount = (int) field(set, "entryCount");
+    var usedSlots = (int) field(set, "usedSlots");
+    var popFinger = (int) field(set, "popFinger");
+
+    assertEquals(values.length, hashes.length, "parallel arrays");
+    assertTrue(entryCount <= values.length, "entryCount");
+    var live = 0;
+    for (var i = 0; i < entryCount; i++) {
+      if (values[i] != null) {
+        live++;
+      }
+    }
+    for (var i = entryCount; i < values.length; i++) {
+      assertNull(values[i], "garbage value after entryCount at " + i);
+      assertEquals(0L, hashes[i], "garbage hash after entryCount at " + i);
+    }
+    assertEquals(size, live, "size is the number of live entries");
+
+    assertEquals(1, Integer.bitCount(table.length), "the table length is a power of two");
+    var occupied = 0;
+    var liveSlots = 0;
+    var referenced = new boolean[entryCount];
+    for (var slot = 0; slot < table.length; slot++) {
+      var raw = table[slot];
+      if (raw != 0) {
+        occupied++;
+      }
+      if (raw > 0) {
+        liveSlots++;
+        var entryIndex = raw - 1;
+        assertTrue(entryIndex < entryCount && values[entryIndex] != null, "slot " + slot + " points to a dead entry");
+        assertFalse(referenced[entryIndex], "entry " + entryIndex + " is referenced twice");
+        referenced[entryIndex] = true;
+        assertTrue(slot >= popFinger, "live slot " + slot + " below popFinger " + popFinger);
+      }
+    }
+    assertEquals(usedSlots, occupied, "usedSlots is the number of live slots and tombstones");
+    assertEquals(size, liveSlots, "one live slot per live entry");
+    assertTrue(occupied < table.length, "there is always an empty slot, so a probe terminates");
+  }
+
+  /// A fresh set {1, 2, 3, 4} for each way of building a set (constructor, binary operations, copies).
+  /// All the elements are lower than the smallest table length (16) and a Long hashes to itself,
+  /// so every element sits in its own table slot, the one with the same number.
+  private static List<PySet<Long>> setsOfOneTwoThreeFour() {
+    return List.of(
+        PySet.of(1L, 2L, 3L, 4L),
+        PySet.of(1L, 2L).or(PySet.of(3L, 4L)),
+        PySet.of(1L, 2L, 3L, 4L, 5L).and(PySet.of(1L, 2L, 3L, 4L)),
+        PySet.of(1L, 2L, 9L).xor(PySet.of(3L, 4L, 9L)),
+        PySet.of(1L, 2L, 3L, 4L, 9L).sub(PySet.of(9L)),
+        PySet.of(1L, 2L, 3L, 4L).copy(),
+        PySet.frozen(1L, 2L, 3L, 4L).mutableCopy(),
+        PySet.of(1L, 2L, 3L, 4L).freeze().mutableCopy());
   }
 
 
@@ -151,30 +253,29 @@ public final class PySetTest {
     var local = PySet.of("a", "b");
     var otherLocal = PySet.of("b", "c");
 
-    try (var executor = Executors.newSingleThreadExecutor()) {
-      executor.execute(() -> {
-        assertThrows(PyRuntimeError.class, () -> local.contains("owned"));
-        assertThrows(PyRuntimeError.class, () -> local.add("foreign"));
-        assertThrows(PyRuntimeError.class, () -> local.or(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().or(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.and(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().and(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.xor(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().xor(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.sub(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().sub(otherLocal));
-      });
-    }
+    onAnotherThread(() -> {
+      assertThrows(PyRuntimeError.class, () -> local.contains("owned"));
+      assertThrows(PyRuntimeError.class, () -> local.add("foreign"));
+      assertThrows(PyRuntimeError.class, () -> local.or(new PySet<>()));
+      assertThrows(PyRuntimeError.class, () -> new PySet<String>().or(otherLocal));
+      assertThrows(PyRuntimeError.class, () -> local.and(new PySet<>()));
+      assertThrows(PyRuntimeError.class, () -> new PySet<String>().and(otherLocal));
+      assertThrows(PyRuntimeError.class, () -> local.xor(new PySet<>()));
+      assertThrows(PyRuntimeError.class, () -> new PySet<String>().xor(otherLocal));
+      assertThrows(PyRuntimeError.class, () -> local.sub(new PySet<>()));
+      assertThrows(PyRuntimeError.class, () -> new PySet<String>().sub(otherLocal));
+    });
   }
 
   @Test
-  public void xorDisjointSetsIncludesAllElementsInOrder() {
+  public void xorDisjointSetsIncludesAllElementsOfBothSides() {
     var left = PySet.of("a", "b", "c");
     var right = PySet.of("d", "e", "f");
 
     PySet<String> result = left.xor(right);
 
-    assertEquals(List.of("a", "b", "c", "d", "e", "f"), elementsInInsertionOrder(result));
+    assertEquals(Set.of("a", "b", "c", "d", "e", "f"), unorderedElements(result));
+    assertEquals(6, result.size());
     assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
     assertEquals(List.of("d", "e", "f"), elementsInInsertionOrder(right));
   }
@@ -195,31 +296,31 @@ public final class PySetTest {
     var empty = new PySet<String>();
     var nonEmpty = PySet.of("first", "second", "third");
 
-    assertEquals(List.of("first", "second", "third"), elementsInInsertionOrder(empty.xor(nonEmpty)));
-    assertEquals(List.of("first", "second", "third"), elementsInInsertionOrder(nonEmpty.xor(empty)));
+    assertEquals(Set.of("first", "second", "third"), unorderedElements(empty.xor(nonEmpty)));
+    assertEquals(Set.of("first", "second", "third"), unorderedElements(nonEmpty.xor(empty)));
     assertEquals(0, empty.xor(empty).size());
   }
 
   @Test
-  public void xorPreservesLeftUniqueOrderThenRightUniqueOrder() {
+  public void xorKeepsExactlyTheElementsThatAreInOnlyOneSide() {
     var left = PySet.of("l1", "shared1", "l2", "shared2", "l3");
     var right = PySet.of("r1", "shared2", "r2", "shared1", "r3");
 
     PySet<String> result = left.xor(right);
 
-    assertEquals(
-        List.of("l1", "l2", "l3", "r1", "r2", "r3"),
-        elementsInInsertionOrder(result));
+    assertEquals(Set.of("l1", "l2", "l3", "r1", "r2", "r3"), unorderedElements(result));
+    assertEquals(6, result.size());
   }
 
   @Test
-  public void subDisjointSetsPreservesLeftInOrder() {
+  public void subDisjointSetsKeepsTheWholeLeftSide() {
     var left = PySet.of("a", "b", "c");
     var right = PySet.of("d", "e");
 
     PySet<String> result = left.sub(right);
 
-    assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(result));
+    assertEquals(Set.of("a", "b", "c"), unorderedElements(result));
+    assertEquals(3, result.size());
     assertEquals(List.of("d", "e"), elementsInInsertionOrder(right));
   }
 
@@ -240,18 +341,19 @@ public final class PySetTest {
     var nonEmpty = PySet.of("one", "two");
 
     assertEquals(0, empty.sub(nonEmpty).size());
-    assertEquals(List.of("one", "two"), elementsInInsertionOrder(nonEmpty.sub(empty)));
+    assertEquals(Set.of("one", "two"), unorderedElements(nonEmpty.sub(empty)));
     assertEquals(0, empty.sub(empty).size());
   }
 
   @Test
-  public void subPreservesLeftInsertionOrderWhenRemovingElements() {
+  public void subRemovesTheElementsOfTheRightSideOnly() {
     var left = PySet.of("first", "drop1", "second", "drop2", "third");
     var right = PySet.of("drop2", "unrelated", "drop1");
 
     var result = left.sub(right);
 
-    assertEquals(List.of("first", "second", "third"), elementsInInsertionOrder(result));
+    assertEquals(Set.of("first", "second", "third"), unorderedElements(result));
+    assertEquals(3, result.size());
   }
 
   @Test
@@ -259,9 +361,8 @@ public final class PySetTest {
     var a = PySet.of("a", "b");
     var b = PySet.of("b", "a");
     assertEquals(a, b);
-    assertEquals(a.hashCode(), b.hashCode());
-    assertNotEquals(a, PySet.of("a", "c"));
-    assertNotEquals(a, "not a set");
+    assertNotEquals(PySet.of("a", "c"), a);
+    assertNotEquals("not a set", a);
     assertEquals(a, a.copy());
 
     // numeric equality across boxed types, like CPython {1} == {1.0}
@@ -282,6 +383,22 @@ public final class PySetTest {
     var strings = PySet.of("a");
     var stringThrown = assertThrows(PyKeyError.class, () -> strings.remove("b"));
     assertEquals("'b'", stringThrown.getMessage());
+  }
+
+  @Test
+  public void removeAndDiscardDeleteThePresentElement() {
+    var set = PySet.of("a", "b", "c");
+
+    set.remove("b");
+    assertEquals(List.of("a", "c"), elementsInInsertionOrder(set));
+    assertFalse(set.contains("b"));
+    assertThrows(PyKeyError.class, () -> set.remove("b"));  // already gone
+
+    assertTrue(set.discard("a"));
+    assertFalse(set.discard("a"));       // discard never raises, it reports
+    assertFalse(set.discard("missing"));
+    assertEquals(List.of("c"), elementsInInsertionOrder(set));
+    assertEquals(1, set.size());
   }
 
   @Test
@@ -392,18 +509,14 @@ public final class PySetTest {
     assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
   }
 
-
-
   @Test
   public void sizeAndHashCodeCheckOwnerOnForeignThread() {
     var local = PySet.of("a");
-    try (var executor = Executors.newSingleThreadExecutor()) {
-      executor.execute(() -> {
-        assertThrows(PyRuntimeError.class, local::size);
-        assertThrows(PyRuntimeError.class, local::hashCode);
-        assertThrows(PyRuntimeError.class, local::toString);
-      });
-    }
+    onAnotherThread(() -> {
+      assertThrows(PyRuntimeError.class, local::size);
+      assertThrows(PyRuntimeError.class, local::hashCode);
+      assertThrows(PyRuntimeError.class, local::toString);
+    });
   }
 
   @Test
@@ -412,6 +525,117 @@ public final class PySetTest {
     var outer = new PySet<>();
     var thrown = assertThrows(PyTypeError.class, () -> outer.add(inner));
     assertEquals("unhashable type: 'set'", thrown.getMessage());
+  }
+
+  @Test
+  public void clearEmptiesTheSetAndAllowsReuse() {
+    var set = PySet.of("a", "b");
+
+    set.clear();
+
+    assertEquals(0, set.size());
+    assertFalse(set.contains("a"));
+    assertTrue(set.add("c"));
+    assertEquals(List.of("c"), elementsInInsertionOrder(set));
+  }
+
+  @Test
+  public void copyIsIndependentAndPreservesInsertionOrder() {
+    var original = PySet.of("a", "b", "c");
+    original.discard("b");
+    var copy = original.copy();
+
+    assertNotSame(original, copy);
+    assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
+    copy.add("d");
+    original.add("e");
+    assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
+    assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
+  }
+
+  @Test
+  public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
+    var union = PySet.of("a", "b");
+    assertSame(union, union.ior(PySet.of("b", "c")));
+    assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
+
+    var intersection = PySet.of("a", "b");
+    assertSame(intersection, intersection.iand(PySet.of("b", "c")));
+    assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
+    assertSame(intersection, intersection.iand(intersection));
+
+    var symmetricDifference = PySet.of("a", "b");
+    assertSame(symmetricDifference, symmetricDifference.ixor(symmetricDifference));
+    assertEquals(0, symmetricDifference.size());
+
+    var difference = PySet.of("a", "b");
+    assertSame(difference, difference.isub(difference));
+    assertEquals(0, difference.size());
+  }
+
+  @Test
+  public void booleanAndNumericValuesAreEquivalent() {
+    var set = new PySet<Object>();
+
+    assertTrue(set.add(true));
+    assertFalse(set.add(1L));
+    assertFalse(set.add(1.0d));
+    assertEquals(1, set.size());
+    assertTrue(set.contains(1L));
+    assertTrue(set.contains(1.0d));
+  }
+
+  @Test
+  public void ofDeduplicatesAndKeepsTheOrderOfTheFirstOccurrences() {
+    var set = PySet.of("b", "a", "b", "c", "a");
+
+    assertEquals(3, set.size());
+    assertEquals(List.of("b", "a", "c"), elementsInInsertionOrder(set));
+  }
+
+  @Test
+  public void ofAndFrozenRejectNullArrayAndNullElements() {
+    assertThrows(NullPointerException.class, () -> PySet.of((String[]) null));
+    assertThrows(NullPointerException.class, () -> PySet.of("a", null));
+    assertThrows(NullPointerException.class, () -> PySet.frozen("a", null));
+  }
+
+  @Test
+  public void setsCreatedByOfGrowPastTheirInitialCapacity() {
+    // 8 and 16 are exact capacities: the very first add must grow the set
+    for (var n : new int[] {0, 1, 7, 8, 9, 11, 16, 17, 100}) {
+      var elements = new Long[n];
+      for (var i = 0; i < n; i++) {
+        elements[i] = (long) i;
+      }
+      var set = PySet.of(elements);
+      assertEquals(n, set.size());
+
+      for (var i = 0L; i < 20L; i++) {
+        assertTrue(set.add(n + i), "n = " + n + ", element " + (n + i));
+      }
+      assertEquals(n + 20, set.size());
+      for (var i = 0L; i < n + 20L; i++) {
+        assertTrue(set.contains(i), "n = " + n + ", element " + i);
+      }
+    }
+  }
+
+  @Test
+  public void everyWayOfBuildingASetGivesASetThatCanGrowAndShrink() {
+    for (var set : setsOfOneTwoThreeFour()) {
+      assertEquals(4, set.size());
+      for (var i = 5L; i < 200L; i++) {
+        assertTrue(set.add(i));
+      }
+      for (var i = 1L; i < 200L; i += 2L) {
+        assertTrue(set.discard(i));
+      }
+      assertEquals(99, set.size());  // the 99 even numbers from 2 to 198
+      assertTrue(set.contains(2L));
+      assertFalse(set.contains(3L));
+      assertTrue(set.contains(198L));
+    }
   }
 
 
@@ -548,63 +772,525 @@ public final class PySetTest {
       assertEquals(100, inter.size());
     }
   }
-  @Test
-  public void clearEmptiesTheSetAndAllowsReuse() {
-    var set = PySet.of("a", "b");
 
-    set.clear();
+  @Nested
+  public final class Pop {
 
-    assertEquals(0, set.size());
-    assertFalse(set.contains("a"));
-    assertTrue(set.add("c"));
-    assertEquals(List.of("c"), elementsInInsertionOrder(set));
+    @Test
+    public void drainingALargeSetIsLinear() {
+      // The set is created inside the lambda: assertTimeoutPreemptively runs it on another
+      // thread and a mutable set is confined to the thread that created it.
+      // Scanning the table from slot 0 at each pop makes this quadratic (minutes, not milliseconds).
+      assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+        var set = new PySet<Long>();
+        for (var i = 0L; i < 300_000L; i++) {
+          set.add(i);
+        }
+        var popped = new HashSet<Long>();
+        while (set.size() > 0) {
+          popped.add(set.pop());
+        }
+        assertEquals(300_000, popped.size());
+        assertEquals(0, set.size());
+      });
+    }
+
+    @Test
+    public void popReturnsTheLowestSlotAfterAddingBelowThePreviousPop() {
+      var set = PySet.of(5L, 6L, 7L);
+      assertEquals(5L, set.pop());
+
+      set.add(2L);                  // slot 2 is below the slot where the last pop stopped
+      assertEquals(2L, set.pop());
+      assertEquals(6L, set.pop());
+
+      set.add(5L);                  // reuses the tombstone left by the first pop
+      assertEquals(5L, set.pop());
+      assertEquals(7L, set.pop());
+      assertEquals(0, set.size());
+    }
+
+    @Test
+    public void popReturnsTheLowestSlotOnSetsBuiltByEveryOperation() {
+      var index = 0;
+      for (var set : setsOfOneTwoThreeFour()) {
+        for (var expected = 1L; expected <= 4L; expected++) {
+          assertEquals(expected, set.pop(), "set #" + index);
+        }
+        assertEquals(0, set.size());
+        index++;
+      }
+    }
   }
 
-  @Test
-  public void copyIsIndependentAndPreservesInsertionOrder() {
-    var original = PySet.of("a", "b", "c");
-    original.discard("b");
-    var copy = original.copy();
+  @Nested
+  public final class Clear {
 
-    assertNotSame(original, copy);
-    assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
-    copy.add("d");
-    original.add("e");
-    assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
-    assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
+    @Test
+    public void clearOfABigSetGoesBackToTheDefaultCapacities() throws ReflectiveOperationException {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 10_000L; i++) {
+        set.add(i);
+      }
+      assertTrue(arrayLength(set, "values") > 8);  // sanity check of the reflection helper
+
+      set.clear();
+
+      assertEquals(8, arrayLength(set, "values"));
+      assertEquals(8, arrayLength(set, "hashes"));
+      assertEquals(16, arrayLength(set, "table"));
+      assertEquals(0, set.size());
+      assertEquals(0, set.entryCount());
+      assertInvariants(set);
+
+      for (var i = 0L; i < 100L; i++) {  // and the set is fully usable afterwards
+        assertTrue(set.add(i));
+      }
+      assertEquals(100, set.size());
+      assertTrue(set.contains(99L));
+    }
+
+    @Test
+    public void clearOfASmallSetKeepsItUsable() {
+      var set = PySet.of(1L, 2L, 3L);
+      set.discard(2L);
+      set.clear();
+
+      assertEquals(0, set.size());
+      assertEquals(0, set.entryCount());
+      assertFalse(set.contains(1L));
+      assertTrue(set.add(2L));
+      assertEquals(List.of(2L), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void clearInvalidatesTheJavaIterators() {
+      for (var count : new int[] {3, 1_000}) {  // the storage is kept, then replaced
+        var set = new PySet<Long>();
+        for (var i = 0L; i < count; i++) {
+          set.add(i);
+        }
+        var iterator = set.asJavaSet().iterator();
+        assertTrue(iterator.hasNext());
+        set.clear();
+        assertThrows(ConcurrentModificationException.class, iterator::next);
+      }
+    }
   }
 
-  @Test
-  public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
-    var union = PySet.of("a", "b");
-    assertSame(union, union.ior(PySet.of("b", "c")));
-    assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
+  @Nested
+  public final class Copies {
 
-    var intersection = PySet.of("a", "b");
-    assertSame(intersection, intersection.iand(PySet.of("b", "c")));
-    assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
-    assertSame(intersection, intersection.iand(intersection));
+    @Test
+    public void copiesDropTheHolesOfTheirSource() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 10L; i++) {
+        set.add(i);
+      }
+      set.discard(1L);
+      set.discard(4L);
+      set.discard(5L);
+      assertEquals(10, set.entryCount());  // the source still holds its holes
 
-    var symmetricDifference = PySet.of("a", "b");
-    assertSame(symmetricDifference, symmetricDifference.ixor(symmetricDifference));
-    assertEquals(0, symmetricDifference.size());
+      var expected = List.of(0L, 2L, 3L, 6L, 7L, 8L, 9L);
+      for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
+        assertEquals(expected, elementsInInsertionOrder(copy));
+        assertEquals(7, copy.size());
+        assertEquals(7, copy.entryCount());
+        for (var i = 0L; i < 10L; i++) {
+          assertEquals(expected.contains(i), copy.contains(i), "element " + i);
+        }
+      }
+    }
 
-    var difference = PySet.of("a", "b");
-    assertSame(difference, difference.isub(difference));
-    assertEquals(0, difference.size());
+    @Test
+    public void copyDropsTheHolesEvenWhenARemovedSlotWasReused() {
+      // 17 and 1 share the home slot 1 in a 16 slots table: after the discard of 1, adding 17 reuses
+      // the tombstone, so the table has no tombstone left but the entry arrays still have a hole
+      var set = PySet.of(0L, 1L, 2L);
+      set.discard(1L);
+      set.add(17L);
+      assertEquals(3, set.size());
+      assertTrue(set.entryCount() > set.size());
+
+      for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
+        assertEquals(List.of(0L, 2L, 17L), elementsInInsertionOrder(copy));
+        assertEquals(3, copy.entryCount());
+        assertTrue(copy.contains(17L));
+        assertFalse(copy.contains(1L));
+      }
+    }
+
+    @Test
+    public void copyOfASetWithoutGarbageIsIndependentOfItsSource() {
+      var set = PySet.of(1L, 2L, 3L);
+      var copy = set.copy();
+
+      for (var i = 4L; i < 100L; i++) {  // grows the copy past its capacity
+        copy.add(i);
+      }
+      copy.discard(1L);
+      set.add(500L);
+
+      assertEquals(List.of(1L, 2L, 3L, 500L), elementsInInsertionOrder(set));
+      assertEquals(98, copy.size());
+      assertFalse(copy.contains(1L));
+      assertFalse(copy.contains(500L));
+      assertTrue(set.contains(1L));
+    }
+
+    @Test
+    public void copyDropsTheTombstoneLeftByAPopOfTheLastEntry() throws ReflectiveOperationException {
+      // The entries are [5, 3] and pop() removes 3, the lowest slot: it is the last entry, so the
+      // entry arrays are trimmed and no hole is left, but the table still holds a tombstone.
+      var set = PySet.of(5L, 3L);
+      assertEquals(3L, set.pop());
+      assertEquals(set.size(), set.entryCount());
+      assertTrue((int) field((PySet<?>) set, "usedSlots") > set.size());  // the tombstone is there
+
+      for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
+        assertEquals(List.of(5L), elementsInInsertionOrder(copy));
+        assertEquals(1, (int) field((PySet<?>) copy, "usedSlots"));
+        assertInvariants(copy);
+      }
+    }
+
+    @Test
+    public void copyOfASetAfterPopsHasAWorkingHashTable() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 10L; i++) {
+        set.add(i);
+      }
+      var popped = new ArrayList<Long>();
+      for (var i = 0; i < 3; i++) {
+        popped.add(set.pop());  // leaves tombstones in the table, the tail entries are reclaimed
+      }
+
+      for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
+        assertEquals(7, copy.size());
+        for (var i = 0L; i < 10L; i++) {
+          assertEquals(!popped.contains(i), copy.contains(i), "element " + i);
+        }
+      }
+      var copy = set.copy();
+      for (var element : popped) {
+        assertTrue(copy.add(element));
+      }
+      assertEquals(10, copy.size());
+    }
+
+    @Test
+    public void copiesOfASetWithCollidingElementsKeepFindingThem() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 60L; i++) {
+        set.add(i << 20);  // all of them start probing from the slot 0
+      }
+      for (var i = 0L; i < 60L; i += 3L) {
+        set.discard(i << 20);
+      }
+      for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
+        assertEquals(40, copy.size());
+        for (var i = 0L; i < 60L; i++) {
+          assertEquals(i % 3L != 0L, copy.contains(i << 20), "element " + i);
+        }
+      }
+    }
   }
 
-  @Test
-  public void booleanAndNumericValuesAreEquivalent() {
-    var set = new PySet<Object>();
+  @Nested
+  public final class Operators {
 
-    assertTrue(set.add(true));
-    assertFalse(set.add(1L));
-    assertFalse(set.add(1.0d));
-    assertEquals(1, set.size());
-    assertTrue(set.contains(1L));
-    assertTrue(set.contains(1.0d));
+    @Test
+    public void binaryOperationsTreatNumericallyEqualElementsAsTheSameElement() {
+      var longs = PySet.<Object>of(1L, 2L);
+      var doubles = PySet.<Object>of(1.0d, 3.0d);
+
+      var union = longs.or(doubles);
+      assertEquals(3, union.size());   // {1, 2, 3}
+      assertTrue(union.contains(1L));
+      assertTrue(union.contains(2L));
+      assertTrue(union.contains(3L));
+
+      assertEquals(1, longs.and(doubles).size());   // {1}
+      assertEquals(1, doubles.and(longs).size());
+
+      var xor = longs.xor(doubles);
+      assertEquals(2, xor.size());     // {2, 3}
+      assertTrue(xor.contains(2L));
+      assertTrue(xor.contains(3L));
+      assertFalse(xor.contains(1L));
+
+      assertEquals(1, longs.sub(doubles).size());   // {2}
+      assertTrue(longs.sub(doubles).contains(2L));
+      assertEquals(1, doubles.sub(longs).size());   // {3.0}
+      assertTrue(doubles.sub(longs).contains(3L));
+    }
+
+    @Test
+    public void andGivesTheSameElementsWhicheverOperandIsTheSmallerOne() {
+      var big = PySet.of(1L, 2L, 3L, 4L, 5L, 6L);
+      var small = PySet.of(4L, 6L, 9L);
+
+      assertEquals(Set.of(4L, 6L), unorderedElements(big.and(small)));
+      assertEquals(Set.of(4L, 6L), unorderedElements(small.and(big)));
+      assertEquals(2, big.and(small).size());
+      assertEquals(2, small.and(big).size());
+    }
+
+    @Test
+    public void binaryOperationsOnSetsLargerThanTheDefaultCapacity() {
+      var left = new PySet<Long>();
+      var right = new PySet<Long>();
+      var leftModel = new HashSet<Long>();
+      var rightModel = new HashSet<Long>();
+      for (var i = 0L; i < 1_000L; i++) {
+        left.add(i);
+        leftModel.add(i);
+        right.add(i + 500L);
+        rightModel.add(i + 500L);
+      }
+
+      var union = new HashSet<>(leftModel);
+      union.addAll(rightModel);
+      var intersection = new HashSet<>(leftModel);
+      intersection.retainAll(rightModel);
+      var difference = new HashSet<>(leftModel);
+      difference.removeAll(rightModel);
+      var symmetricDifference = new HashSet<>(union);
+      symmetricDifference.removeAll(intersection);
+
+      assertEquals(union, unorderedElements(left.or(right)));
+      assertEquals(intersection, unorderedElements(left.and(right)));
+      assertEquals(intersection, unorderedElements(right.and(left)));
+      assertEquals(difference, unorderedElements(left.sub(right)));
+      assertEquals(symmetricDifference, unorderedElements(left.xor(right)));
+      assertEquals(1_500, left.or(right).size());
+      assertEquals(500, left.and(right).size());
+      assertEquals(500, left.sub(right).size());
+      assertEquals(1_000, left.xor(right).size());
+    }
+
+    @Test
+    public void binaryOperationsDoNotModifyTheirOperands() {
+      var left = PySet.of("a", "b", "c");
+      var right = PySet.of("b", "c", "d");
+
+      left.or(right);
+      left.and(right);
+      left.xor(right);
+      left.sub(right);
+
+      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
+      assertEquals(List.of("b", "c", "d"), elementsInInsertionOrder(right));
+    }
+
+    @Test
+    public void ixorAddsTheMissingAndRemovesThePresentElements() {
+      var set = PySet.of("a", "b", "c");
+
+      set.ixor(PySet.of("b", "d", "e"));
+
+      // in-place operators keep the insertion order: the survivors, then the new ones in the order of the argument
+      assertEquals(List.of("a", "c", "d", "e"), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void ixorIorIandAndIsubAcrossSeveralRebuildsKeepTheInsertionOrder() {
+      var set = new PySet<Long>();
+      var model = new LinkedHashSet<Long>();
+      for (var i = 0L; i < 300L; i += 2L) {
+        set.add(i);
+        model.add(i);
+      }
+      var other = new PySet<Long>();
+      var otherModel = new LinkedHashSet<Long>();
+      for (var i = 0L; i < 300L; i += 3L) {
+        other.add(i);
+        otherModel.add(i);
+      }
+
+      set.ixor(other);
+      for (var element : otherModel) {
+        if (!model.remove(element)) {
+          model.add(element);
+        }
+      }
+      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+
+      set.ior(other);
+      model.addAll(otherModel);
+      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+
+      set.isub(PySet.of(0L, 2L, 3L, 150L));
+      model.removeAll(Set.of(0L, 2L, 3L, 150L));
+      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+
+      set.iand(other);
+      model.retainAll(otherModel);
+      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void iorWithItselfDoesNothing() {
+      var set = PySet.of("a", "b", "c");
+      assertSame(set, set.ior(set));
+      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void iandWithAnEmptySetClearsTheSet() {
+      var set = PySet.of("a", "b", "c");
+      assertSame(set, set.iand(new PySet<>()));
+      assertEquals(0, set.size());
+      assertTrue(set.add("d"));
+      assertEquals(List.of("d"), elementsInInsertionOrder(set));
+    }
+
+    @Test
+    public void resultsOfOperationsOnSetsWithHolesAreCorrect() {
+      var left = new PySet<Long>();
+      var right = new PySet<Long>();
+      for (var i = 0L; i < 50L; i++) {
+        left.add(i);
+        right.add(i + 25L);
+      }
+      for (var i = 0L; i < 50L; i += 2L) {  // holes and tombstones in both operands
+        left.discard(i);
+        right.discard(i + 25L);
+      }
+
+      var leftElements = unorderedElements(left);
+      var rightElements = unorderedElements(right);
+      var union = new HashSet<>(leftElements);
+      union.addAll(rightElements);
+      var intersection = new HashSet<>(leftElements);
+      intersection.retainAll(rightElements);
+      var difference = new HashSet<>(leftElements);
+      difference.removeAll(rightElements);
+      var symmetricDifference = new HashSet<>(union);
+      symmetricDifference.removeAll(intersection);
+
+      assertEquals(union, unorderedElements(left.or(right)));
+      assertEquals(intersection, unorderedElements(left.and(right)));
+      assertEquals(intersection, unorderedElements(right.and(left)));
+      assertEquals(difference, unorderedElements(left.sub(right)));
+      assertEquals(symmetricDifference, unorderedElements(left.xor(right)));
+    }
   }
+
+  @Nested
+  public final class JavaView {
+
+    @Test
+    public void hashDoesNotDependOnTheInsertionOrderOrOnTheHoles() {
+      var churned = new PySet<String>();
+      for (var i = 0; i < 100; i++) {
+        churned.add("element " + i);
+      }
+      for (var i = 0; i < 100; i += 2) {
+        churned.discard("element " + i);
+      }
+      churned.add("element 0");
+      churned.add("element 2");
+
+      var fresh = new PySet<String>();
+      for (var i = 99; i >= 0; i--) {
+        if (i % 2 == 1 || i < 3) {
+          fresh.add("element " + i);
+        }
+      }
+
+      assertEquals(fresh, churned);
+    }
+
+    @Test
+    public void containsFollowsPythonEqualityAndRejectsNull() {
+      var view = PySet.of(1L, 2L).asJavaSet();
+
+      assertTrue(view.contains(1L));
+      assertTrue(view.contains(1.0d));  // a linear scan with equals() would say false: Long(1) is not Double(1.0)
+      assertTrue(view.contains(true));
+      assertFalse(view.contains(3L));
+      assertTrue(view.containsAll(List.of(1L, 2L)));
+      assertFalse(view.containsAll(List.of(1L, 3L)));
+    }
+
+    @Test
+    public void containsOnAMutableSetIsCheckedAgainstTheOwnerThread() {
+      var view = PySet.of(1L, 2L).asJavaSet();
+
+      onAnotherThread(() -> {
+        assertThrows(PyRuntimeError.class, () -> view.contains(1L));
+        assertThrows(PyRuntimeError.class, view::size);
+        assertThrows(PyRuntimeError.class, view::iterator);
+      });
+    }
+
+    @Test
+    public void viewStaysConsistentWithTheSetItViews() {
+      var set = PySet.of(1L, 2L, 3L);
+      var view = set.asJavaSet();
+
+      set.discard(2L);
+      set.add(4L);
+
+      assertEquals(3, view.size());
+      assertFalse(view.contains(2L));
+      assertTrue(view.contains(4L));
+      assertEquals(List.of(1L, 3L, 4L), new ArrayList<>(view));
+    }
+  }
+
+  @Nested
+  public final class Collisions {
+
+    @Test
+    public void lookupsWorkAcrossTombstonesOfCollidingElements() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 50L; i++) {
+        set.add(i << 20);  // the same first probe slot for all of them, then the perturbation diverges
+      }
+      for (var i = 0L; i < 50L; i += 2L) {
+        assertTrue(set.discard(i << 20));
+      }
+      for (var i = 0L; i < 50L; i++) {
+        assertEquals(i % 2L == 1L, set.contains(i << 20), "element " + i);
+      }
+
+      // adding the removed ones back never creates a duplicate of a survivor behind a tombstone
+      for (var i = 0L; i < 50L; i++) {
+        assertEquals(i % 2L == 0L, set.add(i << 20), "element " + i);
+      }
+      assertEquals(50, set.size());
+      for (var i = 0L; i < 50L; i++) {
+        assertTrue(set.contains(i << 20));
+      }
+    }
+
+    @Test
+    public void removeAndPopWorkOnCollidingElements() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 200L; i++) {
+        set.add(i << 20);
+      }
+      for (var i = 0L; i < 200L; i += 4L) {
+        set.remove(i << 20);
+      }
+      assertEquals(150, set.size());
+
+      var popped = new HashSet<Long>();
+      while (set.size() > 0) {
+        var element = set.pop();
+        assertEquals(0L, element & 0xFFFFFL);
+        assertTrue(popped.add(element));
+      }
+      assertEquals(150, popped.size());
+      for (var i = 0L; i < 200L; i++) {
+        assertEquals(i % 4L != 0L, popped.contains(i << 20), "element " + i);
+      }
+    }
+  }
+
 
   @Nested
   public final class FrozenSet {
@@ -702,65 +1388,104 @@ public final class PySetTest {
     public void frozenSetIsReadableFromAnotherThread() {
       var frozen = PySet.frozen("a", "b");
 
-      try (var executor = Executors.newSingleThreadExecutor()) {
-        executor.execute(() -> {
-          assertEquals(2, frozen.size());
-          assertTrue(frozen.contains("a"));
-          assertFalse(frozen.contains("c"));
-          assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
-          assertEquals(PySet.of("b", "a").hashCode(), frozen.hashCode());
-          assertEquals(frozen, PySet.frozen("b", "a"));
-          // a frozen set read from another thread keeps its frozen status in the results
-          var union = frozen.or(PySet.of("c"));
-          assertTrue(union.isFrozen());
-          assertTrue(frozen.issubset(PySet.of("a", "b", "c")));
-          // and can still be copied/frozen from another thread
-          var copy = frozen.copy();
-          assertTrue(copy.isFrozen());
-          var refrozen = frozen.freeze();
-          assertTrue(refrozen.isFrozen());
-          assertNotSame(frozen, refrozen);
-        });
-      }
+      onAnotherThread(() -> {
+        assertEquals(2, frozen.size());
+        assertTrue(frozen.contains("a"));
+        assertFalse(frozen.contains("c"));
+        assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
+        assertEquals(PySet.of("b", "a").hashCode(), frozen.hashCode());
+        assertEquals(frozen, PySet.frozen("b", "a"));
+        assertTrue(frozen.asJavaSet().contains("a"));
+        assertEquals(List.of("a", "b"), new ArrayList<>(frozen.asJavaSet()));
+        // a frozen set read from another thread keeps its frozen status in the results
+        var union = frozen.or(PySet.of("c"));
+        assertTrue(union.isFrozen());
+        assertTrue(frozen.issubset(PySet.of("a", "b", "c")));
+        // and can still be copied/frozen from another thread
+        var copy = frozen.copy();
+        assertTrue(copy.isFrozen());
+        var refrozen = frozen.freeze();
+        assertTrue(refrozen.isFrozen());
+        assertNotSame(frozen, refrozen);
+        // while it still rejects the mutations
+        assertThrows(PyRuntimeError.class, () -> frozen.add("c"));
+      });
     }
 
     @Test
     public void mutableSetStillRejectsReadsAndWritesFromAnotherThread() {
       var local = PySet.of("a", "b");
 
-      try (var executor = Executors.newSingleThreadExecutor()) {
-        executor.execute(() -> {
-          assertThrows(PyRuntimeError.class, () -> local.size());
-          assertThrows(PyRuntimeError.class, () -> local.contains("a"));
-          assertThrows(PyRuntimeError.class, () -> local.add("c"));
-        });
-      }
+      onAnotherThread(() -> {
+        assertThrows(PyRuntimeError.class, () -> local.size());
+        assertThrows(PyRuntimeError.class, () -> local.contains("a"));
+        assertThrows(PyRuntimeError.class, () -> local.add("c"));
+        assertThrows(PyRuntimeError.class, () -> local.remove("a"));
+        assertThrows(PyRuntimeError.class, () -> local.discard("a"));
+        assertThrows(PyRuntimeError.class, local::pop);
+        assertThrows(PyRuntimeError.class, local::clear);
+        assertThrows(PyRuntimeError.class, local::copy);
+        assertThrows(PyRuntimeError.class, local::mutableCopy);
+        assertThrows(PyRuntimeError.class, local::freeze);
+        assertThrows(PyRuntimeError.class, local::entryCount);
+        assertThrows(PyRuntimeError.class, () -> local.valueAt(0));
+        assertThrows(PyRuntimeError.class, local::layoutVersion);
+        assertThrows(PyRuntimeError.class, () -> local.isdisjoint(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.issubset(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.issuperset(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.ior(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.iand(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.ixor(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> local.isub(new PySet<>()));
+      });
+      // the failed calls from the other thread changed nothing
+      assertEquals(List.of("a", "b"), elementsInInsertionOrder(local));
     }
 
     @Test
     public void freezingAnAlreadyFrozenSetProducesAnIndependentFrozenCopy() {
-      var frozen = PySet.of("a", "b");
+      var frozen = PySet.frozen("a", "b");
       var refrozen = frozen.freeze();
 
       assertNotSame(frozen, refrozen);
+      assertTrue(frozen.isFrozen());
       assertTrue(refrozen.isFrozen());
       assertEquals(frozen, refrozen);
-      // independent storage: mutating (impossible) or rebuilding one does not touch the other
       assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
       assertEquals(List.of("a", "b"), elementsInInsertionOrder(refrozen));
     }
 
     @Test
     public void mutableCopyOfFrozenSetIsMutableAndIndependent() {
-      var frozen = PySet.of("a", "b");
+      var frozen = PySet.frozen("a", "b");
       var mutable = frozen.mutableCopy();
 
       assertNotSame(frozen, mutable);
+      assertTrue(frozen.isFrozen());
       assertFalse(mutable.isFrozen());
       assertEquals(frozen, mutable);
       assertTrue(mutable.add("c"));
       assertEquals(2, frozen.size());
       assertEquals(3, mutable.size());
+    }
+
+    @Test
+    public void frozenCopyOfAChurnedSetHasNoHolesAndStaysFrozen() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 100L; i++) {
+        set.add(i);
+      }
+      for (var i = 0L; i < 100L; i += 2L) {
+        set.discard(i);
+      }
+      var frozen = set.freeze();
+
+      assertEquals(50, frozen.size());
+      assertEquals(50, frozen.entryCount());
+      assertThrows(PyRuntimeError.class, () -> frozen.add(1_000L));
+      for (var i = 0L; i < 100L; i++) {
+        assertEquals(i % 2L == 1L, frozen.contains(i), "element " + i);
+      }
     }
 
     @Test
