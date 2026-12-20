@@ -131,7 +131,7 @@ public final class PySetTest {
 
 
   @Nested
-  public final class Other {
+  public final class Basic {
 
     @Test
     public void addAndContainsPreserveInsertionOrderAndRejectDuplicates() {
@@ -172,175 +172,118 @@ public final class PySetTest {
     }
 
     @Test
-    public void orCombinesSetsAndDeduplicates() {
-      var left = new PySet<String>();
-      left.add("a");
-      left.add("b");
-      left.add("c");
+    public void lookupsWorkAcrossTombstonesOfCollidingElements() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 50L; i++) {
+        set.add(i << 20);  // the same first probe slot for all of them, then the perturbation diverges
+      }
+      for (var i = 0L; i < 50L; i += 2L) {
+        assertTrue(set.discard(i << 20));
+      }
+      for (var i = 0L; i < 50L; i++) {
+        assertEquals(i % 2L == 1L, set.contains(i << 20), "element " + i);
+      }
 
-      var right = new PySet<String>();
-      right.add("b");
-      right.add("c");
-      right.add("d");
-
-      PySet<String> union = left.or(right);
-
-      assertEquals(4, union.size());
-      assertTrue(union.contains("a"));
-      assertTrue(union.contains("b"));
-      assertTrue(union.contains("c"));
-      assertTrue(union.contains("d"));
-
-      // Original sets remain unmodified
-      assertEquals(3, left.size());
-      assertEquals(3, right.size());
+      // adding the removed ones back never creates a duplicate of a survivor behind a tombstone
+      for (var i = 0L; i < 50L; i++) {
+        assertEquals(i % 2L == 0L, set.add(i << 20), "element " + i);
+      }
+      assertEquals(50, set.size());
+      for (var i = 0L; i < 50L; i++) {
+        assertTrue(set.contains(i << 20));
+      }
     }
 
     @Test
-    public void andFindsCommonElementsAndHandlesEmptySets() {
-      var empty = new PySet<String>();
-      var a = new PySet<String>();
-      a.add("one");
-      a.add("two");
-      a.add("three");
+    public void booleanAndNumericValuesAreEquivalent() {
+      var set = new PySet<>();
 
-      var b = new PySet<String>();
-      b.add("two");
-      b.add("three");
-      b.add("four");
-
-      PySet<String> both = a.and(b);
-      assertEquals(2, both.size());
-      assertTrue(both.contains("two"));
-      assertTrue(both.contains("three"));
-      assertFalse(both.contains("one"));
-      assertFalse(both.contains("four"));
-
-      // Empty intersection cases
-      assertEquals(0, empty.and(a).size());
-      assertEquals(0, a.and(empty).size());
-      assertEquals(0, empty.and(empty).size());
+      assertTrue(set.add(true));
+      assertFalse(set.add(1L));
+      assertFalse(set.add(1.0d));
+      assertEquals(1, set.size());
+      assertTrue(set.contains(1L));
+      assertTrue(set.contains(1.0d));
     }
 
     @Test
-    public void nullOtherThrowsNullPointerException() {
+    public void nestedSetIsATypeErrorLikeCPython() {
+      var inner = PySet.of(1L);
+      var outer = new PySet<>();
+      var thrown = assertThrows(PyTypeError.class, () -> outer.add(inner));
+      assertEquals("unhashable type: 'set'", thrown.getMessage());
+    }
+
+    @Test
+    public void addOrContainsNullThrowsNullPointerException() {
       var set = PySet.of("a", "b");
 
       assertThrows(NullPointerException.class, () -> set.contains(null));
       assertThrows(NullPointerException.class, () -> set.add(null));
-      assertThrows(NullPointerException.class, () -> set.or(null));
-      assertThrows(NullPointerException.class, () -> set.and(null));
-      assertThrows(NullPointerException.class, () -> set.xor(null));
-      assertThrows(NullPointerException.class, () -> set.sub(null));
+    }
+  }
+
+
+  @Nested
+  public final class Factories {
+
+    @Test
+    public void ofDeduplicatesAndKeepsTheOrderOfTheFirstOccurrences() {
+      var set = PySet.of("b", "a", "b", "c", "a");
+
+      assertEquals(3, set.size());
+      assertEquals(List.of("b", "a", "c"), elementsInInsertionOrder(set));
     }
 
     @Test
-    public void checkOwnerThrowsPyRuntimeErrorOnAnotherThread() {
-      var local = PySet.of("a", "b");
-      var otherLocal = PySet.of("b", "c");
+    public void setsCreatedByOfGrowPastTheirInitialCapacity() {
+      // 8 and 16 are exact capacities: the very first add must grow the set
+      for (var n : new int[] {0, 1, 7, 8, 9, 11, 16, 17, 100}) {
+        var elements = new Long[n];
+        for (var i = 0; i < n; i++) {
+          elements[i] = (long) i;
+        }
+        var set = PySet.of(elements);
+        assertEquals(n, set.size());
 
-      onAnotherThread(() -> {
-        assertThrows(PyRuntimeError.class, () -> local.contains("owned"));
-        assertThrows(PyRuntimeError.class, () -> local.add("foreign"));
-        assertThrows(PyRuntimeError.class, () -> local.or(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().or(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.and(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().and(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.xor(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().xor(otherLocal));
-        assertThrows(PyRuntimeError.class, () -> local.sub(new PySet<>()));
-        assertThrows(PyRuntimeError.class, () -> new PySet<String>().sub(otherLocal));
-      });
+        for (var i = 0L; i < 20L; i++) {
+          assertTrue(set.add(n + i), "n = " + n + ", element " + (n + i));
+        }
+        assertEquals(n + 20, set.size());
+        for (var i = 0L; i < n + 20L; i++) {
+          assertTrue(set.contains(i), "n = " + n + ", element " + i);
+        }
+      }
     }
 
     @Test
-    public void xorDisjointSetsIncludesAllElementsOfBothSides() {
-      var left = PySet.of("a", "b", "c");
-      var right = PySet.of("d", "e", "f");
-
-      PySet<String> result = left.xor(right);
-
-      assertEquals(Set.of("a", "b", "c", "d", "e", "f"), unorderedElements(result));
-      assertEquals(6, result.size());
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
-      assertEquals(List.of("d", "e", "f"), elementsInInsertionOrder(right));
+    public void everyWayOfBuildingASetGivesASetThatCanGrowAndShrink() {
+      for (var set : setsOfOneTwoThreeFour()) {
+        assertEquals(4, set.size());
+        for (var i = 5L; i < 200L; i++) {
+          assertTrue(set.add(i));
+        }
+        for (var i = 1L; i < 200L; i += 2L) {
+          assertTrue(set.discard(i));
+        }
+        assertEquals(99, set.size());  // the 99 even numbers from 2 to 198
+        assertTrue(set.contains(2L));
+        assertFalse(set.contains(3L));
+        assertTrue(set.contains(198L));
+      }
     }
 
     @Test
-    public void xorIdenticalSetsProducesEmptySet() {
-      var left = PySet.of("x", "y", "z");
-      var right = PySet.of("x", "y", "z");
-
-      var result = left.xor(right);
-
-      assertEquals(0, result.size());
-      assertTrue(elementsInInsertionOrder(result).isEmpty());
+    public void ofAndFrozenRejectNullArrayAndNullElements() {
+      assertThrows(NullPointerException.class, () -> PySet.of((String[]) null));
+      assertThrows(NullPointerException.class, () -> PySet.of("a", null));
+      assertThrows(NullPointerException.class, () -> PySet.frozen("a", null));
     }
+  }
 
-    @Test
-    public void xorEmptySetsPreservesNonEmptySet() {
-      var empty = new PySet<String>();
-      var nonEmpty = PySet.of("first", "second", "third");
 
-      assertEquals(Set.of("first", "second", "third"), unorderedElements(empty.xor(nonEmpty)));
-      assertEquals(Set.of("first", "second", "third"), unorderedElements(nonEmpty.xor(empty)));
-      assertEquals(0, empty.xor(empty).size());
-    }
-
-    @Test
-    public void xorKeepsExactlyTheElementsThatAreInOnlyOneSide() {
-      var left = PySet.of("l1", "shared1", "l2", "shared2", "l3");
-      var right = PySet.of("r1", "shared2", "r2", "shared1", "r3");
-
-      PySet<String> result = left.xor(right);
-
-      assertEquals(Set.of("l1", "l2", "l3", "r1", "r2", "r3"), unorderedElements(result));
-      assertEquals(6, result.size());
-    }
-
-    @Test
-    public void subDisjointSetsKeepsTheWholeLeftSide() {
-      var left = PySet.of("a", "b", "c");
-      var right = PySet.of("d", "e");
-
-      PySet<String> result = left.sub(right);
-
-      assertEquals(Set.of("a", "b", "c"), unorderedElements(result));
-      assertEquals(3, result.size());
-      assertEquals(List.of("d", "e"), elementsInInsertionOrder(right));
-    }
-
-    @Test
-    public void subIdenticalSetsProducesEmptySet() {
-      var left = PySet.of("k1", "k2", "k3");
-      var right = PySet.of("k1", "k2", "k3");
-
-      PySet<String> result = left.sub(right);
-
-      assertEquals(0, result.size());
-      assertTrue(elementsInInsertionOrder(result).isEmpty());
-    }
-
-    @Test
-    public void subEmptySetsHandlesBothSides() {
-      var empty = new PySet<String>();
-      var nonEmpty = PySet.of("one", "two");
-
-      assertEquals(0, empty.sub(nonEmpty).size());
-      assertEquals(Set.of("one", "two"), unorderedElements(nonEmpty.sub(empty)));
-      assertEquals(0, empty.sub(empty).size());
-    }
-
-    @Test
-    public void subRemovesTheElementsOfTheRightSideOnly() {
-      var left = PySet.of("first", "drop1", "second", "drop2", "third");
-      var right = PySet.of("drop2", "unrelated", "drop1");
-
-      var result = left.sub(right);
-
-      assertEquals(Set.of("first", "second", "third"), unorderedElements(result));
-      assertEquals(3, result.size());
-    }
+  @Nested
+  public final class Removal {
 
     @Test
     public void removeMissingThrowsPyKeyErrorWithReprMessage() {
@@ -367,60 +310,6 @@ public final class PySetTest {
       assertFalse(set.discard("missing"));
       assertEquals(List.of("c"), elementsInInsertionOrder(set));
       assertEquals(1, set.size());
-    }
-
-    @Test
-    public void popEmptySetThrowsPyKeyError() {
-      var thrown = assertThrows(PyKeyError.class, () -> new PySet<String>().pop());
-      assertEquals("'pop from an empty set'", thrown.getMessage());
-    }
-
-    @Test
-    public void javaIteratorDetectsMutationDuringIteration() {
-      var set = PySet.of("a", "b", "c");
-      var javaSet = set.asJavaSet();
-      var iterator = javaSet.iterator();
-      assertTrue(iterator.hasNext());
-      assertEquals("a", iterator.next());
-      set.add("d");
-      assertThrows(ConcurrentModificationException.class, iterator::next);
-    }
-
-    @Test
-    public void pythonIteratorRaisesRuntimeErrorOnMutationDuringIteration() {
-      var set = PySet.of("a", "b", "c");
-      var iterator = new PyIterator.SetIterator(set);
-      assertEquals("a", iterator.next());
-      set.add("d");
-      var thrown = assertThrows(PyRuntimeError.class, iterator::next);
-      assertEquals("Set changed size during iteration", thrown.getMessage());
-    }
-
-    @Test
-    public void pythonIteratorSkipsDeletedPositions() {
-      var set = PySet.of("a", "b", "c");
-      set.discard("a");
-      var iterator = new PyIterator.SetIterator(set);
-      assertEquals("b", iterator.next());
-      assertEquals("c", iterator.next());
-      assertNull(iterator.next());
-    }
-
-    @Test
-    public void subsetSupersetAndDisjointChecks() {
-      var small = PySet.of(1L, 2L);
-      var big = PySet.of(1L, 2L, 3L);
-
-      assertTrue(small.issubset(big));
-      assertFalse(big.issubset(small));
-      assertTrue(big.issuperset(small));
-      assertFalse(small.issuperset(big));
-      assertTrue(small.issubset(PySet.of(1L, 2L)));
-      assertTrue(new PySet<String>().issubset(big));
-
-      assertTrue(PySet.of(1L).isdisjoint(PySet.of(2L)));
-      assertFalse(PySet.of(1L).isdisjoint(PySet.of(1L)));
-      assertTrue(new PySet<String>().isdisjoint(PySet.of("a")));
     }
 
     @Test
@@ -470,134 +359,82 @@ public final class PySetTest {
       assertFalse(set.contains(999L));
       assertTrue(set.contains(1_000L));
     }
+  }
+
+
+  @Nested
+  public final class Owner {
 
     @Test
-    public void toStringFollowsHouseStyle() {
-      assertEquals("PySet{}", new PySet<String>().toString());
-      assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
-    }
+    public void checkOwnerThrowsPyRuntimeErrorOnAnotherThread() {
+      var local = PySet.of("a", "b");
+      var otherLocal = PySet.of("b", "c");
 
-    @Test
-    public void sizeAndHashCodeCheckOwnerOnForeignThread() {
-      var local = PySet.of("a");
       onAnotherThread(() -> {
         assertThrows(PyRuntimeError.class, local::size);
-        assertThrows(PyRuntimeError.class, local::hashCode);
-        assertThrows(PyRuntimeError.class, local::toString);
+        assertThrows(PyRuntimeError.class, () -> local.contains("owned"));
+        assertThrows(PyRuntimeError.class, () -> local.add("foreign"));
+        assertThrows(PyRuntimeError.class, () -> local.or(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> new PySet<String>().or(otherLocal));
+        assertThrows(PyRuntimeError.class, () -> local.and(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> new PySet<String>().and(otherLocal));
+        assertThrows(PyRuntimeError.class, () -> local.xor(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> new PySet<String>().xor(otherLocal));
+        assertThrows(PyRuntimeError.class, () -> local.sub(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> new PySet<String>().sub(otherLocal));
       });
     }
+  }
+
+  @Nested
+  public final class Iterators {
 
     @Test
-    public void nestedSetIsATypeErrorLikeCPython() {
-      var inner = PySet.of(1L);
-      var outer = new PySet<>();
-      var thrown = assertThrows(PyTypeError.class, () -> outer.add(inner));
-      assertEquals("unhashable type: 'set'", thrown.getMessage());
+    public void pythonIteratorRaisesRuntimeErrorOnMutationDuringIteration() {
+      var set = PySet.of("a", "b", "c");
+      var iterator = new PyIterator.SetIterator(set);
+      assertEquals("a", iterator.next());
+      set.add("d");
+      var thrown = assertThrows(PyRuntimeError.class, iterator::next);
+      assertEquals("Set changed size during iteration", thrown.getMessage());
     }
 
     @Test
-    public void copyIsIndependentAndPreservesInsertionOrder() {
-      var original = PySet.of("a", "b", "c");
-      original.discard("b");
-      var copy = original.copy();
-
-      assertNotSame(original, copy);
-      assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
-      copy.add("d");
-      original.add("e");
-      assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
-      assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
-    }
-
-    @Test
-    public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
-      var union = PySet.of("a", "b");
-      assertSame(union, union.ior(PySet.of("b", "c")));
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
-
-      var intersection = PySet.of("a", "b");
-      assertSame(intersection, intersection.iand(PySet.of("b", "c")));
-      assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
-      assertSame(intersection, intersection.iand(intersection));
-
-      var symmetricDifference = PySet.of("a", "b");
-      assertSame(symmetricDifference, symmetricDifference.ixor(symmetricDifference));
-      assertEquals(0, symmetricDifference.size());
-
-      var difference = PySet.of("a", "b");
-      assertSame(difference, difference.isub(difference));
-      assertEquals(0, difference.size());
-    }
-
-    @Test
-    public void booleanAndNumericValuesAreEquivalent() {
-      var set = new PySet<Object>();
-
-      assertTrue(set.add(true));
-      assertFalse(set.add(1L));
-      assertFalse(set.add(1.0d));
-      assertEquals(1, set.size());
-      assertTrue(set.contains(1L));
-      assertTrue(set.contains(1.0d));
-    }
-
-    @Test
-    public void ofDeduplicatesAndKeepsTheOrderOfTheFirstOccurrences() {
-      var set = PySet.of("b", "a", "b", "c", "a");
-
-      assertEquals(3, set.size());
-      assertEquals(List.of("b", "a", "c"), elementsInInsertionOrder(set));
-    }
-
-    @Test
-    public void ofAndFrozenRejectNullArrayAndNullElements() {
-      assertThrows(NullPointerException.class, () -> PySet.of((String[]) null));
-      assertThrows(NullPointerException.class, () -> PySet.of("a", null));
-      assertThrows(NullPointerException.class, () -> PySet.frozen("a", null));
-    }
-
-    @Test
-    public void setsCreatedByOfGrowPastTheirInitialCapacity() {
-      // 8 and 16 are exact capacities: the very first add must grow the set
-      for (var n : new int[] {0, 1, 7, 8, 9, 11, 16, 17, 100}) {
-        var elements = new Long[n];
-        for (var i = 0; i < n; i++) {
-          elements[i] = (long) i;
-        }
-        var set = PySet.of(elements);
-        assertEquals(n, set.size());
-
-        for (var i = 0L; i < 20L; i++) {
-          assertTrue(set.add(n + i), "n = " + n + ", element " + (n + i));
-        }
-        assertEquals(n + 20, set.size());
-        for (var i = 0L; i < n + 20L; i++) {
-          assertTrue(set.contains(i), "n = " + n + ", element " + i);
-        }
-      }
-    }
-
-    @Test
-    public void everyWayOfBuildingASetGivesASetThatCanGrowAndShrink() {
-      for (var set : setsOfOneTwoThreeFour()) {
-        assertEquals(4, set.size());
-        for (var i = 5L; i < 200L; i++) {
-          assertTrue(set.add(i));
-        }
-        for (var i = 1L; i < 200L; i += 2L) {
-          assertTrue(set.discard(i));
-        }
-        assertEquals(99, set.size());  // the 99 even numbers from 2 to 198
-        assertTrue(set.contains(2L));
-        assertFalse(set.contains(3L));
-        assertTrue(set.contains(198L));
-      }
+    public void pythonIteratorSkipsDeletedPositions() {
+      var set = PySet.of("a", "b", "c");
+      set.discard("a");
+      var iterator = new PyIterator.SetIterator(set);
+      assertEquals("b", iterator.next());
+      assertEquals("c", iterator.next());
+      assertNull(iterator.next());
     }
   }
 
 
   @Nested
-  public final class PySetChurn {
+  public final class Relations {
+
+    @Test
+    public void subsetSupersetAndDisjointChecks() {
+      var small = PySet.of(1L, 2L);
+      var big = PySet.of(1L, 2L, 3L);
+
+      assertTrue(small.issubset(big));
+      assertFalse(big.issubset(small));
+      assertTrue(big.issuperset(small));
+      assertFalse(small.issuperset(big));
+      assertTrue(small.issubset(PySet.of(1L, 2L)));
+      assertTrue(new PySet<String>().issubset(big));
+
+      assertTrue(PySet.of(1L).isdisjoint(PySet.of(2L)));
+      assertFalse(PySet.of(1L).isdisjoint(PySet.of(1L)));
+      assertTrue(new PySet<String>().isdisjoint(PySet.of("a")));
+    }
+  }
+
+
+  @Nested
+  public final class Churn {
 
     @Test
     public void addDiscardOfDistinctElementsDoesNotGrowTheEntries() {
@@ -766,6 +603,35 @@ public final class PySetTest {
         index++;
       }
     }
+
+    @Test
+    public void popEmptySetThrowsPyKeyError() {
+      var thrown = assertThrows(PyKeyError.class, () -> new PySet<String>().pop());
+      assertEquals("'pop from an empty set'", thrown.getMessage());
+    }
+
+    @Test
+    public void popWorkOnCollidingElements() {
+      var set = new PySet<Long>();
+      for (var i = 0L; i < 200L; i++) {
+        set.add(i << 20);
+      }
+      for (var i = 0L; i < 200L; i += 4L) {
+        set.remove(i << 20);
+      }
+      assertEquals(150, set.size());
+
+      var popped = new HashSet<Long>();
+      while (set.size() > 0) {
+        var element = set.pop();
+        assertEquals(0L, element & 0xFFFFFL);
+        assertTrue(popped.add(element));
+      }
+      assertEquals(150, popped.size());
+      for (var i = 0L; i < 200L; i++) {
+        assertEquals(i % 4L != 0L, popped.contains(i << 20), "element " + i);
+      }
+    }
   }
 
   @Nested
@@ -800,7 +666,7 @@ public final class PySetTest {
       assertEquals(0, set.entryCount());
       assertInvariants(set);
 
-      for (var i = 0L; i < 100L; i++) {  // and the set is fully usable afterwards
+      for (var i = 0L; i < 100L; i++) {  // and the set is fully usable afterward
         assertTrue(set.add(i));
       }
       assertEquals(100, set.size());
@@ -952,7 +818,22 @@ public final class PySetTest {
         }
       }
     }
+
+    @Test
+    public void copyIsIndependentAndPreservesInsertionOrder() {
+      var original = PySet.of("a", "b", "c");
+      original.discard("b");
+      var copy = original.copy();
+
+      assertNotSame(original, copy);
+      assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
+      copy.add("d");
+      original.add("e");
+      assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
+      assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
+    }
   }
+
 
   @Nested
   public final class Operators {
@@ -1133,136 +1014,175 @@ public final class PySetTest {
       assertEquals(difference, unorderedElements(left.sub(right)));
       assertEquals(symmetricDifference, unorderedElements(left.xor(right)));
     }
-  }
-
-  @Nested
-  public final class JavaView {
 
     @Test
-    public void hashDoesNotDependOnTheInsertionOrderOrOnTheHoles() {
-      var churned = new PySet<String>();
-      for (var i = 0; i < 100; i++) {
-        churned.add("element " + i);
-      }
-      for (var i = 0; i < 100; i += 2) {
-        churned.discard("element " + i);
-      }
-      churned.add("element 0");
-      churned.add("element 2");
+    public void orCombinesSetsAndDeduplicates() {
+      var left = new PySet<String>();
+      left.add("a");
+      left.add("b");
+      left.add("c");
 
-      var fresh = new PySet<String>();
-      for (var i = 99; i >= 0; i--) {
-        if (i % 2 == 1 || i < 3) {
-          fresh.add("element " + i);
-        }
-      }
+      var right = new PySet<String>();
+      right.add("b");
+      right.add("c");
+      right.add("d");
 
-      assertEquals(fresh, churned);
+      PySet<String> union = left.or(right);
+
+      assertEquals(4, union.size());
+      assertTrue(union.contains("a"));
+      assertTrue(union.contains("b"));
+      assertTrue(union.contains("c"));
+      assertTrue(union.contains("d"));
+
+      // Original sets remain unmodified
+      assertEquals(3, left.size());
+      assertEquals(3, right.size());
     }
 
     @Test
-    public void equalsAndHashCodeAreContentBased() {
-      var a = PySet.of("a", "b");
-      var b = PySet.of("b", "a");
-      assertEquals(a, b);
-      assertNotEquals(PySet.of("a", "c"), a);
-      assertNotEquals("not a set", a);
-      assertEquals(a, a.copy());
+    public void andFindsCommonElementsAndHandlesEmptySets() {
+      var empty = new PySet<String>();
+      var a = new PySet<String>();
+      a.add("one");
+      a.add("two");
+      a.add("three");
 
-      // numeric equality across boxed types, like CPython {1} == {1.0}
-      var longs = PySet.of(1L, 2L);
-      var doubles = new PySet<>();
-      doubles.add(1.0);
-      doubles.add(2.0);
-      assertEquals(longs, doubles);
-      assertEquals(longs.hashCode(), doubles.hashCode());
+      var b = new PySet<String>();
+      b.add("two");
+      b.add("three");
+      b.add("four");
+
+      PySet<String> both = a.and(b);
+      assertEquals(2, both.size());
+      assertTrue(both.contains("two"));
+      assertTrue(both.contains("three"));
+      assertFalse(both.contains("one"));
+      assertFalse(both.contains("four"));
+
+      // Empty intersection cases
+      assertEquals(0, empty.and(a).size());
+      assertEquals(0, a.and(empty).size());
+      assertEquals(0, empty.and(empty).size());
     }
 
     @Test
-    public void containsFollowsPythonEqualityAndRejectsNull() {
-      var view = PySet.of(1L, 2L).asJavaSet();
+    public void xorDisjointSetsIncludesAllElementsOfBothSides() {
+      var left = PySet.of("a", "b", "c");
+      var right = PySet.of("d", "e", "f");
 
-      assertTrue(view.contains(1L));
-      assertTrue(view.contains(1.0d));  // a linear scan with equals() would say false: Long(1) is not Double(1.0)
-      assertTrue(view.contains(true));
-      assertFalse(view.contains(3L));
-      assertTrue(view.containsAll(List.of(1L, 2L)));
-      assertFalse(view.containsAll(List.of(1L, 3L)));
+      PySet<String> result = left.xor(right);
+
+      assertEquals(Set.of("a", "b", "c", "d", "e", "f"), unorderedElements(result));
+      assertEquals(6, result.size());
+      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
+      assertEquals(List.of("d", "e", "f"), elementsInInsertionOrder(right));
     }
 
     @Test
-    public void containsOnAMutableSetIsCheckedAgainstTheOwnerThread() {
-      var view = PySet.of(1L, 2L).asJavaSet();
+    public void xorIdenticalSetsProducesEmptySet() {
+      var left = PySet.of("x", "y", "z");
+      var right = PySet.of("x", "y", "z");
 
-      onAnotherThread(() -> {
-        assertThrows(PyRuntimeError.class, view::size);
-        assertThrows(PyRuntimeError.class, view::iterator);
-        assertThrows(PyRuntimeError.class, () -> view.contains(1L));
-      });
+      var result = left.xor(right);
+
+      assertEquals(0, result.size());
+      assertTrue(elementsInInsertionOrder(result).isEmpty());
     }
 
     @Test
-    public void viewStaysConsistentWithTheSetItViews() {
-      var set = PySet.of(1L, 2L, 3L);
-      var view = set.asJavaSet();
+    public void xorEmptySetsPreservesNonEmptySet() {
+      var empty = new PySet<String>();
+      var nonEmpty = PySet.of("first", "second", "third");
 
-      set.discard(2L);
-      set.add(4L);
-
-      assertEquals(3, view.size());
-      assertFalse(view.contains(2L));
-      assertTrue(view.contains(4L));
-      assertEquals(List.of(1L, 3L, 4L), new ArrayList<>(view));
-    }
-  }
-
-  @Nested
-  public final class Collisions {
-
-    @Test
-    public void lookupsWorkAcrossTombstonesOfCollidingElements() {
-      var set = new PySet<Long>();
-      for (var i = 0L; i < 50L; i++) {
-        set.add(i << 20);  // the same first probe slot for all of them, then the perturbation diverges
-      }
-      for (var i = 0L; i < 50L; i += 2L) {
-        assertTrue(set.discard(i << 20));
-      }
-      for (var i = 0L; i < 50L; i++) {
-        assertEquals(i % 2L == 1L, set.contains(i << 20), "element " + i);
-      }
-
-      // adding the removed ones back never creates a duplicate of a survivor behind a tombstone
-      for (var i = 0L; i < 50L; i++) {
-        assertEquals(i % 2L == 0L, set.add(i << 20), "element " + i);
-      }
-      assertEquals(50, set.size());
-      for (var i = 0L; i < 50L; i++) {
-        assertTrue(set.contains(i << 20));
-      }
+      assertEquals(Set.of("first", "second", "third"), unorderedElements(empty.xor(nonEmpty)));
+      assertEquals(Set.of("first", "second", "third"), unorderedElements(nonEmpty.xor(empty)));
+      assertEquals(0, empty.xor(empty).size());
     }
 
     @Test
-    public void removeAndPopWorkOnCollidingElements() {
-      var set = new PySet<Long>();
-      for (var i = 0L; i < 200L; i++) {
-        set.add(i << 20);
-      }
-      for (var i = 0L; i < 200L; i += 4L) {
-        set.remove(i << 20);
-      }
-      assertEquals(150, set.size());
+    public void xorKeepsExactlyTheElementsThatAreInOnlyOneSide() {
+      var left = PySet.of("l1", "shared1", "l2", "shared2", "l3");
+      var right = PySet.of("r1", "shared2", "r2", "shared1", "r3");
 
-      var popped = new HashSet<Long>();
-      while (set.size() > 0) {
-        var element = set.pop();
-        assertEquals(0L, element & 0xFFFFFL);
-        assertTrue(popped.add(element));
-      }
-      assertEquals(150, popped.size());
-      for (var i = 0L; i < 200L; i++) {
-        assertEquals(i % 4L != 0L, popped.contains(i << 20), "element " + i);
-      }
+      PySet<String> result = left.xor(right);
+
+      assertEquals(Set.of("l1", "l2", "l3", "r1", "r2", "r3"), unorderedElements(result));
+      assertEquals(6, result.size());
+    }
+
+    @Test
+    public void subDisjointSetsKeepsTheWholeLeftSide() {
+      var left = PySet.of("a", "b", "c");
+      var right = PySet.of("d", "e");
+
+      PySet<String> result = left.sub(right);
+
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(result));
+      assertEquals(3, result.size());
+      assertEquals(List.of("d", "e"), elementsInInsertionOrder(right));
+    }
+
+    @Test
+    public void subIdenticalSetsProducesEmptySet() {
+      var left = PySet.of("k1", "k2", "k3");
+      var right = PySet.of("k1", "k2", "k3");
+
+      PySet<String> result = left.sub(right);
+
+      assertEquals(0, result.size());
+      assertTrue(elementsInInsertionOrder(result).isEmpty());
+    }
+
+    @Test
+    public void subEmptySetsHandlesBothSides() {
+      var empty = new PySet<String>();
+      var nonEmpty = PySet.of("one", "two");
+
+      assertEquals(0, empty.sub(nonEmpty).size());
+      assertEquals(Set.of("one", "two"), unorderedElements(nonEmpty.sub(empty)));
+      assertEquals(0, empty.sub(empty).size());
+    }
+
+    @Test
+    public void subRemovesTheElementsOfTheRightSideOnly() {
+      var left = PySet.of("first", "drop1", "second", "drop2", "third");
+      var right = PySet.of("drop2", "unrelated", "drop1");
+
+      var result = left.sub(right);
+
+      assertEquals(Set.of("first", "second", "third"), unorderedElements(result));
+      assertEquals(3, result.size());
+    }
+
+    @Test
+    public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
+      var union = PySet.of("a", "b");
+      assertSame(union, union.ior(PySet.of("b", "c")));
+      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
+
+      var intersection = PySet.of("a", "b");
+      assertSame(intersection, intersection.iand(PySet.of("b", "c")));
+      assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
+      assertSame(intersection, intersection.iand(intersection));
+
+      var symmetricDifference = PySet.of("a", "b");
+      assertSame(symmetricDifference, symmetricDifference.ixor(symmetricDifference));
+      assertEquals(0, symmetricDifference.size());
+
+      var difference = PySet.of("a", "b");
+      assertSame(difference, difference.isub(difference));
+      assertEquals(0, difference.size());
+    }
+
+    @Test
+    public void nullOtherThrowsNullPointerException() {
+      var set = PySet.of("a", "b");
+
+      assertThrows(NullPointerException.class, () -> set.or(null));
+      assertThrows(NullPointerException.class, () -> set.and(null));
+      assertThrows(NullPointerException.class, () -> set.xor(null));
+      assertThrows(NullPointerException.class, () -> set.sub(null));
     }
   }
 
@@ -1300,7 +1220,7 @@ public final class PySetTest {
     @Test
     public void frozenSetCanBeAddedAsAnElementButMutableSetCannot() {
       var frozen = PySet.frozen(1L, 2L);
-      var outer = new PySet<Object>();
+      var outer = new PySet<>();
 
       assertTrue(outer.add(frozen));
       assertTrue(outer.contains(PySet.frozen(2L, 1L)));
@@ -1469,6 +1389,121 @@ public final class PySetTest {
       assertTrue(frozen.sub(mutable).isFrozen());
       assertTrue(frozen.copy().isFrozen());
       assertFalse(mutable.copy().isFrozen());
+    }
+  }
+
+
+  @Nested
+  public final class JavaBasic {
+    @Test
+    public void equalsAndHashCodeAreContentBased() {
+      var a = PySet.of("a", "b");
+      var b = PySet.of("b", "a");
+      assertEquals(a, b);
+      assertNotEquals(PySet.of("a", "c"), a);
+      assertNotEquals("not a set", a);
+      assertEquals(a, a.copy());
+
+      // numeric equality across boxed types, like CPython {1} == {1.0}
+      var longs = PySet.of(1L, 2L);
+      var doubles = new PySet<>();
+      doubles.add(1.0);
+      doubles.add(2.0);
+      assertEquals(longs, doubles);
+      assertEquals(longs.hashCode(), doubles.hashCode());
+    }
+
+    @Test
+    public void hashDoesNotDependOnTheInsertionOrderOrOnTheHoles() {
+      var churned = new PySet<String>();
+      for (var i = 0; i < 100; i++) {
+        churned.add("element " + i);
+      }
+      for (var i = 0; i < 100; i += 2) {
+        churned.discard("element " + i);
+      }
+      churned.add("element 0");
+      churned.add("element 2");
+
+      var fresh = new PySet<String>();
+      for (var i = 99; i >= 0; i--) {
+        if (i % 2 == 1 || i < 3) {
+          fresh.add("element " + i);
+        }
+      }
+
+      assertEquals(fresh, churned);
+    }
+
+    @Test
+    public void toStringFollowsHouseStyle() {
+      assertEquals("PySet{}", new PySet<String>().toString());
+      assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
+    }
+
+    @Test
+    public void sizeAndHashCodeCheckOwnerOnForeignThread() {
+      var local = PySet.of("a");
+      var other = PySet.of("a");
+      onAnotherThread(() -> {
+        assertThrows(PyRuntimeError.class, () -> local.equals(new PySet<>()));
+        assertThrows(PyRuntimeError.class, () -> new PySet<>().equals(other));
+        assertThrows(PyRuntimeError.class, local::hashCode);
+        assertThrows(PyRuntimeError.class, local::toString);
+      });
+    }
+  }
+
+
+  @Nested
+  public final class JavaView {
+
+    @Test
+    public void viewIteratorDetectsMutationDuringIteration() {
+      var set = PySet.of("a", "b", "c");
+      var view = set.asJavaSet();
+      var iterator = view.iterator();
+      assertTrue(iterator.hasNext());
+      assertEquals("a", iterator.next());
+      set.add("d");
+      assertThrows(ConcurrentModificationException.class, iterator::next);
+    }
+
+    @Test
+    public void containsFollowsPythonEqualityAndRejectsNull() {
+      var view = PySet.<Object>of(1L, 2L).asJavaSet();
+
+      assertTrue(view.contains(1L));
+      assertTrue(view.contains(1.0d));  // a linear scan with equals() would say false: Long(1) is not Double(1.0)
+      assertTrue(view.contains(true));
+      assertFalse(view.contains(3L));
+      assertTrue(view.containsAll(List.of(1L, 2L)));
+      assertFalse(view.containsAll(List.of(1L, 3L)));
+    }
+
+    @Test
+    public void containsOnAMutableSetIsCheckedAgainstTheOwnerThread() {
+      var view = PySet.of(1L, 2L).asJavaSet();
+
+      onAnotherThread(() -> {
+        assertThrows(PyRuntimeError.class, view::size);
+        assertThrows(PyRuntimeError.class, view::iterator);
+        assertThrows(PyRuntimeError.class, () -> view.contains(1L));
+      });
+    }
+
+    @Test
+    public void viewStaysConsistentWithTheSetItViews() {
+      var set = PySet.of(1L, 2L, 3L);
+      var view = set.asJavaSet();
+
+      set.discard(2L);
+      set.add(4L);
+
+      assertEquals(3, view.size());
+      assertFalse(view.contains(2L));
+      assertTrue(view.contains(4L));
+      assertEquals(List.of(1L, 3L, 4L), new ArrayList<>(view));
     }
   }
 }
