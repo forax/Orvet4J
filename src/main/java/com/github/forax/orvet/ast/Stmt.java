@@ -152,11 +152,19 @@ public sealed interface Stmt {
                      boolean hasNamedAssignment, boolean hasLambda, boolean hasGlobalDeclaration,
                      Block body, int line, int column) implements Stmt {
 
-    public record Param(String name, Optional<Expr> defaultExpr, int line, int column) {
+    public record Param(String name, Optional<Expr> defaultExpr, SpeculativeType speculativeType, int line, int column) {
       public Param {
         requireNonNull(name);
         requireNonNull(defaultExpr);
+        requireNonNull(speculativeType);
       }
+    }
+
+    /// The speculative type extracted from parameter annotation.
+    public enum SpeculativeType {
+      OTHER_OR_NONE,
+      INT,
+      FLOAT
     }
 
     public FunctionDef {

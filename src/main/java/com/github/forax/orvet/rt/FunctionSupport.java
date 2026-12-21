@@ -20,6 +20,7 @@ import java.util.List;
 
 import static java.lang.invoke.MethodHandles.arrayElementGetter;
 import static java.lang.invoke.MethodHandles.collectArguments;
+import static java.lang.invoke.MethodHandles.constant;
 import static java.lang.invoke.MethodHandles.dropArguments;
 import static java.lang.invoke.MethodHandles.exactInvoker;
 import static java.lang.invoke.MethodHandles.filterArguments;
@@ -54,6 +55,9 @@ import static java.lang.invoke.MethodType.methodType;
 /// 2. **Megamorphic Fallback ([Megamorphic]):** Call sites exceeding the
 ///    polymorphic depth threshold are flattened into a single collector that dynamically
 ///    dispatches via uniform thunks without cache thrashing.
+///
+/// If one of the function parameters is annotated with `int` or `float`
+/// the generated function entry is wrapped by a [SpeculativeCallSite].
 final class FunctionSupport {
   private FunctionSupport() { throw new AssertionError(); }
 
@@ -641,6 +645,9 @@ final class FunctionSupport {
           return compiledEntry;
         }
         compiledEntry = compileBody((ModuleContext) code.context(), code.functionDef());
+        if (code.canSpeculate()) {
+          compiledEntry = SpeculativeCallSite.wrap(compiledEntry, code);
+        }
         code.compiledEntry = compiledEntry;  // volatile write
         return compiledEntry;
       }
@@ -826,6 +833,97 @@ final class FunctionSupport {
       }
       var generic = adapted.asType(MethodType.genericMethodType(reorder.length));
       return permuteArguments(generic, type, reorder);
+    }
+  }
+
+  /// A [MutableCallSite] that speculatively enters a compiled function through a typed
+  /// adaptation of its generated entry, driven by the parameter annotations.
+  ///
+  /// The annotations `int` and `float` are optimization hints: a parameter annotated
+  /// `int` is speculated as [Long], a parameter annotated `float` as [Double].
+  ///
+  /// After the first failed guard, the target of the call site is permanently replaced
+  /// by the generic entry.
+  static final class SpeculativeCallSite extends MutableCallSite {
+    private static final MethodHandle IS_INSTANCE, FALLBACK;
+    static {
+      var lookup = MethodHandles.lookup();
+      try {
+        IS_INSTANCE = lookup.findVirtual(Class.class, "isInstance",
+            methodType(boolean.class, Object.class));
+        FALLBACK = lookup.findVirtual(SpeculativeCallSite.class, "fallback",
+            methodType(MethodHandle.class));
+      } catch (NoSuchMethodException | IllegalAccessException e) {
+        throw new AssertionError(e);
+      }
+    }
+
+    record Slot(int position, Class<?> boxedClass, Class<?> primitiveClass) {}
+
+    private final MethodHandle genericEntry;
+
+    SpeculativeCallSite(MethodHandle genericEntry, MethodHandle test, MethodHandle target) {
+      this.genericEntry = genericEntry;
+      super(genericEntry.type());
+      var fallback = foldArguments(exactInvoker(type()), FALLBACK.bindTo(this));
+      setTarget(guardWithTest(test, target, fallback));
+    }
+
+    /// One slot for each declared parameter annotated `int` or `float`.
+    static List<Slot> slots(PyFunction.Code code) {
+      var slots = new ArrayList<Slot>();
+      var position = code.captureCount() + 1;  // skip the captured values and `self`
+      for (var parameter : code.functionDef().parameters()) {
+        var slot = switch (parameter.speculativeType()) {
+          case INT -> new Slot(position, Long.class, long.class);
+          case FLOAT -> new Slot(position, Double.class, double.class);
+          case OTHER_OR_NONE -> null;
+        };
+        if (slot != null) {
+          slots.add(slot);
+        }
+        position++;
+      }
+      return slots;
+    }
+
+    static MethodHandle createGuard(MethodType type, List<Slot> slots) {
+      var parameters = type.parameterList();
+      var trueTarget = dropArguments(constant(boolean.class, true), 0, parameters);
+      var falseFallback = dropArguments(constant(boolean.class, false), 0, parameters);
+      var guard = trueTarget;
+      for (var i = slots.size() - 1; i >= 0; i--) {
+        guard = guardWithTest(testAt(parameters, slots.get(i)), guard, falseFallback);
+      }
+      return guard;
+    }
+
+    private static MethodHandle testAt(List<Class<?>> parameters, Slot slot) {
+      var isInstance = IS_INSTANCE.bindTo(slot.boxedClass());
+      var test = dropArguments(isInstance, 1,
+          parameters.subList(slot.position() + 1, parameters.size()));
+      return dropArguments(test, 0, parameters.subList(0, slot.position()));
+    }
+
+    static MethodHandle createTarget(MethodHandle genericEntry, List<Slot> slots) {
+      var speculativeType = genericEntry.type();
+      for (var slot : slots) {
+        speculativeType = speculativeType.changeParameterType(slot.position(), slot.primitiveClass());
+      }
+      return genericEntry.asType(speculativeType).asType(genericEntry.type());
+    }
+
+    private MethodHandle fallback() {
+      setTarget(genericEntry);
+      return genericEntry;
+    }
+
+    /// Wraps the compiled entry of `code` with a speculative call site.
+    static MethodHandle wrap(MethodHandle genericEntry, PyFunction.Code code) {
+      var slots = slots(code);
+      var test = createGuard(genericEntry.type(), slots);
+      var target = createTarget(genericEntry, slots);
+      return new SpeculativeCallSite(genericEntry, test, target).dynamicInvoker();
     }
   }
 

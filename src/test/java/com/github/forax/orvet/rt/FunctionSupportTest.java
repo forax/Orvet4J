@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.math.BigInteger;
@@ -23,6 +24,9 @@ import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static java.lang.invoke.MethodHandles.identity;
+import static java.lang.invoke.MethodHandles.permuteArguments;
+import static java.lang.invoke.MethodType.methodType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -2979,8 +2983,8 @@ public final class FunctionSupportTest {
           r0 = f(1)
           r1 = f(1, 2, 3, x=4)
           """);
-      assertGlobal(module, "r0", new PyList<Object>(1L, tuple(), dict()));
-      assertGlobal(module, "r1", new PyList<Object>(1L, tuple(2L, 3L), dict("x", 4L)));
+      assertGlobal(module, "r0", new PyList<>(1L, tuple(), dict()));
+      assertGlobal(module, "r1", new PyList<>(1L, tuple(2L, 3L), dict("x", 4L)));
     }
 
     @Test
@@ -3166,6 +3170,344 @@ public final class FunctionSupportTest {
         }
         for (var future : futures) {
           assertEquals(1L, future.get());
+        }
+      }
+    }
+  }
+
+
+  @Nested
+  public final class Speculation {
+
+    /// Invokes a `(PyFunction self, Object x 1|2) -> Object` handle.
+    private static Object invoke(PyFunction function, MethodHandle entry, Object... args) {
+      try {
+        return switch (args.length) {
+          case 1 -> entry.invokeExact(function, (Object) args[0]);
+          case 2 -> entry.invokeExact(function, (Object) args[0], (Object) args[1]);
+          default -> throw new AssertionError();
+        };
+      } catch (RuntimeException | Error e) {
+        throw e;
+      } catch (Throwable e) {
+        throw new UndeclaredThrowableException(e);
+      }
+    }
+
+    /// A fake generic entry of type `(PyFunction self, Object x parameterCount) -> Object`
+    /// that only returns its last argument.
+    private static MethodHandle genericEntry(int parameterCount) {
+      var parameters = new ArrayList<Class<?>>();
+      parameters.add(PyFunction.class);
+      for (var i = 0; i < parameterCount; i++) {
+        parameters.add(Object.class);
+      }
+      return permuteArguments(identity(Object.class),
+          methodType(Object.class, parameters),
+          parameterCount);
+    }
+
+    /// A speculative call site over a fake generic entry, with the slots of `function`.
+    private static FunctionSupport.SpeculativeCallSite newSite(PyFunction function, int parameterCount) {
+      var slots = FunctionSupport.SpeculativeCallSite.slots(function.code);
+      var genericEntry = genericEntry(parameterCount);
+      var test = FunctionSupport.SpeculativeCallSite.createGuard(genericEntry.type(), slots);
+      var target = FunctionSupport.SpeculativeCallSite.createTarget(genericEntry, slots);
+      return new FunctionSupport.SpeculativeCallSite(genericEntry, test, target);
+    }
+
+    // -- guards
+
+    @Test
+    public void longPassesALongGuard() {
+      var function = (PyFunction) run("def identity(x: int):\n    return x\n").getGlobal("identity");
+      var site = newSite(function, 1);
+      var guarded = site.getTarget();
+
+      assertEquals(42L, invoke(function, site.dynamicInvoker(), 42L));  // Long passes the LONG guard
+      assertSame(guarded, site.getTarget());                            // still speculative
+    }
+
+    @Test
+    public void doublePassesADoubleGuardButAnIntegerDoesNot() {
+      var function = (PyFunction) run("def identity(x: float):\n    return x\n").getGlobal("identity");
+      var site = newSite(function, 1);
+      var guarded = site.getTarget();
+
+      assertEquals(2.5, invoke(function, site.dynamicInvoker(), 2.5));  // Double passes the DOUBLE guard
+      assertSame(guarded, site.getTarget());
+
+      invoke(function, site.dynamicInvoker(), 42L);                     // an integer does not pass
+      assertNotSame(guarded, site.getTarget());                         // permanent fallback
+    }
+
+    @Test
+    public void bigIntegerAndBooleanDoNotPassALongGuard() {
+      var function = (PyFunction) run("def identity(x: int):\n    return x\n").getGlobal("identity");
+      var site = newSite(function, 1);
+      var guarded = site.getTarget();
+
+      var big = new BigInteger("123456789012345678901234567890");
+      assertEquals(big, invoke(function, site.dynamicInvoker(), big));  // BigInteger fails the LONG guard
+      assertNotSame(guarded, site.getTarget());
+
+      var generic = site.getTarget();
+      assertEquals(Boolean.TRUE, invoke(function, site.dynamicInvoker(), Boolean.TRUE));  // generic identity
+      assertSame(generic, site.getTarget());
+      assertEquals(42L, invoke(function, site.dynamicInvoker(), 42L));  // the generic entry, forever
+      assertSame(generic, site.getTarget());
+    }
+
+    @Test
+    public void everyAnnotatedParameterMustPassTheGuard() {
+      var function = (PyFunction) run("""
+          def add(x: int, y: int):
+              return x + y
+          """).getGlobal("add");
+
+      var site = newSite(function, 2);
+      var guarded = site.getTarget();
+      invoke(function, site.dynamicInvoker(), 10L, 20L);  // both parameters pass their guard
+      assertSame(guarded, site.getTarget());
+
+      var site2 = newSite(function, 2);
+      var guarded2 = site2.getTarget();
+      invoke(function, site2.dynamicInvoker(), 10L, 20.5);  // y does not pass its LONG guard
+      assertNotSame(guarded2, site2.getTarget());
+
+      var site3 = newSite(function, 2);
+      var guarded3 = site3.getTarget();
+      invoke(function, site3.dynamicInvoker(), 10.5, 20L);  // x does not pass its LONG guard
+      assertNotSame(guarded3, site3.getTarget());
+    }
+
+    // -- call sites: the transition from speculative to generic execution
+
+    @Test
+    public void firstMismatchingCallFallsBackToTheGenericEntryForever() {
+      var module = run("""
+          def add(x: int, y: int):
+              return x + y
+          a = add(10, 20)
+          b = add("hello", "world")
+          c = add(30, 40)
+          """);
+      assertGlobal(module, "a", 30L);            // speculative path
+      assertGlobal(module, "b", "helloworld");   // the guard fails, generic concatenation
+      assertGlobal(module, "c", 70L);            // the generic entry, directly
+    }
+
+    @Test
+    public void identityPreservesNormalPythonBehavior() {
+      var module = run("""
+          def identity(x: int):
+              return x
+          a = identity(42)
+          b = identity("hello")
+          c = identity(1 << 100)
+          """);
+      assertGlobal(module, "a", 42L);
+      assertGlobal(module, "b", "hello");
+      assertEquals(new BigInteger("1267650600228229401496703205376"), module.getGlobal("c"));
+    }
+
+    @Test
+    public void annotationsDoNotSilenceAPythonTypeError() {
+      var message = assertTypeErrorMessage("""
+          def add(x: int, y: int):
+              return x + y
+          add(10, 20)
+          add("hello", 20)
+          """);
+      assertTrue(message.contains("can only concatenate str"), message);
+    }
+
+    @Test
+    public void keywordArgumentsAreSpeculated() {
+      var module = run("""
+          def add(x: int, y: int):
+              return x + y
+          r = add(x=10, y=20)
+          """);
+      assertGlobal(module, "r", 30L);
+    }
+
+    @Test
+    public void defaultArgumentsAreSpeculated() {
+      var module = run("""
+          def add(x: int, y: int = 5):
+              return x + y
+          a = add(1)
+          b = add(1, 2)
+          """);
+      assertGlobal(module, "a", 6L);
+      assertGlobal(module, "b", 3L);
+    }
+
+    @Test
+    public void aMismatchingDefaultValueFallsBackToTheGenericEntry() {
+      var module = run("""
+          def identity(x: int = "none"):
+              return x
+          a = identity()
+          b = identity(42)
+          """);
+      assertGlobal(module, "a", "none");
+      assertGlobal(module, "b", 42L);
+    }
+
+    @Test
+    public void positionalOnlyAndKeywordOnlyParametersAreSpeculated() {
+      var module = run("""
+          def f(x: int, /, y: int, *, z: int):
+              return x + y + z
+          r = f(1, y=2, z=3)
+          """);
+      assertGlobal(module, "r", 6L);
+    }
+
+    @Test
+    public void annotatedRestParameterDoesNotTriggerAScalarSpeculation() {
+      var module = run("""
+          def f(x: int, *rest: int):
+              return rest
+          r = f(1, 2, 3)
+          """);
+      assertGlobal(module, "r", tuple(2L, 3L));
+    }
+
+    @Test
+    public void closuresWithCapturedValuesAreSpeculated() {
+      var module = run("""
+          def outer():
+              factor = 2
+              def scale(x: int):
+                  return x * factor
+              return scale
+          scale = outer()
+          a = scale(21)
+          b = scale("ab")
+          c = scale(10)
+          """);
+      assertGlobal(module, "a", 42L);        // speculative, the captured values precede self
+      assertGlobal(module, "b", "abab");     // the guard fails, generic string repetition
+      assertGlobal(module, "c", 20L);        // the generic entry
+    }
+
+    @Test
+    public void functionInstancesFromTheSameDefHaveIndependentSpeculations() {
+      var module = run("""
+          def adder(n):
+              def add(x: int):
+                  return x * n
+              return add
+          a = adder(100)
+          b = adder(200)
+          r1 = a(1)
+          r2 = b(2)
+          r3 = a("ab")
+          r4 = a(3)
+          r5 = b(4)
+          """);
+      assertGlobal(module, "r1", 100L);              // speculative
+      assertGlobal(module, "r2", 400L);              // speculative
+      assertGlobal(module, "r3", "ab".repeat(100));  // a's call site falls back
+      assertGlobal(module, "r4", 300L);              // a: the generic entry, forever
+      assertGlobal(module, "r5", 800L);              // b: still speculative
+    }
+
+    @Test
+    public void callsThroughAnotherFunctionUseTheSpeculativeEntry() {
+      var module = run("""
+          def add(x: int, y: int):
+              return x + y
+          def apply(fn, a, b):
+              return fn(a, b)
+          r = apply(add, 1, 2)
+          """);
+      assertGlobal(module, "r", 3L);
+    }
+
+    @Test
+    public void directCallsThroughPyFunctionCallUseTheSpeculativeEntry() {
+      var function = (PyFunction) run("""
+          def add(x: int, y: int):
+              return x + y
+          """).getGlobal("add");
+      assertEquals(30L, function.call(10L, 20L));                  // megamorphic thunk, speculative
+      assertEquals("helloworld", function.call("hello", "world"));  // fallback to the generic entry
+      assertEquals(70L, function.call(30L, 40L));                  // the generic entry, forever
+    }
+
+    // -- concurrency
+
+    @Test
+    @Timeout(120)
+    public void threadsRacingOnTheFallbackInstallTheSameGenericTarget() throws Throwable {
+      var function = (PyFunction) run("""
+          def identity(x: int):
+              return x
+          """).getGlobal("identity");
+      var threads = 8;
+      var rounds = 100;
+      try (var pool = Executors.newFixedThreadPool(threads)) {
+        var futures = new ArrayList<Future<List<Object>>>();
+        for (var t = 0; t < threads; t++) {
+          var mismatch = (t % 2) == 1;
+          futures.add(pool.submit(() -> {
+            var results = new ArrayList<>(rounds);
+            for (var i = 0; i < rounds; i++) {
+              // half the threads fail the guard, the other half pass it
+              var arg = mismatch ? (Object) ("s" + i) : (Object) (long) i;
+              results.add(function.call(arg));
+            }
+            return results;
+          }));
+        }
+        for (var t = 0; t < threads; t++) {
+          var results = futures.get(t).get();
+          for (var i = 0; i < rounds; i++) {
+            var expected = (t % 2 == 1) ? (Object) ("s" + i) : (Object) (long) i;
+            assertEquals(expected, results.get(i), "thread " + t + ", round " + i);
+          }
+        }
+      }
+      // after the race, the generic entry is executed forever
+      assertEquals(42L, function.call(42L));
+    }
+
+    @Test
+    @Timeout(120)
+    public void threadsCallingAnnotatedFunctionsThroughSharedCallSites() throws Throwable {
+      var ctx = new ModuleContext();
+      runIn(ctx, """
+          def f0(x: int):
+              return x + 1
+          def f1(x: int):
+              return x + 2
+          def apply(fn, v):
+              return fn(v)
+          def work(n):
+              total = 0
+              i = 0
+              while i < n:
+                  total = apply(f0, total)
+                  total = apply(f1, total)
+                  i += 1
+              return total
+          """);
+      var threads = 8;
+      try (var pool = Executors.newFixedThreadPool(threads)) {
+        var futures = new ArrayList<Future<Object>>();
+        for (var t = 0; t < threads; t++) {
+          var name = "speculativeResult" + t;
+          futures.add(pool.submit(() -> {
+            runIn(ctx, name + " = work(500)");
+            return ctx.getGlobal(name);
+          }));
+        }
+        for (var future : futures) {
+          assertEquals(1500L, future.get());
         }
       }
     }

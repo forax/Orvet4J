@@ -1,5 +1,6 @@
 package com.github.forax.orvet.ast;
 
+import com.github.forax.orvet.ast.Stmt.FunctionDef.SpeculativeType;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,7 @@ import java.util.stream.IntStream;
 import static java.util.stream.Collectors.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -425,6 +427,81 @@ public final class ASTBuilderTest {
     assertSyntaxError("def f(a, **a):\n    pass\n", 1, 11);
   }
 
+  // ---------------------------------------------------------------------------- parameter annotations
+
+  /// The first statement of the script, as a function definition.
+  private static Stmt.FunctionDef functionDef(String source) {
+    return (Stmt.FunctionDef) ASTBuilder.createScript(source).body().stmts().getFirst();
+  }
+
+  @Test
+  public void intAndFloatAnnotationsAreRetained() {
+    var def = functionDef("def f(a: int, b: float):\n    pass\n");
+    assertSame(SpeculativeType.INT, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.FLOAT, def.parameters().get(1).speculativeType());
+  }
+
+  @Test
+  public void unknownAnnotationsAreAcceptedWithoutBeingEvaluated() {
+    var def = functionDef("def f(a: list[int], b: \"SomeType\", c: (int), d: int | str):\n    pass\n");
+    for (var parameter : def.parameters()) {
+      assertSame(SpeculativeType.OTHER_OR_NONE, parameter.speculativeType(), parameter.name());
+    }
+  }
+
+  @Test
+  public void unannotatedParametersUseOtherOrNone() {
+    var def = functionDef("def f(a, b=2):\n    pass\n");
+    assertSame(SpeculativeType.OTHER_OR_NONE, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.OTHER_OR_NONE, def.parameters().get(1).speculativeType());
+  }
+
+  @Test
+  public void annotationsOfPositionalOnlyAndKeywordOnlyParametersAreRetained() {
+    var def = functionDef("def f(x: int, /, y: float, *, z: int):\n    pass\n");
+    assertSame(SpeculativeType.INT, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.FLOAT, def.parameters().get(1).speculativeType());
+    assertSame(SpeculativeType.INT, def.parameters().get(2).speculativeType());
+  }
+
+  @Test
+  public void annotatedRestAndKeywordRestParametersAreNotScalarSpeculations() {
+    var def = functionDef("def f(x: int, *rest: int, **kwargs: float):\n    pass\n");
+    assertSame(SpeculativeType.INT, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.OTHER_OR_NONE, def.rest().orElseThrow().speculativeType());
+    assertSame(SpeculativeType.OTHER_OR_NONE, def.keywordRest().orElseThrow().speculativeType());
+  }
+
+  @Test
+  public void annotatedKeywordOnlyParametersAfterARestParameter() {
+    var def = functionDef("def f(*rest: int, x: float):\n    pass\n");
+    assertSame(SpeculativeType.OTHER_OR_NONE, def.rest().orElseThrow().speculativeType());
+    assertSame(SpeculativeType.FLOAT, def.parameters().getFirst().speculativeType());
+  }
+
+  @Test
+  public void returnAnnotationsAreAccepted() {
+    assertAst("def f() -> int:\n    return 1\n",
+        "(block (def f [] rest=- kwrest=- (block (return 1))))");
+    var def = functionDef("def f(x: int) -> float:\n    return x\n");
+    assertSame(SpeculativeType.INT, def.parameters().getFirst().speculativeType());
+  }
+
+  @Test
+  public void lambdaParametersHaveNoAnnotations() {
+    var assignment = (Stmt.Assign) ASTBuilder.createScript("f = lambda x: x\n")
+        .body().stmts().getFirst();
+    var lambda = (Expr.Lambda) assignment.value();
+    assertSame(SpeculativeType.OTHER_OR_NONE,
+        lambda.function().parameters().getFirst().speculativeType());
+  }
+
+  @Test
+  public void annotatedFunctionPrintsLikeAnUnannotatedOne() {
+    assertAst("def f(a: int, b: float = 2.0):\n    pass\n",
+        "(block (def f [a (default b 2.0)] rest=- kwrest=- (block)))");
+  }
+
   // ---------------------------------------------------------------------------- unsupported syntax
 
   @Test
@@ -556,8 +633,6 @@ public final class ASTBuilderTest {
 
   @Test
   public void unsupportedFunctionFeatures() {
-    assertUnsupported("def f(a: int):\n    pass\n", "annotation", 1, 7);
-    assertUnsupported("def f() -> int:\n    pass\n", "return annotation", 1, 8);
     assertUnsupported("@d\ndef f():\n    pass\n", "decorator", 1, 0);
     assertUnsupported("async def f():\n    pass\n", "async function", 1, 0);
     assertUnsupported("def f[T]():\n    pass\n", "type parameters", 1, 5);

@@ -130,6 +130,18 @@ public final class PyFunction {
       return parameterIndexMap.getOrDefault(parameter, -1);
     }
 
+    boolean canSpeculate() {
+      if (functionDef == null) {
+        return false;
+      }
+      for (var parameter : functionDef.parameters()) {
+        if (parameter.speculativeType() != Stmt.FunctionDef.SpeculativeType.OTHER_OR_NONE) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     /// A builtin function has no AST. Its rest parameter, if any, is an Object[]
     boolean isBuiltin() { return functionDef == null; }
 

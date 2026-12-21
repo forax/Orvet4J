@@ -1,6 +1,7 @@
 package com.github.forax.orvet.ast;
 
 import com.github.forax.orvet.ast.Stmt.FunctionDef.Param;
+import com.github.forax.orvet.ast.Stmt.FunctionDef.SpeculativeType;
 import com.github.forax.orvet.grammar.antlr.PythonLexer;
 import com.github.forax.orvet.grammar.antlr.PythonParser;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Annotated_rhsContext;
@@ -100,6 +101,7 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.ParamContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_maybe_defaultContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_no_defaultContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_no_default_star_annotationContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Param_star_annotationContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Param_with_defaultContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ParametersContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ParamsContext;
@@ -757,9 +759,7 @@ public final class ASTBuilder {
     if (typeParams != null) {
       throw unsupported("type parameters", typeParams);
     }
-    if (has(raw, "->")) {
-      throw unsupported("return annotation", terminal(raw, "->"));
-    }
+    // a return annotation is accepted but not retained: it does not participate in speculation
     var name = identifier(one(raw, NameContext.class));
 
     var parameterList = parameters(one(raw, ParamsContext.class));
@@ -846,8 +846,8 @@ public final class ASTBuilder {
       }
     }
     if (variadicParams != null) {
-      rest = variadicParams.rest();
-      keywordRest = variadicParams.keywordRest();
+      rest = withoutSpeculation(variadicParams.rest());
+      keywordRest = withoutSpeculation(variadicParams.keywordRest());
       // every parameter declared after a bare '*' or after '*rest' is keyword-only
       parameters.addAll(variadicParams.keywordOnly());
       keywordOnlyCount = variadicParams.keywordOnly().size();
@@ -903,12 +903,21 @@ public final class ASTBuilder {
 
   private Param param(ParserRuleContext ctx, Expr defaultExpr) {
     var annotation = one(ctx, AnnotationContext.class);
-    if (annotation != null) {
-      throw unsupported("annotation", annotation);
-    }
     var name = one(ctx, NameContext.class);
     return new Param(identifier(name), Optional.ofNullable(defaultExpr),
-        line(name), column(name));
+        speculativeType(annotation), line(name), column(name));
+  }
+
+  /// Only recognized `int` and `flot` (for speculation at runtime)
+  private static SpeculativeType speculativeType(AnnotationContext annotation) {
+    if (annotation == null) {
+      return SpeculativeType.OTHER_OR_NONE;
+    }
+    return switch (one(annotation, ExpressionContext.class).getText()) {
+      case "int" -> SpeculativeType.INT;
+      case "float" -> SpeculativeType.FLOAT;
+      default -> SpeculativeType.OTHER_OR_NONE;
+    };
   }
 
   /// The default value expression of a parameter,
@@ -918,6 +927,15 @@ public final class ASTBuilder {
     return defaultAssignment == null ?
         null :
         expression(one(defaultAssignment, ExpressionContext.class));
+  }
+
+  /// A rest or keyword-rest parameter never carries a speculative annotation: an annotation
+  /// on `*args`/`**kwargs` is not an annotation on individual scalar arguments.
+  private static Param withoutSpeculation(Param parameter) {
+    return parameter == null || parameter.speculativeType() == SpeculativeType.OTHER_OR_NONE ?
+        parameter :
+        new Param(parameter.name(), parameter.defaultExpr(), SpeculativeType.OTHER_OR_NONE,
+            parameter.line(), parameter.column());
   }
 
   /// The parameters declared before a {@code '/'} marker, in a slash context.
@@ -953,7 +971,8 @@ public final class ASTBuilder {
     }
     // a bare '*' marker (second child is the ',' terminal) declares no rest parameter
     var rest = switch (ctx.getChild(1)) {
-      case Param_no_default_star_annotationContext c -> throw unsupported("annotation", c);
+      // an annotation on a rest parameter is accepted but never becomes a scalar speculation
+      case Param_no_default_star_annotationContext c -> param(one(c, Param_star_annotationContext.class), null);
       case Param_no_defaultContext c -> param(one(c, ParamContext.class), null);
       case Lambda_param_no_defaultContext c -> param(one(c, Lambda_paramContext.class), null);
       default -> null;
