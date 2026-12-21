@@ -102,6 +102,13 @@ public sealed interface Expr {
     }
   }
 
+  /// A lambda expression `lambda params: body`.
+  record Lambda(Stmt.FunctionDef function, int line, int column) implements Expr {
+    public Lambda {
+      requireNonNull(function);
+    }
+  }
+
   /// A comparison chain `first ops[0] rest[0] ops[1] rest[1] ...`; a single comparison is a chain of one.
   record Compare(Expr first, List<CompareOperator> ops, List<Expr> rest, int line, int column)
       implements Expr {

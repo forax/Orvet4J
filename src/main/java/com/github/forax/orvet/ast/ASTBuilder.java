@@ -75,6 +75,16 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.KvpairContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Kwarg_or_starredContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.KwargsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.KwdsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_kwdsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_maybe_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_no_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_with_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_paramContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_parametersContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_paramsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_slash_no_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_slash_with_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_star_etcContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.LambdefContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ListContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ListcompContext;
@@ -156,6 +166,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /// Builds the AST from the ANTLR parse tree.
 public final class ASTBuilder {
@@ -165,6 +176,7 @@ public final class ASTBuilder {
 
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
+  private boolean lambdaSeen;
 
   private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets) {}
 
@@ -194,7 +206,7 @@ public final class ASTBuilder {
     var tree = parser.file_input();
     var builder = new ASTBuilder(input);
     var body = builder.fileInput(tree);
-    return new Script(body, builder.namedAssignmentSeen);
+    return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -750,38 +762,95 @@ public final class ASTBuilder {
     }
     var name = identifier(one(raw, NameContext.class));
 
+    var parameterList = parameters(one(raw, ParamsContext.class));
+    var body = functionBody(() -> block(one(raw, BlockContext.class)));
+    return new Stmt.FunctionDef(name, parameterList.parameters(), parameterList.positionalOnlyCount(),
+        parameterList.keywordOnlyCount(),
+        Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
+        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(),
+        body.block(), line(ctx), column(ctx));
+  }
+
+  private Expr.Lambda lambda(LambdefContext ctx) {
+    if (!comprehensionFrames.isEmpty()) {
+      throw unsupported("lambda inside comprehension", ctx);
+    }
+    var parameterList = parameters(one(ctx, Lambda_paramsContext.class));
+    var body = functionBody(() -> {
+      var bodyExpression = expression(one(ctx, ExpressionContext.class));
+      return new Block(
+          List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
+          line(ctx), column(ctx));
+    });
+    lambdaSeen = true;
+    var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
+        parameterList.keywordOnlyCount(),
+        Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
+        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(),
+        body.block(), line(ctx), column(ctx));
+    return new Expr.Lambda(functionDef, line(ctx), column(ctx));
+  }
+
+  /// The parameters in declaration order, the number of positional-only and keyword-only parameters and
+  /// the `*rest`/`**kwargs`.
+  private record ParameterList(
+      List<Param> parameters,
+      int positionalOnlyCount,
+      int keywordOnlyCount,
+      Param rest,
+      Param keywordRest
+  ) {}
+
+  /// Parses the parameter list of a def/lambda.
+  private ParameterList parameters(ParseTree params) {
     var parameters = new ArrayList<Param>();
     var positionalOnlyCount = 0;
     var keywordOnlyCount = 0;
-    Param rest = null;
-    Param keywordRest = null;
-    var params = one(raw, ParamsContext.class);
-    if (params != null) {
-      for (var child : one(params, ParametersContext.class).children) {
-        switch (child) {
-          case Slash_no_defaultContext c -> {
-            slashParams(c, parameters);
-            positionalOnlyCount = parameters.size();
-          }
-          case Slash_with_defaultContext c -> {
-            slashParams(c, parameters);
-            positionalOnlyCount = parameters.size();
-          }
-          case Param_no_defaultContext c -> parameters.add(paramNoDefault(c));
-          case Param_with_defaultContext c -> parameters.add(paramWithDefault(c));
-
-          case Star_etcContext c -> {
-            var variadicParams = starEtc(c);
-            rest = variadicParams.rest;
-            keywordRest = variadicParams.keywordRest;
-            // every parameter declared after a bare '*' or after '*rest' is keyword-only
-            var keywordOnly = variadicParams.keywordOnly();
-            parameters.addAll(keywordOnly);
-            keywordOnlyCount = keywordOnly.size();
-          }
-          default -> throw new AssertionError(child.getText());
+    var rest = (Param) null;
+    var keywordRest = (Param) null;
+    var children = switch (params) {
+      case null -> List.<ParseTree>of();
+      case ParamsContext c -> one(c, ParametersContext.class).children;
+      case Lambda_paramsContext c -> one(c, Lambda_parametersContext.class).children;
+      default -> throw new AssertionError(params.getText());
+    };
+    var variadicParams = (VariadicParams) null;
+    for (var child : children) {
+      switch (child) {
+        // the parameter rules of a `def`
+        case Slash_no_defaultContext c -> {
+          parameters.addAll(slashParams(c));
+          positionalOnlyCount = parameters.size();
         }
+        case Slash_with_defaultContext c -> {
+          parameters.addAll(slashParams(c));
+          positionalOnlyCount = parameters.size();
+        }
+        case Param_no_defaultContext c -> parameters.add(param(one(c, ParamContext.class), null));
+        case Param_with_defaultContext c -> parameters.add(param(one(c, ParamContext.class), parameterDefault(c)));
+        case Star_etcContext c -> variadicParams = starEtc(c);
+
+        // the same rules for a `lambda`, without annotations
+        case Lambda_slash_no_defaultContext c -> {
+          parameters.addAll(slashParams(c));
+          positionalOnlyCount = parameters.size();
+        }
+        case Lambda_slash_with_defaultContext c -> {
+          parameters.addAll(slashParams(c));
+          positionalOnlyCount = parameters.size();
+        }
+        case Lambda_param_no_defaultContext c -> parameters.add(param(one(c, Lambda_paramContext.class), null));
+        case Lambda_param_with_defaultContext c -> parameters.add(param(one(c, Lambda_paramContext.class), parameterDefault(c)));
+        case Lambda_star_etcContext c -> variadicParams = starEtc(c);
+        default -> throw new AssertionError(child.getText());
       }
+    }
+    if (variadicParams != null) {
+      rest = variadicParams.rest();
+      keywordRest = variadicParams.keywordRest();
+      // every parameter declared after a bare '*' or after '*rest' is keyword-only
+      parameters.addAll(variadicParams.keywordOnly());
+      keywordOnlyCount = variadicParams.keywordOnly().size();
     }
 
     var seen = new HashSet<String>();
@@ -799,30 +868,40 @@ public final class ASTBuilder {
             parameter.line(), parameter.column());
       }
     }
+    return new ParameterList(parameters, positionalOnlyCount, keywordOnlyCount, rest, keywordRest);
+  }
 
+  /// The body of a function definition/lambda.
+  private record FunctionBody(
+      Block block,
+      boolean hasNamedAssignment,
+      boolean hasLambda,
+      boolean hasGlobalDeclaration
+  ) {}
+
+  /// Parses the body of a function definition/lambda.
+  private FunctionBody functionBody(Supplier<Block> body) {
     var savedInFunction = inFunction;
     var savedLoopDepth = loopDepth;
     var savedNamedAssignment = namedAssignmentSeen;
     var savedGlobalDeclaration = globalDeclarationSeen;
+    var savedLambdaSeen = lambdaSeen;
     inFunction = true;
-    loopDepth = 0;  // a def resets the loop context
+    loopDepth = 0;  // a function body resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
     globalDeclarationSeen = false;  // and the global declaration seen
-    var body = block(one(raw, BlockContext.class));
-    var hasNamedAssignment = namedAssignmentSeen;
-    var hasGlobalDeclaration = globalDeclarationSeen;
+    lambdaSeen = false;  // and the lambda seen
+    var block = body.get();
+    var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, globalDeclarationSeen);
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
-
-    return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
-        Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
-        hasNamedAssignment, hasGlobalDeclaration,
-        body, line(ctx), column(ctx));
+    lambdaSeen = savedLambdaSeen;
+    return functionBody;
   }
 
-  private Param param(ParamContext ctx, Expr defaultExpr) {
+  private Param param(ParserRuleContext ctx, Expr defaultExpr) {
     var annotation = one(ctx, AnnotationContext.class);
     if (annotation != null) {
       throw unsupported("annotation", annotation);
@@ -832,12 +911,24 @@ public final class ASTBuilder {
         line(name), column(name));
   }
 
-  /// The parameters declared before a {@code '/'} marker, inside a slash context.
-  private void slashParams(ParserRuleContext ctx, List<Param> parameters) {
+  /// The default value expression of a parameter,
+  /// or null if the parameter has no default value.
+  private Expr parameterDefault(ParserRuleContext ctx) {
+    var defaultAssignment = one(ctx, PythonParser.Default_assignmentContext.class);
+    return defaultAssignment == null ?
+        null :
+        expression(one(defaultAssignment, ExpressionContext.class));
+  }
+
+  /// The parameters declared before a {@code '/'} marker, in a slash context.
+  private List<Param> slashParams(ParserRuleContext ctx) {
+    var parameters = new ArrayList<Param>();
     for (var child : ctx.children) {
       switch (child) {
-        case Param_no_defaultContext c -> parameters.add(paramNoDefault(c));
-        case Param_with_defaultContext c -> parameters.add(paramWithDefault(c));
+        case Param_no_defaultContext c -> parameters.add(param(one(c, ParamContext.class), null));
+        case Param_with_defaultContext c -> parameters.add(param(one(c, ParamContext.class), parameterDefault(c)));
+        case Lambda_param_no_defaultContext c -> parameters.add(param(one(c, Lambda_paramContext.class), null));
+        case Lambda_param_with_defaultContext c -> parameters.add(param(one(c, Lambda_paramContext.class), parameterDefault(c)));
         case TerminalNode terminal -> {
           if (!terminal.getText().equals("/") && !terminal.getText().equals(",")) {
             throw new AssertionError(terminal.getText());
@@ -846,57 +937,49 @@ public final class ASTBuilder {
         default -> throw new AssertionError(child.getText());
       }
     }
+    return parameters;
   }
 
-  private Param paramNoDefault(Param_no_defaultContext c) {
-    return param(one(c, ParamContext.class), null);
-  }
-
-  private Param paramWithDefault(Param_with_defaultContext c) {
-    return param(
-        one(c, ParamContext.class),
-        expression(one(
-            one(c, PythonParser.Default_assignmentContext.class),
-            ExpressionContext.class)));
-  }
-
-  private Param keywordStarParam(KwdsContext ctx) {
-    var paramNoDefaultContext = one(ctx, Param_no_defaultContext.class);
-    return param(one(paramNoDefaultContext, ParamContext.class), null);
-  }
-
-  private VariadicParams starEtc(Star_etcContext ctx) {
-    if (ctx.getChild(0) instanceof KwdsContext kwds) {
-      return new VariadicParams(null, keywordStarParam(kwds), List.of());
-    }
-    var second = ctx.getChild(1);
-    if (second instanceof Param_no_default_star_annotationContext c) {
-      throw unsupported("annotation", c);
+  private VariadicParams starEtc(ParserRuleContext ctx) {
+    // a tail with only a `**kwargs` parameter
+    switch (ctx.getChild(0)) {
+      case KwdsContext kwds -> {
+        return new VariadicParams(null, keywordStarParam(kwds), List.of());
+      }
+      case Lambda_kwdsContext kwds -> {
+        return new VariadicParams(null, keywordStarParam(kwds), List.of());
+      }
+      default -> {}
     }
     // a bare '*' marker (second child is the ',' terminal) declares no rest parameter
-    var rest = second instanceof Param_no_defaultContext p ?
-        param(one(p, ParamContext.class), null) :
-        null;
+    var rest = switch (ctx.getChild(1)) {
+      case Param_no_default_star_annotationContext c -> throw unsupported("annotation", c);
+      case Param_no_defaultContext c -> param(one(c, ParamContext.class), null);
+      case Lambda_param_no_defaultContext c -> param(one(c, Lambda_paramContext.class), null);
+      default -> null;
+    };
     // every parameter after the '*' or the rest parameter is keyword-only
     var keywordOnly = new ArrayList<Param>();
     var keywordRest = (Param) null;
     for (var i = 2; i < ctx.getChildCount(); i++) {
       switch (ctx.getChild(i)) {
-        case Param_maybe_defaultContext c -> keywordOnly.add(paramMaybeDefault(c));
+        case Param_maybe_defaultContext c -> keywordOnly.add(param(one(c, ParamContext.class), parameterDefault(c)));
         case KwdsContext kwds -> keywordRest = keywordStarParam(kwds);
+        case Lambda_param_maybe_defaultContext c -> keywordOnly.add(param(one(c, Lambda_paramContext.class), parameterDefault(c)));
+        case Lambda_kwdsContext kwds -> keywordRest = keywordStarParam(kwds);
         default -> throw new AssertionError(ctx.getChild(i).getText());
       }
     }
     return new VariadicParams(rest, keywordRest, keywordOnly);
   }
 
-  /// A {@code param_maybe_default}: a parameter with an optional default value.
-  private Param paramMaybeDefault(Param_maybe_defaultContext ctx) {
-    var defaultAssignment = one(ctx, PythonParser.Default_assignmentContext.class);
-    var defaultExpr = defaultAssignment == null ?
-        null :
-        expression(one(defaultAssignment, ExpressionContext.class));
-    return param(one(ctx, ParamContext.class), defaultExpr);
+  /// The `**kwargs` parameter, of a `def` or of a lambda.
+  private Param keywordStarParam(ParserRuleContext ctx) {
+    return switch (ctx) {
+      case KwdsContext c -> param(one(one(c, Param_no_defaultContext.class), ParamContext.class), null);
+      case Lambda_kwdsContext c -> param(one(one(c, Lambda_param_no_defaultContext.class), Lambda_paramContext.class), null);
+      default -> throw new AssertionError(ctx.getText());
+    };
   }
 
   /** Shared by {@code if_stmt} and {@code elif_stmt}. */
@@ -1121,7 +1204,7 @@ public final class ASTBuilder {
 
   private Expr expression(ExpressionContext ctx) {
     if (ctx.getChild(0) instanceof LambdefContext lambda) {
-      throw unsupported("lambda", lambda);
+      return lambda(lambda);
     }
     var disjunctions = all(ctx, DisjunctionContext.class);
     var then = expr(disjunctions.getFirst());

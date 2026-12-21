@@ -1006,9 +1006,14 @@ public final class BytecodeGenerator {
       }
     }
 
+    private void functionDef(Stmt.FunctionDef def) {
+      functionValue(def);
+      storeName(def.name());
+    }
+
     /// Captured values are pushed in `freeVariables` order, the order `insertArguments` binds them.
     /// A function defined at module level captures nothing: its free names are globals.
-    private void functionDef(Stmt.FunctionDef def) {
+    private void functionValue(Stmt.FunctionDef def) {
       // capture values
       var captures = function == null
           ? List.<String>of()
@@ -1026,13 +1031,8 @@ public final class BytecodeGenerator {
         }
       }
       var argumentCount = captures.size() + defaultCount;
-      /*if (argumentCount > MAX_PARAMETERS) {  //FIXME should be checked during analysis
-        throw semanticError("function '" + def.name() + "' has too many captured variables and default values ("
-            + argumentCount + ", at most " + MAX_PARAMETERS + " are supported)", def.line(), def.column());
-      }*/
       mv.visitInvokeDynamicInsn(def.name(), "(" + O.repeat(argumentCount) + ")" + O,
           BSM_DEF, dictionary.register(def));
-      storeName(def.name());
     }
 
     // ------------------------------------------------------------------ conditions
@@ -1190,6 +1190,7 @@ public final class BytecodeGenerator {
           mv.visitInsn(DUP);
           storeName(a.name());
         }
+        case Expr.Lambda l -> functionValue(l.function());
         case Expr.Compare c -> compareValue(c);
         case Expr.Conditional c -> {
           var orElse = new Label();
