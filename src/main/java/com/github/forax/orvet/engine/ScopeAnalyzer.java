@@ -40,6 +40,7 @@ public final class ScopeAnalyzer {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
     private final boolean hasNamedAssignment;
+    private final boolean hasLambda;
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
@@ -52,10 +53,12 @@ public final class ScopeAnalyzer {
     // identity based, FunctionDef is a record so two identical defs are equals()
     private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> childByDef;
 
-    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function, boolean hasNamedAssignment) {
+    private FunctionScope(FunctionScope parent, Stmt.FunctionDef function,
+                          boolean hasNamedAssignment, boolean hasLambda) {
       this.parent = parent;
       this.function = function;
       this.hasNamedAssignment = hasNamedAssignment;
+      this.hasLambda = hasLambda;
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
@@ -175,7 +178,8 @@ public final class ScopeAnalyzer {
   public static Map<Stmt.FunctionDef, FunctionAnalysis> analyzeAll(Script script) {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
-    var module = new FunctionScope(/*parent=*/null, /*function=*/null, script.hasNamedAssignment());  // never escapes
+    var module = new FunctionScope(/*parent=*/null, /*function=*/null,
+        script.hasNamedAssignment(), script.hasLambda());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module);
@@ -200,7 +204,7 @@ public final class ScopeAnalyzer {
   // ---------------------------------------------------------------------
 
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
-    var scope = new FunctionScope(parent, function, function.hasNamedAssignment());
+    var scope = new FunctionScope(parent, function, function.hasNamedAssignment(), function.hasLambda());
     for (var parameter : function.parameters()) {
       scope.addParam(parameter);
     }
@@ -449,8 +453,11 @@ public final class ScopeAnalyzer {
 
   /// Registers the bindings that an expression performs in the current scope: the name of an
   /// assignment expression (walrus operator) is a local of the function it appears in.
+  ///
+  /// The traversal is skipped entirely for a scope that contains neither a walrus nor a
+  /// lambda, the only expression forms that register bindings or introduce nested scopes.
   private static void collectExprBindings(Expr expr, FunctionScope scope, boolean inLoop) {
-    if (!scope.hasNamedAssignment) {
+    if (!scope.hasNamedAssignment && !scope.hasLambda) {
       return;
     }
     switch (expr) {
@@ -463,6 +470,17 @@ public final class ScopeAnalyzer {
           scope.recordAssignment(name, inLoop);
         }
         collectExprBindings(value, scope, inLoop);
+      }
+      case Expr.Lambda(var function, _, _) -> {
+        // the default expressions are evaluated in the enclosing scope, the body belongs
+        // to the scope of the synthetic function definition of the lambda
+        for (var parameter : function.parameters()) {
+          var defaultExpr = parameter.defaultExpr();
+          if (defaultExpr.isPresent()) {
+            collectExprBindings(defaultExpr.get(), scope, inLoop);
+          }
+        }
+        collectFunction(function, scope);
       }
       case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
       case Expr.BinOp(_, var left, var right, _, _) -> {
@@ -725,6 +743,15 @@ public final class ScopeAnalyzer {
         resolveExpr(right, scope);
       }
       case Expr.NamedAssignment(_, var value, _, _) -> resolveExpr(value, scope);
+      case Expr.Lambda(var function, _, _) -> {
+        for (var parameter : function.parameters()) {
+          var defaultExpr = parameter.defaultExpr();
+          if (defaultExpr.isPresent()) {
+            resolveExpr(defaultExpr.get(), scope);  // enclosing scope
+          }
+        }
+        resolveStatements(function.body().stmts(), scope.inner(function));
+      }
       case Expr.Compare(var first, _, var rest, _, _) -> {
         resolveExpr(first, scope);
         for (var restItem : rest) {
@@ -989,26 +1016,7 @@ public final class ScopeAnalyzer {
             checkExpr(defaultExpr.get(), scope, assigned);
           }
         }
-        var child = scope.inner(s);
-        for (var name : child.frees) {
-          // Self-recursion: the def *is* the assignment that makes the name available.
-          if (name.equals(s.name())) {
-            continue;
-          }
-          // an exception alias is deleted after its handler, so a nested function can not
-          // capture it (a local variable of the nested function with the same name is not
-          // a capture, it never reaches `frees`)
-          if (scope.isAlias(name)) {
-            throw new SemanticErrorException("exception alias '" + name
-                + "' can not be captured by '" + s.name() + "'", s.line(), s.column());
-          }
-          if (scope.locals.contains(name) && !assigned.contains(name)) {
-            throw new SemanticErrorException(
-                "variable '" + name + "' is captured by '" + s.name()
-                    + "' but may be unassigned at the point of definition",
-                s.line(), s.column());
-          }
-        }
+        checkCaptures(s, scope, assigned);
         // no recursion into the body: it is checked when `s` is itself called
         var out = new LinkedHashSet<>(assigned);
         out.add(s.name());
@@ -1081,6 +1089,32 @@ public final class ScopeAnalyzer {
           merged.addAll(finallyResult.get());
         }
         return merged == null ? Optional.empty() : Optional.of(merged);
+      }
+    }
+  }
+
+  /// The capture-at-definition validation shared by a `def` statement and a lambda expression:
+  /// every local of `scope` captured by the nested function must be definitely assigned at the
+  /// point where the function object is created.
+  private static void checkCaptures(Stmt.FunctionDef def, FunctionScope scope, Set<String> assigned) {
+    var child = scope.inner(def);
+    for (var name : child.frees) {
+      // Self-recursion: the def *is* the assignment that makes the name available.
+      if (name.equals(def.name())) {
+        continue;
+      }
+      // an exception alias is deleted after its handler, so a nested function can not
+      // capture it (a local variable of the nested function with the same name is not
+      // a capture, it never reaches `frees`)
+      if (scope.isAlias(name)) {
+        throw new SemanticErrorException("exception alias '" + name
+            + "' can not be captured by '" + def.name() + "'", def.line(), def.column());
+      }
+      if (scope.locals.contains(name) && !assigned.contains(name)) {
+        throw new SemanticErrorException(
+            "variable '" + name + "' is captured by '" + def.name()
+                + "' but may be unassigned at the point of definition",
+            def.line(), def.column());
       }
     }
   }
@@ -1198,6 +1232,18 @@ public final class ScopeAnalyzer {
       case Expr.NamedAssignment(var name, var value, _, _) -> {
         checkExpr(value, scope, assigned);
         assigned.add(name);  // the binding is definite once the value is evaluated
+      }
+      case Expr.Lambda(var function, _, _) -> {
+        for (var parameter : function.parameters()) {
+          var defaultExpr = parameter.defaultExpr();
+          if (defaultExpr.isPresent()) {
+            checkExpr(defaultExpr.get(), scope, assigned);  // enclosing scope
+          }
+        }
+        // the captures are validated here, at the point where the function object is created;
+        // the body is not checked as part of the enclosing flow, it is checked independently
+        // when the lambda function is compiled
+        checkCaptures(function, scope, assigned);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
         checkExpr(first, scope, assigned);

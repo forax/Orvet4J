@@ -1665,6 +1665,175 @@ public final class BytecodeGeneratorTest {
   }
 
   @Nested
+  public final class Lambda {
+
+    @Test
+    public void zeroArgumentLambda() {
+      assertEquals(42L, eval("f = lambda: 42\nr = f()", "r"));
+    }
+
+    @Test
+    public void singleParameterLambda() {
+      assertEquals(42L, eval("f = lambda x: x + 1\nresult = f(41)", "result"));
+    }
+
+    @Test
+    public void multipleParametersLambda() {
+      assertEquals(42L, eval("f = lambda x, y: x + y\nresult = f(2, 40)", "result"));
+    }
+
+    @Test
+    public void defaultParameterLambda() {
+      assertEquals(42L, eval("f = lambda x, y=10: x + y\nresult = f(32)", "result"));
+      assertEquals(45L, eval("f = lambda x, y=10: x + y\nresult = f(32, y=13)", "result"));
+    }
+
+    @Test
+    public void positionalOnlyAndKeywordOnlyParametersLambda() {
+      assertEquals(6L, eval("f = lambda x, /, y, *, z=3: x + y + z\nresult = f(1, 2)", "result"));
+      assertEquals(9L, eval("f = lambda x, /, y, *, z=3: x + y + z\nresult = f(1, 2, z=6)", "result"));
+    }
+
+    @Test
+    public void variadicParametersLambda() {
+      var module = run("""
+          f = lambda *args: args
+          r = f(1, 2, 3)
+          g = lambda **kwargs: sorted(kwargs.keys())
+          k = g(a=1, b=2)
+          """);
+      assertEquals(List.of(1L, 2L, 3L), ((PyTuple) module.getGlobal("r")).asJavaList());
+      assertEquals(List.of("a", "b"), ((PyList<?>) module.getGlobal("k")).asJavaList());
+    }
+
+    @Test
+    public void lambdaImmediatelyCalled() {
+      assertEquals(6L, eval("r = (lambda a, b: a - b)(10, 4)", "r"));
+    }
+
+    @Test
+    public void lambdaInAConditionalExpression() {
+      assertEquals(7L, eval("r = (lambda: 7)() if True else (lambda: 9)()", "r"));
+      assertEquals(9L, eval("r = (lambda: 7)() if None else (lambda: 9)()", "r"));
+    }
+
+    @Test
+    public void lambdaAsArgumentOfACall() {
+      assertEquals(8L, eval("def apply(fn, v):\n    return fn(v)\nr = apply(lambda x: x * 2, 4)", "r"));
+    }
+
+    @Test
+    public void lambdaInsideAFunctionCapturesTheParameter() {
+      var source = """
+          def outer(x):
+              return lambda y: x + y
+          f = outer(40)
+          result = f(2)
+          """;
+
+      assertEquals(42L, eval(source, "result"));
+    }
+
+    @Test
+    public void lambdaCapturesALocalVariableOfTheEnclosingFunction() {
+      var source = """
+          def outer():
+              v = 42
+              return lambda: v
+          f = outer()
+          result = f()
+          """;
+
+      assertEquals(42L, eval(source, "result"));
+    }
+
+    @Test
+    public void nestedLambdas() {
+      var source = """
+          f = lambda x: lambda y: x + y
+          g = f(40)
+          result = g(2)
+          """;
+
+      assertEquals(42L, eval(source, "result"));
+    }
+
+    @Test
+    public void lambdaInAParameterDefault() {
+      var source = """
+          def make(n=lambda: 42):
+              return n()
+          r = make()
+          s = make(lambda: 7)
+          """;
+
+      assertEquals(42L, eval(source, "r"));
+      assertEquals(7L, eval(source, "s"));
+    }
+
+    @Test
+    public void lambdaWithWalrusBody() {
+      assertEquals(42L, eval("f = lambda x: (y := x)\nresult = f(42)", "result"));
+    }
+
+    @Test
+    public void lambdasCreatedInSeparateCallsDoNotShareCaptureState() {
+      var source = """
+          def adder(n):
+              return lambda v: v + n
+          a = adder(100)
+          b = adder(200)
+          r = a(1) * 10 + b(1)
+          """;
+
+      assertEquals(1211L, eval(source, "r"));
+    }
+
+    @Test
+    public void repeatedLambdaCreationCreatesFreshObjects() {
+      var source = """
+          results = []
+          for i in range(3):
+              f = lambda x=i: x
+              results.append(f())
+          a, b, c = results
+          """;
+      var module = run(source);
+
+      assertEquals(0L, module.getGlobal("a"));
+      assertEquals(1L, module.getGlobal("b"));
+      assertEquals(2L, module.getGlobal("c"));
+    }
+
+    @Test
+    public void lambdaCallingARecursiveFunction() {
+      var source = """
+          def fact(n):
+              return 1 if n <= 1 else n * fact(n - 1)
+          f = lambda n: fact(n)
+          result = f(5)
+          """;
+
+      assertEquals(120L, eval(source, "result"));
+    }
+
+    @Test
+    public void lambdaWithKeywordArguments() {
+      var source = """
+          f = lambda a, b, c=0: a * 100 + b * 10 + c
+          r = f(1, c=3, b=2)
+          """;
+
+      assertEquals(123L, eval(source, "r"));
+    }
+
+    @Test
+    public void lambdaRejectsTooManyArguments() {
+      assertThrows(PyTypeError.class, () -> run("f = lambda x: x\nf(1, 2)"));
+    }
+  }
+
+  @Nested
   public final class KeywordArguments {
     @Test
     public void functionCallWithOneKeywordArgument() {

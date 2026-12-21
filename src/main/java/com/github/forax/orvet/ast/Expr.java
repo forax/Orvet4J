@@ -102,6 +102,21 @@ public sealed interface Expr {
     }
   }
 
+  /// A lambda expression `lambda params: body`, represented by a synthetic [Stmt.FunctionDef]
+  /// named `$lambda` whose body is a single [Stmt.Return] of the lambda's expression body.
+  ///
+  /// The default expressions of the parameters belong to the enclosing scope, the body
+  /// belongs to the scope of the synthetic function definition.
+  record Lambda(
+      Stmt.FunctionDef function,
+      int line,
+      int column
+  ) implements Expr {
+    public Lambda {
+      requireNonNull(function);
+    }
+  }
+
   /// A comparison chain `first ops[0] rest[0] ops[1] rest[1] ...`; a single comparison is a chain of one.
   record Compare(Expr first, List<CompareOperator> ops, List<Expr> rest, int line, int column)
       implements Expr {

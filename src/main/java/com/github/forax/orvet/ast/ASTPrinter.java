@@ -88,32 +88,12 @@ final class ASTPrinter {
       case Stmt.For s ->
           node("for", l, c, target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
       case Stmt.Try s -> tryStmt(s);
-      case Stmt.FunctionDef s -> {
-        var posOnlyCount = s.positionalOnlyCount();
-        var keywordOnlyStart = s.parameters().size() - s.keywordOnlyCount();
-        var params = new ArrayList<String>(s.parameters().size() + 2);
-        for (var i = 0; i < s.parameters().size(); i++) {
-          if (i == posOnlyCount && posOnlyCount != 0) {
-            params.add("/");  // positional-only marker
-          }
-          if (i == keywordOnlyStart && s.keywordOnlyCount() != 0) {
-            params.add("*");  // keyword-only marker
-          }
-          var parameter = s.parameters().get(i);
-          params.add(parameter.defaultExpr()
-              .map(defaultExpr -> node("default", parameter.line(), parameter.column(), parameter.name(), expr(defaultExpr)))
-              .orElseGet(() -> leaf(parameter.name(), parameter.line(), parameter.column())));
-        }
-        if (posOnlyCount != 0 && posOnlyCount == s.parameters().size()) {
-          params.add("/");  // every parameter is positional-only
-        }
-        yield node("def", l, c, list(
-            s.name(),
-            params.stream().collect(Collectors.joining(" ", "[", "]")),
-            "rest=" + s.rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
-            "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
-            block(s.body())));
-      }
+      case Stmt.FunctionDef s -> node("def", l, c, list(
+          s.name(),
+          parameters(s),
+          "rest=" + s.rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          block(s.body())));
       case Stmt.Import s -> node("import", l, c, s.items().stream()
           .map(item ->
               leaf(item.alias() != null
@@ -148,6 +128,30 @@ final class ASTPrinter {
     return node("try", s.line(), s.column(), parts);
   }
 
+  /// The parameters of a function definition or of the synthetic function definition of a
+  /// lambda, with the `/` and `*` markers and the default values, as one bracketed part.
+  private String parameters(Stmt.FunctionDef s) {
+    var posOnlyCount = s.positionalOnlyCount();
+    var keywordOnlyStart = s.parameters().size() - s.keywordOnlyCount();
+    var params = new ArrayList<String>(s.parameters().size() + 2);
+    for (var i = 0; i < s.parameters().size(); i++) {
+      if (i == posOnlyCount && posOnlyCount != 0) {
+        params.add("/");  // positional-only marker
+      }
+      if (i == keywordOnlyStart && s.keywordOnlyCount() != 0) {
+        params.add("*");  // keyword-only marker
+      }
+      var parameter = s.parameters().get(i);
+      params.add(parameter.defaultExpr()
+          .map(defaultExpr -> node("default", parameter.line(), parameter.column(), parameter.name(), expr(defaultExpr)))
+          .orElseGet(() -> leaf(parameter.name(), parameter.line(), parameter.column())));
+    }
+    if (posOnlyCount != 0 && posOnlyCount == s.parameters().size()) {
+      params.add("/");  // every parameter is positional-only
+    }
+    return params.stream().collect(Collectors.joining(" ", "[", "]"));
+  }
+
   private String target(Target target) {
     var l = target.line();
     var c = target.column();
@@ -172,6 +176,11 @@ final class ASTPrinter {
       case Expr.And e -> node("and", l, c, expr(e.left()), expr(e.right()));
       case Expr.Or e -> node("or", l, c, expr(e.left()), expr(e.right()));
       case Expr.NamedAssignment e -> node(":=", l, c, leaf(e.name(), l, c), expr(e.value()));
+      case Expr.Lambda e -> node("lambda", l, c, list(
+          parameters(e.function()),
+          "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          "kwrest=" + e.function().keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          block(e.function().body())));
       case Expr.Compare e -> compare(e);
       case Expr.Conditional e -> node("conditional", l, c, expr(e.test()), expr(e.then()), expr(e.orElse()));
       case Expr.Call e -> node("call", l, c, prepend(expr(e.func()), callArguments(e.args())));

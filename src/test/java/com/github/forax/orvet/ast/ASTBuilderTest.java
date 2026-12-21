@@ -429,7 +429,6 @@ public final class ASTBuilderTest {
 
   @Test
   public void unsupportedExpressions() {
-    assertUnsupported("x = lambda: 1\n", "lambda", 1, 4);
     assertUnsupported("v = [x async for x in xs]\n", "async comprehension", 1, 7);
     assertUnsupported("d = {k: v async for k, v in items}\n", "async comprehension", 1, 10);
     assertUnsupported("v = (i for i in y)\n", "generator expression", 1, 4);
@@ -840,7 +839,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false);
+      return new Script(block(1, 1, stmts), false, false);
     }
 
     private static Expr.Name name(String id) {
@@ -1016,7 +1015,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false);
+          1, 1)), 1, 1), false, false);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1345,6 +1344,203 @@ public final class ASTBuilderTest {
               return f'{(x := 5)}'
           """);
       assertTrue(functionDef(script, "f").hasNamedAssignment());
+    }
+  }
+
+  @Nested
+  public final class Lambdas {
+
+    private static Stmt.FunctionDef functionDef(Script script, String name) {
+      for (var stmt : script.body().stmts()) {
+        if (stmt instanceof Stmt.FunctionDef def && def.name().equals(name)) {
+          return def;
+        }
+      }
+      throw new AssertionError("no function named '" + name + "'");
+    }
+
+    /// The first `Stmt.FunctionDef` found in the value of the first assignment, the lambda
+    /// assigned to a module variable.
+    private static Stmt.FunctionDef lambdaFunctionDef(Script script) {
+      var assign = (Stmt.Assign) script.body().stmts().getFirst();
+      return ((Expr.Lambda) assign.value()).function();
+    }
+
+    @Test
+    public void zeroArgumentLambda() {
+      assertAst("f = lambda: 1\n",
+          "(block (assign [f] (lambda [] rest=- kwrest=- (block (return 1)))))");
+    }
+
+    @Test
+    public void singleParameterLambda() {
+      assertAst("f = lambda x: x\n",
+          "(block (assign [f] (lambda [x] rest=- kwrest=- (block (return x)))))");
+    }
+
+    @Test
+    public void multipleParametersLambda() {
+      assertAst("f = lambda x, y: x + y\n",
+          "(block (assign [f] (lambda [x y] rest=- kwrest=- (block (return (+ x y))))))");
+    }
+
+    @Test
+    public void defaultParametersLambda() {
+      assertAst("f = lambda x, y=10: x + y\n",
+          "(block (assign [f] (lambda [x (default y 10)] rest=- kwrest=- (block (return (+ x y))))))");
+    }
+
+    @Test
+    public void positionalOnlyParametersLambda() {
+      assertAst("f = lambda x, /, y: x + y\n",
+          "(block (assign [f] (lambda [x / y] rest=- kwrest=- (block (return (+ x y))))))");
+      assertAst("f = lambda x, /: x\n",
+          "(block (assign [f] (lambda [x /] rest=- kwrest=- (block (return x)))))");
+    }
+
+    @Test
+    public void keywordOnlyParametersLambda() {
+      assertAst("f = lambda *, k: k\n",
+          "(block (assign [f] (lambda [* k] rest=- kwrest=- (block (return k)))))");
+      assertAst("f = lambda x, *, k=2: x + k\n",
+          "(block (assign [f] (lambda [x * (default k 2)] rest=- kwrest=- (block (return (+ x k))))))");
+    }
+
+    @Test
+    public void restAndKeywordRestParametersLambda() {
+      assertAst("f = lambda *args, **kwargs: args\n",
+          "(block (assign [f] (lambda [] rest=args kwrest=kwargs (block (return args)))))");
+      assertAst("f = lambda x, *rest, k=1: x + k\n",
+          "(block (assign [f] (lambda [x * (default k 1)] rest=rest kwrest=- (block (return (+ x k))))))");
+    }
+
+    @Test
+    public void lambdaBodyIsASyntheticFunctionDefNamedDollarLambda() {
+      var script = ASTBuilder.createScript("f = lambda x: x + 1\n");
+      var def = lambdaFunctionDef(script);
+      assertEquals("$lambda", def.name());
+      assertEquals(1, def.body().stmts().size());
+      assertAst("f = lambda x: x + 1\n",
+          "(block (assign [f] (lambda [x] rest=- kwrest=- (block (return (+ x 1))))))");
+    }
+
+    @Test
+    public void nestedLambda() {
+      assertAst("f = lambda x: lambda y: x + y\n",
+          "(block (assign [f] (lambda [x] rest=- kwrest=- (block (return (lambda [y] rest=- kwrest=- (block (return (+ x y)))))))))");
+    }
+
+    @Test
+    public void lambdaInsideAConditionalExpression() {
+      assertAst("f = lambda x: 1 if x else 2\n",
+          "(block (assign [f] (lambda [x] rest=- kwrest=- (block (return (conditional x 1 2))))))");
+      assertAst("f = (lambda: 1) if flag else (lambda: 2)\n",
+          "(block (assign [f] (conditional flag (lambda [] rest=- kwrest=- (block (return 1))) (lambda [] rest=- kwrest=- (block (return 2))))))");
+    }
+
+    @Test
+    public void lambdaInsideAnotherLambdaDefaultExpression() {
+      assertAst("f = lambda f=lambda: 1: f()\n",
+          "(block (assign [f] (lambda [(default f (lambda [] rest=- kwrest=- (block (return 1))))] "
+              + "rest=- kwrest=- (block (return (call f))))))");
+    }
+
+    @Test
+    public void lambdaAsCallArgumentAndInDisplay() {
+      assertAst("apply(lambda x: x, [lambda: 1])\n",
+          "(block (expr (call apply (lambda [x] rest=- kwrest=- (block (return x))) (list (lambda [] rest=- kwrest=- (block (return 1)))))))");
+    }
+
+    @Test
+    public void duplicateLambdaParameter() {
+      assertSyntaxError("f = lambda a, a: a\n", 1, 14);
+    }
+
+    @Test
+    public void lambdaInsideComprehensionIsRejected() {
+      assertUnsupported("v = [lambda y: x for x in xs]\n", "lambda inside comprehension", 1, 5);
+      assertUnsupported("v = [x for x in (lambda: 1)]\n", "lambda inside comprehension", 1, 17);
+      assertUnsupported("v = [x for x in xs if (lambda: 1)]\n", "lambda inside comprehension", 1, 23);
+      assertUnsupported("d = {k: (lambda: 1) for k in ks}\n", "lambda inside comprehension", 1, 9);
+      assertUnsupported("v = {(lambda: 1) for x in xs}\n", "lambda inside comprehension", 1, 6);
+    }
+
+    @Test
+    public void lambdaAtModuleLevelFlagsTheScript() {
+      assertTrue(ASTBuilder.createScript("f = lambda: 1\n").hasLambda());
+      assertFalse(ASTBuilder.createScript("x = 1\n").hasLambda());
+    }
+
+    @Test
+    public void lambdaInFunctionBodyFlagsTheFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              return lambda: 1
+          """);
+      assertTrue(functionDef(script, "f").hasLambda());
+      assertFalse(script.hasLambda());
+    }
+
+    @Test
+    public void lambdaInNestedBodyOnlyFlagsTheNestedFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              def g():
+                  return lambda: 1
+              return g
+          """);
+      assertFalse(functionDef(script, "f").hasLambda());
+      assertTrue(nestedFunctionDefHelper(functionDef(script, "f")).hasLambda());
+    }
+
+    @Test
+    public void lambdaInNestedParameterDefaultFlagsTheEnclosingFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              def g(a=lambda: 1):
+                  return a
+              return g
+          """);
+      assertTrue(functionDef(script, "f").hasLambda());
+      assertFalse(nestedFunctionDefHelper(functionDef(script, "f")).hasLambda());
+    }
+
+    @Test
+    public void lambdaInTopLevelParameterDefaultFlagsTheScript() {
+      var script = ASTBuilder.createScript("""
+          def f(a=lambda: 1):
+              return a
+          """);
+      assertFalse(functionDef(script, "f").hasLambda());
+      assertTrue(script.hasLambda());
+    }
+
+    @Test
+    public void walrusInLambdaBodyFlagsTheLambdaNotTheScript() {
+      var script = ASTBuilder.createScript("f = lambda x: (y := x)\n");
+      var def = lambdaFunctionDef(script);
+      assertTrue(def.hasNamedAssignment());
+      assertFalse(script.hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInLambdaDefaultFlagsTheScript() {
+      var script = ASTBuilder.createScript("f = lambda a=(w := 1): a\n");
+      var def = lambdaFunctionDef(script);
+      assertFalse(def.hasNamedAssignment());
+      assertTrue(script.hasNamedAssignment());
+    }
+
+    @Test
+    public void lambdaInLoopDoesNotResetTheLoopContext() {
+      // the default expression is evaluated in the enclosing scope, the body of the lambda
+      // can not contain a break/continue, only the enclosing loop context matters
+      assertAst("while a:\n    f = lambda: a\n    break\n",
+          "(block (while a (block (assign [f] (lambda [] rest=- kwrest=- (block (return a)))) (break)) (block)))");
+    }
+
+    private static Stmt.FunctionDef nestedFunctionDefHelper(Stmt.FunctionDef def) {
+      return (Stmt.FunctionDef) def.body().stmts().getFirst();
     }
   }
 

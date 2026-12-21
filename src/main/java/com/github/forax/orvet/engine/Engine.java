@@ -1,8 +1,10 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
+import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
+import com.github.forax.orvet.ast.Target;
 import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
@@ -114,16 +116,50 @@ public final class Engine {
                                               List<Stmt> statements) {
     for (var stmt : statements) {
       switch (stmt) {
-        case Stmt.FunctionDef def -> compileTree(scopeContext, scopeContext.resolveScope(def));
+        case Stmt.FunctionDef def -> {
+          // the default expressions are evaluated at module scope, the body belongs to the function
+          for (var parameter : def.parameters()) {
+            parameter.defaultExpr().ifPresent(expr -> compileModuleExpressions(scopeContext, expr));
+          }
+          compileTree(scopeContext, scopeContext.resolveScope(def));
+        }
+        case Stmt.Assign(var targets, var value, _, _) -> {
+          for (var target : targets) {
+            compileModuleTargetExprs(scopeContext, target);
+          }
+          compileModuleExpressions(scopeContext, value);
+        }
+        case Stmt.AugAssign(var target, _, var value, _, _) -> {
+          compileModuleTargetExprs(scopeContext, target);
+          compileModuleExpressions(scopeContext, value);
+        }
+        case Stmt.Del(var targets, _, _) -> {
+          for (var target : targets) {
+            compileModuleTargetExprs(scopeContext, target);
+          }
+        }
+        case Stmt.ExprStmt(var expr, _, _) -> compileModuleExpressions(scopeContext, expr);
+        case Stmt.Assert(var test, var message, _, _) -> {
+          compileModuleExpressions(scopeContext, test);
+          message.ifPresent(expr -> compileModuleExpressions(scopeContext, expr));
+        }
+        case Stmt.Raise(var exception, _, _) -> compileModuleExpressions(scopeContext, exception);
+        case Stmt.Collect(_, _, var key, var value, _, _) -> {
+          key.ifPresent(expr -> compileModuleExpressions(scopeContext, expr));
+          compileModuleExpressions(scopeContext, value);
+        }
         case Stmt.If(_, var body, var orElse, _, _) -> {
           compileModuleStatements(scopeContext, body.stmts());
           compileModuleStatements(scopeContext, orElse.stmts());
         }
-        case Stmt.While(_, var body, var orElse, _, _) -> {
+        case Stmt.While(var test, var body, var orElse, _, _) -> {
+          compileModuleExpressions(scopeContext, test);
           compileModuleStatements(scopeContext, body.stmts());
           compileModuleStatements(scopeContext, orElse.stmts());
         }
-        case Stmt.For(_, _, var body, var orElse, _, _) -> {
+        case Stmt.For(var target, var iter, var body, var orElse, _, _) -> {
+          compileModuleTargetExprs(scopeContext, target);
+          compileModuleExpressions(scopeContext, iter);
           compileModuleStatements(scopeContext, body.stmts());
           compileModuleStatements(scopeContext, orElse.stmts());
         }
@@ -135,10 +171,115 @@ public final class Engine {
           orElse.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
           finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
         }
-        case Stmt.Assert _, Stmt.Assign _, Stmt.AugAssign _, Stmt.Break _, Stmt.Collect _,
-             Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.Global _, Stmt.Import _,
-             Stmt.Raise _, Stmt.Return _ -> {}
+        case Stmt.Break _, Stmt.Continue _, Stmt.Global _, Stmt.Import _,
+             Stmt.Return _ -> {}
       }
+    }
+  }
+
+  /// Compiles the lambda functions of the expressions evaluated at module scope. The body of
+  /// a lambda found here is compiled by the recursion of [Engine#compileTree], a lambda inside
+  /// a nested function body belongs to the scope of that function and is compiled by the
+  /// recursion started from it.
+  private static void compileModuleExpressions(FunctionScopeContext scopeContext, Expr expr) {
+    switch (expr) {
+      case Expr.Lambda(var function, _, _) -> compileTree(scopeContext, scopeContext.resolveScope(function));
+      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.BinOp(_, var left, var right, _, _) -> {
+        compileModuleExpressions(scopeContext, left);
+        compileModuleExpressions(scopeContext, right);
+      }
+      case Expr.UnaryOp(_, var operand, _, _) -> compileModuleExpressions(scopeContext, operand);
+      case Expr.Not(var operand, _, _) -> compileModuleExpressions(scopeContext, operand);
+      case Expr.And(var left, var right, _, _) -> {
+        compileModuleExpressions(scopeContext, left);
+        compileModuleExpressions(scopeContext, right);
+      }
+      case Expr.Or(var left, var right, _, _) -> {
+        compileModuleExpressions(scopeContext, left);
+        compileModuleExpressions(scopeContext, right);
+      }
+      case Expr.NamedAssignment(_, var value, _, _) -> compileModuleExpressions(scopeContext, value);
+      case Expr.Compare(var first, _, var rest, _, _) -> {
+        compileModuleExpressions(scopeContext, first);
+        for (var restItem : rest) {
+          compileModuleExpressions(scopeContext, restItem);
+        }
+      }
+      case Expr.Conditional(var test, var then, var orElse, _, _) -> {
+        compileModuleExpressions(scopeContext, test);
+        compileModuleExpressions(scopeContext, then);
+        compileModuleExpressions(scopeContext, orElse);
+      }
+      case Expr.Call(var func, var args, _, _) -> {
+        compileModuleExpressions(scopeContext, func);
+        compileModuleCallArguments(scopeContext, args);
+      }
+      case Expr.MethodCall(var receiver, _, var args, _, _) -> {
+        compileModuleExpressions(scopeContext, receiver);
+        compileModuleCallArguments(scopeContext, args);
+      }
+      case Expr.Attribute(var receiver, _, _, _) -> compileModuleExpressions(scopeContext, receiver);
+      case Expr.Subscript(var value, var index, _, _) -> {
+        compileModuleExpressions(scopeContext, value);
+        compileModuleExpressions(scopeContext, index);
+      }
+      case Expr.Slice(var lower, var upper, var step, _, _) -> {
+        compileModuleExpressions(scopeContext, lower);
+        compileModuleExpressions(scopeContext, upper);
+        compileModuleExpressions(scopeContext, step);
+      }
+      case Expr.ListDisplay(var elements, _, _) -> compileModuleExprs(scopeContext, elements);
+      case Expr.TupleDisplay(var elements, _, _) -> compileModuleExprs(scopeContext, elements);
+      case Expr.SetDisplay(var elements, _, _) -> compileModuleExprs(scopeContext, elements);
+      case Expr.DictDisplay(var entries, _, _) -> {
+        for (var entry : entries) {
+          compileModuleExpressions(scopeContext, entry.key());
+          compileModuleExpressions(scopeContext, entry.value());
+        }
+      }
+      case Expr.JoinedString(var parts, _, _) -> compileModuleFStringParts(scopeContext, parts);
+      case Expr.BlockExpr _ -> { }  // a comprehension, lambdas inside are rejected by the AST builder
+    }
+  }
+
+  private static void compileModuleCallArguments(FunctionScopeContext scopeContext, Expr.CallArguments args) {
+    compileModuleExprs(scopeContext, args.positional());
+    for (var keyword : args.keywords()) {
+      compileModuleExpressions(scopeContext, keyword.value());
+    }
+  }
+
+  private static void compileModuleExprs(FunctionScopeContext scopeContext, List<Expr> exprs) {
+    for (var expr : exprs) {
+      compileModuleExpressions(scopeContext, expr);
+    }
+  }
+
+  private static void compileModuleFStringParts(FunctionScopeContext scopeContext,
+                                                List<Expr.FStringPart> parts) {
+    for (var part : parts) {
+      if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
+        compileModuleExpressions(scopeContext, expression);
+        compileModuleFStringParts(scopeContext, formatSpec);
+      }
+    }
+  }
+
+  /// The expressions read by an assignment target, walked like any other module expression.
+  private static void compileModuleTargetExprs(FunctionScopeContext scopeContext, Target target) {
+    switch (target) {
+      case Target.NameTarget _ -> { }
+      case Target.SubscriptTarget(var value, var index, _, _) -> {
+        compileModuleExpressions(scopeContext, value);
+        compileModuleExpressions(scopeContext, index);
+      }
+      case Target.SequenceTarget(var elements, _, _) -> {
+        for (var element : elements) {
+          compileModuleTargetExprs(scopeContext, element);
+        }
+      }
+      case Target.StarTarget(var inner, _, _) -> compileModuleTargetExprs(scopeContext, inner);
     }
   }
 

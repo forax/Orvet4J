@@ -46,4 +46,73 @@ public final class EngineTest {
     assertThrows(SemanticErrorException.class,
         () -> Engine.compileTheWorld(context, script));
   }
+
+  @Test
+  public void compileTheWorldCompilesModuleLevelLambdas() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        marker = 42
+        f = lambda x: x + 1
+        g = lambda: lambda: 1
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldFindsLambdasInsideModuleBlocks() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        if False:
+            f = lambda x: x + 1
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldChecksModuleLevelLambdaBodies() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        f = lambda: (v := v)
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldChecksLambdasInsideFunctionBodies() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        def outer():
+            return lambda: (v := v)
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldChecksLambdasInFunctionDefaultExpressions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        def make(callback=lambda: (v := v)):
+            return callback()
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldChecksNestedLambdas() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        f = lambda: lambda: (v := v)
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
 }

@@ -75,6 +75,16 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.KvpairContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Kwarg_or_starredContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.KwargsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.KwdsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_kwdsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_maybe_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_no_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_param_with_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_paramContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_parametersContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_paramsContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_slash_no_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_slash_with_defaultContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Lambda_star_etcContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.LambdefContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ListContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.ListcompContext;
@@ -165,6 +175,7 @@ public final class ASTBuilder {
 
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
+  private boolean lambdaSeen;
 
   private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets) {}
 
@@ -194,7 +205,7 @@ public final class ASTBuilder {
     var tree = parser.file_input();
     var builder = new ASTBuilder(input);
     var body = builder.fileInput(tree);
-    return new Script(body, builder.namedAssignmentSeen);
+    return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -804,22 +815,186 @@ public final class ASTBuilder {
     var savedLoopDepth = loopDepth;
     var savedNamedAssignment = namedAssignmentSeen;
     var savedGlobalDeclaration = globalDeclarationSeen;
+    var savedLambdaSeen = lambdaSeen;
     inFunction = true;
     loopDepth = 0;  // a def resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
     globalDeclarationSeen = false;  // and the global declaration seen
+    lambdaSeen = false;  // and the lambda seen
     var body = block(one(raw, BlockContext.class));
     var hasNamedAssignment = namedAssignmentSeen;
     var hasGlobalDeclaration = globalDeclarationSeen;
+    var hasLambda = lambdaSeen;
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
+    lambdaSeen = savedLambdaSeen;
 
     return new Stmt.FunctionDef(name, parameters, positionalOnlyCount, keywordOnlyCount,
         Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
-        hasNamedAssignment, hasGlobalDeclaration,
+        hasNamedAssignment, hasLambda, hasGlobalDeclaration,
         body, line(ctx), column(ctx));
+  }
+
+  /// A lambda expression: a synthetic `Stmt.FunctionDef` named `$lambda` whose body is a
+  /// single `return` of the lambda's expression body, wrapped in an [Expr.Lambda].
+  ///
+  /// The default expressions of the parameters are parsed in the enclosing scope, the body
+  /// is parsed with the scope state of the lambda itself. A lambda inside a comprehension
+  /// is rejected.
+  private Expr.Lambda lambda(LambdefContext ctx) {
+    if (!comprehensionFrames.isEmpty()) {
+      throw unsupported("lambda inside comprehension", ctx);
+    }
+
+    var parameters = new ArrayList<Param>();
+    var positionalOnlyCount = 0;
+    var keywordOnlyCount = 0;
+    Param rest = null;
+    Param keywordRest = null;
+    var lambdaParams = one(ctx, Lambda_paramsContext.class);
+    if (lambdaParams != null) {
+      for (var child : one(lambdaParams, Lambda_parametersContext.class).children) {
+        switch (child) {
+          case Lambda_slash_no_defaultContext c -> {
+            lambdaSlashParams(c, parameters);
+            positionalOnlyCount = parameters.size();
+          }
+          case Lambda_slash_with_defaultContext c -> {
+            lambdaSlashParams(c, parameters);
+            positionalOnlyCount = parameters.size();
+          }
+          case Lambda_param_no_defaultContext c -> parameters.add(lambdaParamNoDefault(c));
+          case Lambda_param_with_defaultContext c -> parameters.add(lambdaParamWithDefault(c));
+
+          case Lambda_star_etcContext c -> {
+            var variadicParams = lambdaStarEtc(c);
+            rest = variadicParams.rest();
+            keywordRest = variadicParams.keywordRest();
+            // every parameter declared after a bare '*' or after '*rest' is keyword-only
+            var keywordOnly = variadicParams.keywordOnly();
+            parameters.addAll(keywordOnly);
+            keywordOnlyCount = keywordOnly.size();
+          }
+          default -> throw new AssertionError(child.getText());
+        }
+      }
+    }
+
+    var seen = new HashSet<String>();
+    var everyParameter = new ArrayList<>(parameters);
+    if (rest != null) {
+      everyParameter.add(rest);
+    }
+    if (keywordRest != null) {
+      everyParameter.add(keywordRest);
+    }
+    for (var parameter : everyParameter) {
+      if (!seen.add(parameter.name())) {
+        throw new SyntaxErrorException(
+            "duplicate argument '" + parameter.name() + "' in function definition",
+            parameter.line(), parameter.column());
+      }
+    }
+
+    // the default expressions above were parsed in the enclosing scope, so the scope state
+    // is saved and reset only now, when the body is entered
+    var savedInFunction = inFunction;
+    var savedLoopDepth = loopDepth;
+    var savedNamedAssignment = namedAssignmentSeen;
+    var savedGlobalDeclaration = globalDeclarationSeen;
+    inFunction = true;
+    loopDepth = 0;  // a lambda resets the loop context
+    namedAssignmentSeen = false;  // and the walrus seen
+    globalDeclarationSeen = false;  // and the global declaration seen
+    lambdaSeen = false;  // and the lambda seen
+    var bodyExpression = expression(one(ctx, ExpressionContext.class));
+    var hasNamedAssignment = namedAssignmentSeen;
+    var hasGlobalDeclaration = globalDeclarationSeen;
+    var hasLambda = lambdaSeen;
+    inFunction = savedInFunction;
+    loopDepth = savedLoopDepth;
+    namedAssignmentSeen = savedNamedAssignment;
+    globalDeclarationSeen = savedGlobalDeclaration;
+    lambdaSeen = true;  // the lambda itself is a lambda expression of the enclosing scope
+
+    var body = new Block(
+        List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
+        line(ctx), column(ctx));
+    var functionDef = new Stmt.FunctionDef("$lambda", parameters, positionalOnlyCount, keywordOnlyCount,
+        Optional.ofNullable(rest), Optional.ofNullable(keywordRest),
+        hasNamedAssignment, hasLambda, hasGlobalDeclaration,
+        body, line(ctx), column(ctx));
+    return new Expr.Lambda(functionDef, line(ctx), column(ctx));
+  }
+
+  /// The parameters declared before a {@code '/'} marker, inside a lambda slash context.
+  private void lambdaSlashParams(ParserRuleContext ctx, List<Param> parameters) {
+    for (var child : ctx.children) {
+      switch (child) {
+        case Lambda_param_no_defaultContext c -> parameters.add(lambdaParamNoDefault(c));
+        case Lambda_param_with_defaultContext c -> parameters.add(lambdaParamWithDefault(c));
+        case TerminalNode terminal -> {
+          if (!terminal.getText().equals("/") && !terminal.getText().equals(",")) {
+            throw new AssertionError(terminal.getText());
+          }
+        }
+        default -> throw new AssertionError(child.getText());
+      }
+    }
+  }
+
+  private Param lambdaParamNoDefault(Lambda_param_no_defaultContext c) {
+    return lambdaParam(one(c, Lambda_paramContext.class), null);
+  }
+
+  private Param lambdaParamWithDefault(Lambda_param_with_defaultContext c) {
+    return lambdaParam(
+        one(c, Lambda_paramContext.class),
+        expression(one(
+            one(c, PythonParser.Default_assignmentContext.class),
+            ExpressionContext.class)));
+  }
+
+  private Param lambdaParam(Lambda_paramContext ctx, Expr defaultExpr) {
+    var name = one(ctx, NameContext.class);
+    return new Param(identifier(name), Optional.ofNullable(defaultExpr),
+        line(name), column(name));
+  }
+
+  private VariadicParams lambdaStarEtc(Lambda_star_etcContext ctx) {
+    if (ctx.getChild(0) instanceof Lambda_kwdsContext kwds) {
+      return new VariadicParams(null, lambdaKeywordStarParam(kwds), List.of());
+    }
+    // a bare '*' marker (second child is the ',' terminal) declares no rest parameter
+    var rest = ctx.getChild(1) instanceof Lambda_param_no_defaultContext p ?
+        lambdaParam(one(p, Lambda_paramContext.class), null) :
+        null;
+    // every parameter after the '*' or the rest parameter is keyword-only
+    var keywordOnly = new ArrayList<Param>();
+    var keywordRest = (Param) null;
+    for (var i = 2; i < ctx.getChildCount(); i++) {
+      switch (ctx.getChild(i)) {
+        case Lambda_param_maybe_defaultContext c -> keywordOnly.add(lambdaParamMaybeDefault(c));
+        case Lambda_kwdsContext kwds -> keywordRest = lambdaKeywordStarParam(kwds);
+        default -> throw new AssertionError(ctx.getChild(i).getText());
+      }
+    }
+    return new VariadicParams(rest, keywordRest, keywordOnly);
+  }
+
+  /// A {@code lambda_param_maybe_default}: a lambda parameter with an optional default value.
+  private Param lambdaParamMaybeDefault(Lambda_param_maybe_defaultContext ctx) {
+    var defaultAssignment = one(ctx, PythonParser.Default_assignmentContext.class);
+    var defaultExpr = defaultAssignment == null ?
+        null :
+        expression(one(defaultAssignment, ExpressionContext.class));
+    return lambdaParam(one(ctx, Lambda_paramContext.class), defaultExpr);
+  }
+
+  private Param lambdaKeywordStarParam(Lambda_kwdsContext ctx) {
+    return lambdaParam(one(one(ctx, Lambda_param_no_defaultContext.class), Lambda_paramContext.class), null);
   }
 
   private Param param(ParamContext ctx, Expr defaultExpr) {
@@ -1121,7 +1296,7 @@ public final class ASTBuilder {
 
   private Expr expression(ExpressionContext ctx) {
     if (ctx.getChild(0) instanceof LambdefContext lambda) {
-      throw unsupported("lambda", lambda);
+      return lambda(lambda);
     }
     var disjunctions = all(ctx, DisjunctionContext.class);
     var then = expr(disjunctions.getFirst());

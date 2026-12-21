@@ -2272,5 +2272,203 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
+
+  // =====================================================================
+  // Lambda expressions
+  // =====================================================================
+
+  @Nested
+  public final class Lambdas {
+
+    private static ScopeAnalyzer.FunctionAnalysis byParams(
+        Map<Stmt.FunctionDef, ScopeAnalyzer.FunctionAnalysis> result, String... parameters) {
+      var expected = List.of(parameters);
+      for (var entry : result.entrySet()) {
+        var names = entry.getKey().parameters().stream().map(Stmt.FunctionDef.Param::name).toList();
+        if (names.equals(expected)) {
+          return entry.getValue();
+        }
+      }
+      throw new AssertionError("no function with parameters " + expected);
+    }
+
+    @Test
+    public void lambdaCapturesTheParameterOfTheEnclosingFunction() {
+      var result = analyze("""
+          def outer(x):
+              return lambda y: x + y
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("y"), byName(result, "$lambda").locals());
+    }
+
+    @Test
+    public void lambdaCapturesALocalVariableOfTheEnclosingFunction() {
+      var result = analyze("""
+          def outer():
+              v = 42
+              return lambda: v
+          """);
+      assertEquals(Set.of("v"), byName(result, "$lambda").freeVariables());
+    }
+
+    @Test
+    public void nestedLambdasCaptureThroughTheChain() {
+      var result = analyze("""
+          def outer(x):
+              return lambda y: lambda z: x + y + z
+          """);
+      assertEquals(Set.of("x", "y"), byParams(result, "z").freeVariables());
+      assertEquals(Set.of("x"), byParams(result, "y").freeVariables());
+    }
+
+    @Test
+    public void lambdaIsRegisteredEvenWhenTheEnclosingFunctionHasNoOtherBindings() {
+      // the enclosing function contains neither a walrus nor any other binding expression,
+      // only its lambda flag makes `collectExprBindings` traverse the returned expression
+      var result = analyze("""
+          def outer(x):
+              return lambda: x
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+    }
+
+    @Test
+    public void lambdaBodyCanUseItsOwnWalrusBindings() {
+      var result = analyze("""
+          def outer():
+              return lambda x: (v := x)
+          """);
+      var analysis = byName(result, "$lambda");
+      assertEquals(Set.of("x", "v"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void lambdaDoesNotCollectItsBindingsInTheEnclosingScope() {
+      var result = analyze("""
+          def outer():
+              return lambda x: (v := x)
+          """);
+      assertEquals(Set.of(), byName(result, "outer").locals());
+    }
+
+    @Test
+    public void lambdaDefaultsResolveInTheEnclosingScope() {
+      var result = analyze("""
+          def outer(x):
+              return lambda y=x: y
+          """);
+      var analysis = byName(result, "$lambda");
+      assertEquals(Set.of("y"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void lambdaInAParameterDefaultBelongsToTheEnclosingScope() {
+      var result = analyze("""
+          def outer():
+              v = 42
+              def inner(callback=lambda: v):
+                  return callback()
+              return inner
+          """);
+      assertEquals(Set.of("v"), byName(result, "$lambda").freeVariables());
+    }
+
+    @Test
+    public void moduleLevelLambdaIsCollected() {
+      var result = analyze("f = lambda x: x + 1\n");
+      var analysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void moduleLevelLambdaReadsGlobalsNotCaptures() {
+      var result = analyze("""
+          k = 40
+          f = lambda y: k + y
+          """);
+      var analysis = byName(result, "$lambda");
+      assertEquals(Set.of("y"), analysis.locals());
+      assertTrue(analysis.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void unassignedLocalCaptureByLambdaIsRejected() {
+      assertRejected("""
+          def f():
+              return lambda: v
+              v = 1
+          """, "variable 'v' is captured by '$lambda' but may be unassigned");
+    }
+
+    @Test
+    public void reassignedLocalCaptureByLambdaIsRejected() {
+      assertRejected("""
+          def f():
+              n = 10
+              fn = lambda: n
+              n = 11
+              return fn
+          """, "local variable 'n' is captured by '$lambda' but assigned 2 times");
+    }
+
+    @Test
+    public void parameterCapturedByLambdaAndReassignedIsRejected() {
+      assertRejected("""
+          def f(n):
+              fn = lambda: n
+              n = 11
+              return fn
+          """, "parameter 'n' is captured by '$lambda' but reassigned");
+    }
+
+    @Test
+    public void variableAssignedInLoopAndCapturedByLambdaIsRejected() {
+      assertRejected("""
+          def f():
+              while True:
+                  v = 1
+                  fn = lambda: v
+                  break
+              return fn
+          """, "variable 'v' is captured by '$lambda' but assigned inside a loop");
+    }
+
+    @Test
+    public void exceptionAliasCanNotBeCapturedByALambda() {
+      assertRejected("""
+          def f():
+              try:
+                  raise ValueError("x")
+              except ValueError as e:
+                  fn = lambda: e
+              return fn
+          """, "exception alias 'e' can not be captured by '$lambda'");
+    }
+
+    @Test
+    public void lambdaAssignedAfterItsCaptureIsRejectedAtTheCreationPoint() {
+      // the lambda is created before the assignment of the captured variable
+      assertRejected("""
+          def f():
+              fn = lambda: v
+              v = 1
+              return fn
+          """, "variable 'v' is captured by '$lambda' but may be unassigned");
+    }
+
+    @Test
+    public void lambdaInAFunctionCalledLaterIsAccepted() {
+      assertAccepts("""
+          def make(x):
+              return lambda y: x + y
+          f = make(40)
+          r = f(2)
+          """);
+    }
+  }
 }
 }

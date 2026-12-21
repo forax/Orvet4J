@@ -54,6 +54,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Basic statements | Assignments, chained assignments, expression statements, `pass`, `return`, `global` |
 | Control flow | `if` / `elif` / `else`, `while`, `for`, `break`, `continue`, loop `else` |
 | Functions | Function definitions, nested functions, recursion, closures |
+| Lambdas | `lambda parameters: expression`, with the same parameter forms as `def` (defaults, positional-only, keyword-only, `*args`, `**kwargs`) |
 | Function arguments | Positional arguments, positional-only parameters, one `*args` parameter, keyword arguments,<br/> keyword-only parameters, default values and `**kwargs` for user-defined functions |
 | Numeric types | Integers, arbitrary-precision integer arithmetic, floating-point values and mixed integer/float arithmetic |
 | Operators | Arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts and augmented assignments |
@@ -78,6 +79,11 @@ Some implementation details are worth noting:
 - Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
+- Lambdas reuse the existing function and closure implementation: a lambda is a function
+  object created from a synthetic `def` named `$lambda`, so calling one has the same
+  semantics as calling a user-defined function, including the default values and the
+  effectively-final restriction on captured variables. A lambda inside a comprehension
+  is rejected.
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).

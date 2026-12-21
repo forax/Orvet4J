@@ -280,6 +280,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 - Statements/control flow: expression statements, `pass`, `return`, `break`, `continue`, `assert`, assignment/chained assignment, `if`/`elif`/`else`, `while`, `for`, loop `else` and `global`.
 - Exceptions: `raise expr`, `try`/`except`,  `except ... as name` aliases, `else` and `finally`; see §7.
 - Functions: nested `def`, closures, recursion, defaults, positional-only `/`, bare `*` keyword-only parameters, `*rest`, `**kwargs`, positional calls and keyword calls.
+- Lambdas: `lambda params: body` expressions, reusing the function definition machinery; a lambda is an `Expr.Lambda` wrapping a synthetic `Stmt.FunctionDef` named `$lambda` whose body is a single `return`, the default expressions are evaluated in the enclosing scope and the closures follow the same effectively-final rules as nested functions. Lambdas inside comprehensions are rejected.
 - Expressions: numeric arithmetic, floor division, modulo, exponentiation, bitwise operators, shifts, comparisons/chains, membership, `and`/`or`/`not`, conditional expressions, walrus operator and truth-value testing.
 - Comprehensions: list, set and dictionary comprehensions with multiple `for` clauses, `if` filters, and tuple/list-style or starred targets. They are desugared in the AST builder into an `Expr.BlockExpr` that declares the accumulator and the iteration variables as block-local names, with ordinary `for`/`if` statements and one `Stmt.Collect` per element; the first iterable is evaluated in the containing scope, and assignment expressions inside a comprehension bind in the containing scope and obey the PEP 572 restrictions (no walrus in a comprehension iterable, no rebinding of an iteration variable).
 - Containers/sequences: list/dict/tuple/set displays, `set()` and `frozenset()` constructors, indexing, supported slicing, list slice assignment/deletion, dictionary views, concatenation and repetition. There is no frozenset literal; use `frozenset(iterable)`.
@@ -295,7 +296,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 The AST builder rejects unsupported syntax with source location. Current unsupported categories include:
 
 - generator expressions;
-- `lambda`, star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
+- star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
 - classes, `with`, `from ... import ...`, relative imports, `nonlocal`, `match`;
 - exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),

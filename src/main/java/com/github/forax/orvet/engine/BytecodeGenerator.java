@@ -1006,9 +1006,11 @@ public final class BytecodeGenerator {
       }
     }
 
-    /// Captured values are pushed in `freeVariables` order, the order `insertArguments` binds them.
+    /// Captured values are pushed in `freeVariables` order, the order `insertArguments` binds them,
+    /// then the default values are evaluated, then an invokedynamic using BSM_DEF creates the
+    /// PyFunction, which is left on the operand stack.
     /// A function defined at module level captures nothing: its free names are globals.
-    private void functionDef(Stmt.FunctionDef def) {
+    private void functionValue(Stmt.FunctionDef def) {
       // capture values
       var captures = function == null
           ? List.<String>of()
@@ -1032,6 +1034,10 @@ public final class BytecodeGenerator {
       }*/
       mv.visitInvokeDynamicInsn(def.name(), "(" + O.repeat(argumentCount) + ")" + O,
           BSM_DEF, dictionary.register(def));
+    }
+
+    private void functionDef(Stmt.FunctionDef def) {
+      functionValue(def);
       storeName(def.name());
     }
 
@@ -1190,6 +1196,7 @@ public final class BytecodeGenerator {
           mv.visitInsn(DUP);
           storeName(a.name());
         }
+        case Expr.Lambda l -> functionValue(l.function());
         case Expr.Compare c -> compareValue(c);
         case Expr.Conditional c -> {
           var orElse = new Label();
