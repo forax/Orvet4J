@@ -862,11 +862,15 @@ final class FunctionSupport {
 
     private final MethodHandle genericEntry;
 
-    SpeculativeCallSite(MethodHandle genericEntry, MethodHandle test, MethodHandle target) {
+    SpeculativeCallSite(MethodHandle genericEntry, List<Slot> slots) {
       this.genericEntry = genericEntry;
       super(genericEntry.type());
       var fallback = foldArguments(exactInvoker(type()), FALLBACK.bindTo(this));
-      setTarget(guardWithTest(test, target, fallback));
+      var target = createTarget(genericEntry, slots);
+      for (var slot : slots.reversed()) {
+        target = guardWithTest(createTest(type(), slot), target, fallback);
+      }
+      setTarget(target);
     }
 
     /// One slot for each declared parameter annotated `int` or `float`.
@@ -887,24 +891,12 @@ final class FunctionSupport {
       return slots;
     }
 
-    static MethodHandle createGuard(MethodType type, List<Slot> slots) {
-      var parameters = type.parameterList();
-      var trueTarget = dropArguments(constant(boolean.class, true), 0, parameters);
-      var falseFallback = dropArguments(constant(boolean.class, false), 0, parameters);
-      var guard = trueTarget;
-      for (var i = slots.size() - 1; i >= 0; i--) {
-        guard = guardWithTest(testAt(parameters, slots.get(i)), guard, falseFallback);
-      }
-      return guard;
+    private static MethodHandle createTest(MethodType type, Slot slot) {
+      return dropArguments(IS_INSTANCE.bindTo(slot.boxedClass()), 0,
+          type.parameterList().subList(0, slot.position()));
     }
 
-    private static MethodHandle testAt(List<Class<?>> parameters, Slot slot) {
-      var isInstance = IS_INSTANCE.bindTo(slot.boxedClass());
-      var test = dropArguments(isInstance, 1,
-          parameters.subList(slot.position() + 1, parameters.size()));
-      return dropArguments(test, 0, parameters.subList(0, slot.position()));
-    }
-
+    /// Casts the speculated arguments, keeping the same instances.
     static MethodHandle createTarget(MethodHandle genericEntry, List<Slot> slots) {
       var speculativeType = genericEntry.type();
       for (var slot : slots) {
@@ -920,10 +912,7 @@ final class FunctionSupport {
 
     /// Wraps the compiled entry of `code` with a speculative call site.
     static MethodHandle wrap(MethodHandle genericEntry, PyFunction.Code code) {
-      var slots = slots(code);
-      var test = createGuard(genericEntry.type(), slots);
-      var target = createTarget(genericEntry, slots);
-      return new SpeculativeCallSite(genericEntry, test, target).dynamicInvoker();
+      return new SpeculativeCallSite(genericEntry, slots(code)).dynamicInvoker();
     }
   }
 

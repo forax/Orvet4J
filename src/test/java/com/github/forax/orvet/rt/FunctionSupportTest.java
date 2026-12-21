@@ -3211,9 +3211,7 @@ public final class FunctionSupportTest {
     private static FunctionSupport.SpeculativeCallSite newSite(PyFunction function, int parameterCount) {
       var slots = FunctionSupport.SpeculativeCallSite.slots(function.code);
       var genericEntry = genericEntry(parameterCount);
-      var test = FunctionSupport.SpeculativeCallSite.createGuard(genericEntry.type(), slots);
-      var target = FunctionSupport.SpeculativeCallSite.createTarget(genericEntry, slots);
-      return new FunctionSupport.SpeculativeCallSite(genericEntry, test, target);
+      return new FunctionSupport.SpeculativeCallSite(genericEntry, slots);
     }
 
     // -- guards
@@ -3279,6 +3277,17 @@ public final class FunctionSupportTest {
       var guarded3 = site3.getTarget();
       invoke(function, site3.dynamicInvoker(), 10.5, 20L);  // x does not pass its LONG guard
       assertNotSame(guarded3, site3.getTarget());
+    }
+
+    @Test
+    public void speculationPreservesTheIdentityOfTheArguments() {
+      var module = run("""
+          def same(x: int, y):
+              return x is y
+          a = 1000
+          result = same(a, a)
+          """);
+      assertGlobal(module, "result", true);
     }
 
     // -- call sites: the transition from speculative to generic execution

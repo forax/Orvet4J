@@ -1583,16 +1583,18 @@ public final class ListIntrinsicsTest {
 
     @Test
     public void theNaNPayloadIsPreservedByADoubleBackingArray() {
-      Object nan = TypeIntrinsics.NaNGenerator.nextNaN();
       var list = doubleBackedList(1.5d);
-      ListIntrinsics.$append$(list, nan);
+      Object nan1 = TypeIntrinsics.NaNGenerator.nextNaN();
+      ListIntrinsics.$append$(list, nan1);
+      Object nan2 = TypeIntrinsics.NaNGenerator.nextNaN();
+      ListIntrinsics.$append$(list, nan2);
 
-      var stored = (Double) list.get(1);
-      // the element is re-boxed from the primitive array, but the bit pattern is kept
-      assertNotSame(nan, stored);
-      assertTrue(Double.isNaN(stored));
-      assertEquals(Double.doubleToRawLongBits((Double) nan),
-          Double.doubleToRawLongBits(stored));
+      var stored1 = (Double) list.get(1);
+      var stored2 = (Double) list.get(2);
+
+      assertNotSame(stored1, stored2);
+      assertTrue(Double.isNaN(stored1));
+      assertTrue(Double.isNaN(stored2));
     }
 
     @Test

@@ -145,6 +145,18 @@ public final class ComparisonIntrinsics {
       return true;
     }
     switch (left) {
+      case Long l -> {  // compare long by value like Valhalla
+        switch (right) {
+          case Long r -> { return l.longValue() == r.longValue(); }
+          default -> { return false; }
+        }
+      }
+      case Double l -> {
+        switch (right) {  // compare double by value like Valhalla
+          case Double r -> { return l.doubleValue() == r.doubleValue(); }
+          default -> { return false; }
+        }
+      }
       case PyForeignObject foreign -> {
         return ForeignIntrinsics.is(foreign, left, right);
       }

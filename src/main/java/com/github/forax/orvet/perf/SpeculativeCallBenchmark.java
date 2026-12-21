@@ -18,13 +18,13 @@ import static java.lang.invoke.MethodType.methodType;
 
 // Java 28
 //Benchmark                                Mode  Cnt   Score   Error  Units
-//SpeculativeCallBenchmark.loop            avgt    5  67,427 ± 0,654  ns/op
-//SpeculativeCallBenchmark.loop_annotated  avgt    5  62,739 ± 0,633  ns/op
+//SpeculativeCallBenchmark.loop            avgt    5  66,936 ± 1,030  ns/op
+//SpeculativeCallBenchmark.loop_annotated  avgt    5  62,232 ± 0,727  ns/op
 
 // Java 28 --enable-preview
 //Benchmark                                Mode  Cnt   Score   Error  Units
-//SpeculativeCallBenchmark.loop            avgt    5  58,254 ± 0,667  ns/op
-//SpeculativeCallBenchmark.loop_annotated  avgt    5  58,153 ± 0,537  ns/op
+//SpeculativeCallBenchmark.loop            avgt    5  56,711 ± 1,178  ns/op
+//SpeculativeCallBenchmark.loop_annotated  avgt    5  56,884 ± 0,461  ns/op
 
 @Warmup(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
 @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
