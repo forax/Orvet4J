@@ -1,6 +1,7 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
+import com.github.forax.orvet.ast.SyntaxErrorException;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
@@ -5063,6 +5064,104 @@ public final class BytecodeGeneratorTest {
           """);
 
       Engine.compileTheWorld(context, script);
+    }
+  }
+
+  @Nested
+  public final class LambdasInComprehensions {
+
+    @Test
+    public void defaultArgumentCapturesTheIterationVariableByValue() {
+      var module = run("""
+          functions = [lambda x=i: x for i in range(3)]
+          values = [f() for f in functions]
+          """);
+      assertEquals(new PyList<>(0L, 1L, 2L), module.getGlobal("values"));
+    }
+
+    @Test
+    public void lambdaCapturesAnOrdinaryEnclosingVariable() {
+      var module = run("""
+          def make_functions():
+              factor = 10
+              return [lambda y: factor + y for x in range(3)]
+
+          functions = make_functions()
+          r = [f(5) for f in functions]
+          """);
+      assertEquals(new PyList<>(15L, 15L, 15L), module.getGlobal("r"));
+    }
+
+    @Test
+    public void lambdaThatIgnoresTheIterationVariable() {
+      assertEquals(new PyList<>(8L, 8L, 8L), eval("""
+          functions = [lambda y: y * 2 for x in range(3)]
+          r = [f(4) for f in functions]
+          """, "r"));
+    }
+
+    @Test
+    public void lambdaParameterShadowsTheIterationVariable() {
+      assertEquals(new PyList<>(7L, 7L), eval("""
+          functions = [lambda x: x for x in range(2)]
+          r = [f(7) for f in functions]
+          """, "r"));
+    }
+
+    @Test
+    public void lambdaLocalWalrusShadowsTheIterationVariable() {
+      assertEquals(new PyList<>(5L, 5L), eval("r = [(lambda: ((x := 5), x)[1])() for x in range(2)]", "r"));
+    }
+
+    @Test
+    public void comprehensionNestedInALambdaOfAComprehension() {
+      assertEquals(new PyList<>(new PyList<>(0L, 1L), new PyList<>(0L, 1L)),
+          eval("r = [(lambda: [x for x in range(2)])() for x in range(2)]", "r"));
+    }
+
+    @Test
+    public void lambdaInDictionaryAndSetComprehensions() {
+      var module = run("""
+          d = {i: lambda y: y * 2 for i in range(2)}
+          a = d[0](4)
+          b = d[1](5)
+          n = len({lambda: 1 for i in range(2)})
+          """);
+      assertEquals(8L, module.getGlobal("a"));
+      assertEquals(10L, module.getGlobal("b"));
+      assertEquals(2L, module.getGlobal("n"));
+    }
+
+    @Test
+    public void lambdaInAFilterAndInAnInnerLambdaOfALambdaParameter() {
+      assertEquals(new PyList<>(0L, 2L), eval("r = [x for x in range(4) if (lambda y: y % 2 == 0)(x)]", "r"));
+      assertEquals(new PyList<>(3L, 3L), eval("""
+          g = [lambda x: lambda: x for x in range(2)]
+          r = [h(3)() for h in g]
+          """, "r"));
+    }
+
+    @Test
+    public void firstIterableIsEvaluatedInTheEnclosingScope() {
+      assertEquals(7L, eval("""
+          x = 7
+          v = [a for a in [lambda: x] for x in range(2)]
+          r = v[0]()
+          """, "r"));
+    }
+
+    @Test
+    public void capturingAnIterationVariableRaisesASemanticErrorWhenTheLambdaIsFirstCalled() {
+      // the lambda is compiled lazily, like any other function
+      var module = run("v = [lambda: x for x in range(3)]\n");
+      assertTrue(module.getGlobal("v") instanceof PyList<?>);
+      assertThrows(SemanticErrorException.class,
+          () -> run("v = [lambda: x for x in range(3)]\nv[0]()\n"));
+    }
+
+    @Test
+    public void walrusInsideALambdaOfAnIterableIsASyntaxError() {
+      assertThrows(SyntaxErrorException.class, () -> run("v = [a for a in [lambda: (y := 1)]]\n"));
     }
   }
 }

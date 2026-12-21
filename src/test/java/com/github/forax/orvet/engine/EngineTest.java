@@ -115,4 +115,62 @@ public final class EngineTest {
     assertThrows(SemanticErrorException.class,
         () -> Engine.compileTheWorld(context, script));
   }
+
+  @Test
+  public void compileTheWorldFindsLambdasInsideModuleLevelComprehensions() {
+    var context = FunctionScopeContext.create();
+    // the body of the lambda is wrong, so it is only reported if the comprehension is traversed
+    var script = ASTBuilder.createScript("""
+        v = [lambda: (w := w) for x in range(3)]
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldAcceptsLambdasInsideModuleLevelComprehensions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        a = [lambda: 1 for x in range(3)]
+        b = [lambda y=i: y for i in range(3)]
+        c = {k: (lambda z: z) for k in range(3) if k > 0}
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldRejectsTheCaptureOfAnIterationVariable() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        v = [lambda: x for x in range(3)]
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldChecksLambdasInTheDefaultsOfAModuleLevelLambda() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        v = [lambda f=lambda: i: f for i in range(3)]
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldCompilesLambdasInsideComprehensionsOfAFunction() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        def outer():
+            factor = 10
+            return [lambda y: factor + y for x in range(3)]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
 }

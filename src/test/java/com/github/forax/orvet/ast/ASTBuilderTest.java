@@ -1532,12 +1532,68 @@ public final class ASTBuilderTest {
     }
 
     @Test
-    public void lambdaInsideComprehensionIsRejected() {
-      assertUnsupported("v = [lambda y: x for x in xs]\n", "lambda inside comprehension", 1, 5);
-      assertUnsupported("v = [x for x in (lambda: 1)]\n", "lambda inside comprehension", 1, 17);
-      assertUnsupported("v = [x for x in xs if (lambda: 1)]\n", "lambda inside comprehension", 1, 23);
-      assertUnsupported("d = {k: (lambda: 1) for k in ks}\n", "lambda inside comprehension", 1, 9);
-      assertUnsupported("v = {(lambda: 1) for x in xs}\n", "lambda inside comprehension", 1, 6);
+    public void lambdaInsideComprehensionIsAccepted() {
+      for (var source : List.of(
+          "v = [lambda: 1 for x in xs]\n",
+          "v = [lambda y: y + 1 for x in xs]\n",
+          "v = [x for x in (lambda: 1)]\n",
+          "v = [x for x in xs if (lambda: 1)]\n",
+          "d = {k: (lambda: 1) for k in ks}\n",
+          "d = {(lambda: 1): k for k in ks}\n",
+          "v = {(lambda: 1) for x in xs}\n",
+          "v = [[lambda: 1 for y in ys] for x in xs]\n")) {
+        ASTBuilder.createScript(source);
+      }
+    }
+
+    @Test
+    public void lambdaParameterShadowsTheIterationVariable() {
+      var printed = ASTPrinter.print(ASTBuilder.createScript("v = [lambda x: x for x in xs]\n"), false);
+      assertFalse(printed.contains("(return $comp"), printed);
+      assertTrue(printed.contains("(return x)"), printed);
+    }
+
+    @Test
+    public void lambdaBodyReadsTheGeneratedNameOfTheIterationVariable() {
+      var printed = ASTPrinter.print(ASTBuilder.createScript("v = [lambda: x for x in xs]\n"), false);
+      assertTrue(printed.contains("(return $comp$0$x)"), printed);
+    }
+
+    @Test
+    public void lambdaLocalWalrusShadowsTheIterationVariable() {
+      var printed = ASTPrinter.print(ASTBuilder.createScript("v = [lambda: (x := 1) for x in xs]\n"), false);
+      assertTrue(printed.contains("(return (:= x 1))"), printed);
+    }
+
+    @Test
+    public void firstIterableOfAComprehensionIsEvaluatedInTheEnclosingScope() {
+      var printed = ASTPrinter.print(ASTBuilder.createScript("v = [a for a in [lambda: x] for x in xs]\n"), false);
+      assertTrue(printed.contains("(return x)"), printed);
+    }
+
+    @Test
+    public void laterClauseVariableIsAlreadyTheComprehensionVariableInsideALambda() {
+      // CPython: `j` is local to the whole comprehension, even before its clause
+      var printed = ASTPrinter.print(
+          ASTBuilder.createScript("v = [f for i in xs for f in [lambda: j] for j in ys]\n"), false);
+      assertTrue(printed.contains("(return $comp$0$j)"), printed);
+    }
+
+    @Test
+    public void walrusInsideALambdaOfAComprehensionIterableIsStillRejected() {
+      // CPython rejects it too, bpo-37757: even inside a nested lambda
+      assertSyntaxError("v = [a for a in [lambda: (y := 1)]]\n", 1, 26);
+    }
+
+    @Test
+    public void walrusRebindingAnIterationVariableOutsideTheLambdaIsStillRejected() {
+      assertSyntaxError("v = [x := 1 for x in xs]\n");
+    }
+
+    @Test
+    public void walrusInsideALambdaMayUseTheNameOfAnIterationVariable() {
+      ASTBuilder.createScript("v = [lambda: (x := 1) for x in xs]\n");
+      ASTBuilder.createScript("v = [lambda: [(x := 1) for _ in ys] for x in xs]\n");
     }
 
     @Test

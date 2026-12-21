@@ -180,7 +180,12 @@ public final class Engine {
   /// Compiles the lambda functions of the expressions evaluated at module scope.
   private static void compileModuleExpressions(FunctionScopeContext scopeContext, Expr expr) {
     switch (expr) {
-      case Expr.Lambda(var function, _, _) -> compileTree(scopeContext, scopeContext.resolveScope(function));
+      case Expr.Lambda(var function, _, _) -> {
+        for (var parameter : function.parameters()) {
+          parameter.defaultExpr().ifPresent(e -> compileModuleExpressions(scopeContext, e));
+        }
+        compileTree(scopeContext, scopeContext.resolveScope(function));
+      }
       case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
       case Expr.BinOp(_, var left, var right, _, _) -> {
         compileModuleExpressions(scopeContext, left);
@@ -236,7 +241,10 @@ public final class Engine {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> compileModuleFStringParts(scopeContext, parts);
-      case Expr.BlockExpr _ -> { }  // a comprehension, lambdas inside are rejected by the AST builder
+      case Expr.BlockExpr(var body, var result, _, _, _) -> {
+        compileModuleStatements(scopeContext, body.stmts());
+        compileModuleExpressions(scopeContext, result);
+      }
     }
   }
 

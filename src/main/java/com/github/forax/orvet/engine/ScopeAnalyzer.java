@@ -46,6 +46,7 @@ public final class ScopeAnalyzer {
     private final LinkedHashSet<String> frees;
     private final LinkedHashSet<String> aliases;
     private final LinkedHashSet<String> globals;
+    private final LinkedHashSet<String> blockLocals = new LinkedHashSet<>();
     private final LinkedHashMap<String, GlobalPosition> globalPositions;
     private final LinkedHashMap<String, Integer> assignmentCounts;
     private final LinkedHashSet<String> loopAssigned;
@@ -808,7 +809,8 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
-      case Expr.BlockExpr(var body, var result, _, _, _) -> {
+      case Expr.BlockExpr(var body, var result, var blockNames, _, _) -> {
+        scope.blockLocals.addAll(blockNames);
         resolveStatements(body.stmts(), scope);  // the generated names resolve as non-locals
         resolveExpr(result, scope);
       }
@@ -833,6 +835,13 @@ public final class ScopeAnalyzer {
     }
     if (scope.locals.contains(name)) {
       return;
+    }
+    if (name.startsWith("$comp$") && !scope.blockLocals.contains(name)) {
+      // generated names are "$comp$<n>$<source name>" and unique, so an unknown one comes from outside this function
+      var sourceName = name.substring(name.indexOf('$', "$comp$".length()) + 1);
+      throw new SemanticErrorException("comprehension iteration variable '" + sourceName
+          + "' cannot be captured by a lambda, pass it as a default argument (lambda " + sourceName + "=" + sourceName + ": ...)",
+          line, column);
     }
     for (var current = scope; current.parent != null; current = current.parent) {
       var parent = current.parent;

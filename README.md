@@ -78,7 +78,8 @@ Some implementation details are worth noting:
 - Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
 - Closures are supported but captured local variables cannot be reassigned.
-- Lambdas are supported but a lambda inside a comprehension is rejected.
+- Lambdas are supported, also inside comprehensions, but a lambda cannot capture a comprehension iteration variable
+  (capture is by value, CPython is by reference); pass it as a default argument, `lambda x=x: ...`.
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).

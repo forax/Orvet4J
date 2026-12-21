@@ -2471,4 +2471,134 @@ public final class ScopeAnalyzerTest {
     }
   }
 }
+
+  @Nested
+  public final class LambdasInComprehensions {
+
+    private ScopeAnalyzer.FunctionAnalysis byParams(
+        Map<Stmt.FunctionDef, ScopeAnalyzer.FunctionAnalysis> result, String... parameters) {
+      var expected = List.of(parameters);
+      for (var entry : result.entrySet()) {
+        var names = entry.getKey().parameters().stream().map(Stmt.FunctionDef.Param::name).toList();
+        if (names.equals(expected)) {
+          return entry.getValue();
+        }
+      }
+      throw new AssertionError("no function with parameters " + expected);
+    }
+
+    private static void assertCaptureRejected(String source, String variable) {
+      var ex = assertThrows(SemanticErrorException.class, () -> analyze(source), source);
+      assertTrue(ex.getMessage().contains("comprehension iteration variable '" + variable + "' cannot be captured"),
+          ex.getMessage());
+      assertFalse(ex.getMessage().contains("$comp$"), ex.getMessage());
+    }
+
+    @Test
+    public void directCaptureIsRejectedAtModuleLevelAndInAFunction() {
+      assertCaptureRejected("v = [lambda: x for x in values]\n", "x");
+      assertCaptureRejected("""
+          def f(values):
+              return [lambda: x for x in values]
+          """, "x");
+    }
+
+    @Test
+    public void errorPointsToTheOffendingReferenceAndSuggestsADefaultArgument() {
+      var ex = assertThrows(SemanticErrorException.class, () -> analyze("v = [lambda: x for x in xs]\n"));
+      assertEquals(1, ex.line());
+      assertEquals(13, ex.column());
+      assertTrue(ex.getMessage().contains("lambda x=x"), ex.getMessage());
+    }
+
+    @Test
+    public void errorNamesTheCapturedVariableAmongSeveral() {
+      assertCaptureRejected("v = [lambda: x + y for x in xs for y in ys]\n", "x");
+      assertCaptureRejected("v = [lambda y: x + y for x in xs for z in zs]\n", "x");
+    }
+
+    @Test
+    public void captureInFilterKeyAndValueOfEveryKindIsRejected() {
+      assertCaptureRejected("v = [x for x in xs if (lambda: x)()]\n", "x");
+      assertCaptureRejected("d = {k: (lambda: k) for k in ks}\n", "k");
+      assertCaptureRejected("d = {(lambda: k): 1 for k in ks}\n", "k");
+      assertCaptureRejected("v = {lambda: x for x in xs}\n", "x");
+    }
+
+    @Test
+    public void indirectCaptureThroughANestedLambdaIsRejected() {
+      assertCaptureRejected("v = [lambda: lambda: x for x in xs]\n", "x");
+    }
+
+    @Test
+    public void innerLambdaCannotCaptureTheVariableOfAnEnclosingOrOfItsOwnComprehension() {
+      // the inner lambda reads the variable of its own comprehension
+      assertCaptureRejected("v = [lambda: [lambda: y for y in range(2)] for row in matrix]\n", "y");
+      // the inner lambda reads the variable of the enclosing comprehension
+      assertCaptureRejected("v = [lambda: [lambda: row for y in range(2)] for row in matrix]\n", "row");
+      // here the middle lambda already captures `row` to evaluate the inner iterable, and it is reported first
+      assertCaptureRejected("v = [lambda: [lambda: y for y in row] for row in matrix]\n", "row");
+    }
+
+    @Test
+    public void aLambdaMayUseTheVariablesOfItsOwnComprehension() {
+      assertAccepts("v = [lambda: [x * 2 for x in range(3)] for _ in range(2)]\n");
+    }
+
+    @Test
+    public void lambdaDefaultArgumentMayReadTheIterationVariable() {
+      assertAccepts("v = [lambda x=i: x for i in values]\n");
+    }
+
+    @Test
+    public void lambdaNestedInADefaultArgumentStillCapturesAndIsRejected() {
+      assertCaptureRejected("v = [lambda f=lambda: i: f for i in values]\n", "i");
+    }
+
+    @Test
+    public void variableOfALaterClauseIsAlreadyTheComprehensionVariable() {
+      // CPython: j is local to the whole comprehension, even in an earlier clause
+      assertCaptureRejected("j = 100\nv = [f for i in xs for f in [lambda: j] for j in ys]\n", "j");
+    }
+
+    @Test
+    public void firstIterableIsEvaluatedInTheEnclosingScope() {
+      assertAccepts("x = 7\nv = [a for a in [lambda: x] for x in xs]\n");
+    }
+
+    @Test
+    public void ordinaryEnclosingVariableIsCapturedByValue() {
+      var result = analyze("""
+          def outer(values):
+              factor = 10
+              return [lambda y: factor + y for x in values]
+          """);
+      var lambda = byParams(result, "y");
+      assertEquals(Set.of("factor"), lambda.freeVariables());
+      assertFalse(lambda.freeVariables().stream().anyMatch(n -> n.startsWith("$comp$")));
+    }
+
+    @Test
+    public void ordinaryCaptureStillFollowsTheEffectivelyFinalRules() {
+      assertRejected("""
+          def outer(values):
+              factor = 10
+              factor = 11
+              return [lambda y: factor + y for x in values]
+          """, "local variable 'factor' is captured by '$lambda' but assigned 2 times");
+    }
+
+    @Test
+    public void lambdaParameterAndLambdaLocalShadowTheIterationVariable() {
+      assertAccepts("v = [lambda x: x for x in values]\n");
+      assertAccepts("v = [lambda: (x := 1) for x in values]\n");
+      assertAccepts("v = [lambda: [(x := 1) for _ in ys] for x in values]\n");
+    }
+
+    @Test
+    public void innerLambdaMayCaptureTheParameterOfAnOuterLambdaOfTheSameName() {
+      var result = analyze("v = [lambda x: lambda: x for x in values]\n");
+      assertEquals(Set.of("x"), byParams(result).freeVariables());
+    }
+  }
 }

@@ -180,10 +180,12 @@ public final class ASTBuilder {
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
 
-  private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets) {}
+  private sealed interface Frame {}
+  private record LambdaFrame(java.util.Set<String> localNames) implements Frame {}
+  private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets, int id) implements Frame {}
 
   /// The frames of the comprehensions currently being built, innermost first.
-  private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
+  private final ArrayDeque<Frame> comprehensionFrames = new ArrayDeque<>();
 
   /// Greater than 0 while a comprehension iterable is parsed.
   private int comprehensionIterableDepth;
@@ -592,10 +594,18 @@ public final class ASTBuilder {
 
   /// The generated name `name` maps to in the comprehensions currently being built,
   private String rename(String name) {
+    var underLambda = false;
     for (var frame : comprehensionFrames) {
-      var renamed = frame.renameMap().get(name);
-      if (renamed != null) {
-        return renamed;
+      switch (frame) {
+        case ComprehensionFrame c -> {
+          var renamed = c.renameMap().get(name);
+          if (renamed != null) return renamed;
+          // an empty renameMap means we are in the first iterable, which belongs to the enclosing scope
+          if (underLambda && !c.renameMap().isEmpty() && c.iterationTargets().containsKey(name)) {
+            return "$comp$" + c.id() + "$" + name;
+          }
+        }
+        case LambdaFrame l -> { if (l.localNames().contains(name)) return name; underLambda = true; }
       }
     }
     return name;
@@ -604,7 +614,8 @@ public final class ASTBuilder {
   /// `true` if `name` is the source name of an iteration variable of a comprehension being built.
   private boolean isIterationVariable(String name) {
     for (var frame : comprehensionFrames) {
-      if (frame.renameMap().containsKey(name)) {
+      if (!(frame instanceof ComprehensionFrame c)) break;
+      if (c.renameMap().containsKey(name)) {
         return true;
       }
     }
@@ -646,7 +657,7 @@ public final class ASTBuilder {
     }
 
     var renameMap = new HashMap<String, String>();
-    var frame = new ComprehensionFrame(renameMap, iterationTargets);
+    var frame = new ComprehensionFrame(renameMap, iterationTargets, n);
     comprehensionFrames.push(frame);
     try {
       var steps = new ArrayList<CompStep>();
@@ -771,16 +782,40 @@ public final class ASTBuilder {
         body.block(), line(ctx), column(ctx));
   }
 
-  private Expr.Lambda lambda(LambdefContext ctx) {
-    if (!comprehensionFrames.isEmpty()) {
-      throw unsupported("lambda inside comprehension", ctx);
+  private static void collectWalrus(ParseTree tree, java.util.Set<String> names) {
+    if (tree instanceof LambdefContext l) {  // only the defaults belong to the enclosing lambda
+      var params = one(l, Lambda_paramsContext.class);
+      if (params != null) collectDefaults(params, names);
+      return;
     }
+    if (tree instanceof Assignment_expressionContext w) names.add(identifier(w.name()));
+    for (var i = 0; i < tree.getChildCount(); i++) collectWalrus(tree.getChild(i), names);
+  }
+
+  private static void collectDefaults(ParseTree tree, java.util.Set<String> names) {
+    if (tree instanceof PythonParser.Default_assignmentContext) { collectWalrus(tree, names); return; }
+    for (var i = 0; i < tree.getChildCount(); i++) collectDefaults(tree.getChild(i), names);
+  }
+
+  private Expr.Lambda lambda(LambdefContext ctx) {
     var parameterList = parameters(one(ctx, Lambda_paramsContext.class));
+    var localNames = new HashSet<String>();
+    parameterList.parameters().forEach(p -> localNames.add(p.name()));
+    if (parameterList.rest() != null) localNames.add(parameterList.rest().name());
+    if (parameterList.keywordRest() != null) localNames.add(parameterList.keywordRest().name());
+    collectWalrus(one(ctx, ExpressionContext.class), localNames);
     var body = functionBody(() -> {
-      var bodyExpression = expression(one(ctx, ExpressionContext.class));
-      return new Block(
-          List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
-          line(ctx), column(ctx));
+      var savedDepth = comprehensionIterableDepth;
+      comprehensionFrames.push(new LambdaFrame(localNames));
+      try {
+        var bodyExpression = expression(one(ctx, ExpressionContext.class));
+        return new Block(
+            List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
+            line(ctx), column(ctx));
+      } finally {
+        comprehensionFrames.pop();
+        comprehensionIterableDepth = savedDepth;
+      }
     });
     lambdaSeen = true;
     var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
@@ -1203,8 +1238,7 @@ public final class ASTBuilder {
           "assignment expression cannot be used in a comprehension iterable expression",
           line(name), column(name));
     }
-    var frame = comprehensionFrames.peek();
-    if (frame != null) {  // inside a comprehension
+    if (comprehensionFrames.peek() instanceof ComprehensionFrame frame) {  // inside a comprehension
       if (isIterationVariable(id)) {
         throw new SyntaxErrorException(
             "assignment expression cannot rebind comprehension iteration variable '" + id + "'",
