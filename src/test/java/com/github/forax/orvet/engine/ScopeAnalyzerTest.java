@@ -315,6 +315,26 @@ public final class ScopeAnalyzerTest {
       """);
       assertEquals(Set.of("a", "rest", "kw"), byName(result, "f").locals());
     }
+
+    @Test
+    public void bindingsInASubscriptTargetAreCollected() {
+      var result = analyze("""
+          def f():
+              d = {}
+              d[(k := 1)] = 2
+              return k
+          """);
+      assertEquals(Set.of("d", "k"), byName(result, "f").locals());
+    }
+
+    @Test
+    public void lambdaInASubscriptTargetIsCollected() {
+      assertAccepts("""
+          def f(d):
+              d[lambda: 0] = 1
+              return len(d)
+          """);
+    }
   }
 
   // =====================================================================
@@ -678,6 +698,20 @@ public final class ScopeAnalyzerTest {
               return kw
           return inner
       """, "reassigned");
+    }
+
+    @Test
+    public void walrusAssignedTwiceInSubscriptTargetsAndCapturedIsRejected() {
+      // the walrus of a subscript target is a local, so it must pass the effectively-final check
+      assertRejected("""
+          def f():
+              d = {}
+              d[(k := 1)] = 2
+              d[(k := 3)] = 4
+              def g():
+                  return k
+              return g
+          """, "local variable 'k' is captured by 'g' but assigned 2 times");
     }
   }
 
@@ -1634,6 +1668,85 @@ public final class ScopeAnalyzerTest {
               return 1
           """);
     }
+
+    @Test
+    public void bindingsInARaiseArgumentAreCollected() {
+      var result = analyze("""
+          def f():
+              try:
+                  raise ValueError(x := 42)
+              except ValueError:
+                  x = 43
+              return x
+          """);
+      assertTrue(byName(result, "f").locals().contains("x"));
+    }
+
+    @Test
+    public void lambdaInARaiseArgumentIsCollected() {
+      // before the fix, pass 2 resolved the lambda body against a scope
+      // that was never registered, raising '$lambda' is not directly nested in 'f'
+      assertAccepts("""
+          def f():
+              try:
+                  raise ValueError(lambda: 1)
+              except ValueError:
+                  return 'caught'
+          """);
+    }
+
+    @Test
+    public void walrusBoundOnlyByARaiseArgumentIsNotCapturedFromTheGlobal() {
+      // x is a local of f (bound by the walrus), so a nested function can not
+      // silently read the module global instead
+      assertRejected("""
+          x = 'global'
+          def f():
+              def show():
+                  return x
+              raise ValueError(x := 'local')
+              return show
+          """, "variable 'x' is captured by 'show' but may be unassigned");
+    }
+
+    @Test
+    public void finalizerIsCheckedWhenNoPathCompletesNormally() {
+      // the return makes the protected body complete abruptly, the finalizer
+      // still runs (on the exceptional path) and must be checked
+      assertRejected("""
+          def f():
+              try:
+                  return 1
+              finally:
+                  print(x)
+              x = 2
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void codeAfterATryWithOnlyAbruptPathsIsUnreachable() {
+      // no path of the try completes normally, so the code after it is unreachable
+      // and, like after an unconditional raise, is not checked
+      assertAccepts("""
+          def f():
+              try:
+                  return 1
+              finally:
+                  x = 2
+              print(x)
+          """);
+    }
+
+    @Test
+    public void finalizerThatCompletesAbruptlyIsAccepted() {
+      assertAccepts("""
+          def f():
+              try:
+                  return 1
+              finally:
+                  raise ValueError('boom')
+          """);
+    }
   }
 
   // =====================================================================
@@ -1837,6 +1950,57 @@ public final class ScopeAnalyzerTest {
               assert (value := check()) > 0
               return value
           """);
+    }
+
+    @Test
+    public void walrusInAComparisonChainDoesNotLeakAfterTheChain() {
+      // the first two operands are always evaluated
+      var result = analyze("""
+          def f(a):
+              a < (y := 1) < 2
+              return y
+          """);
+      assertTrue(byName(result, "f").locals().contains("y"));
+    }
+
+    @Test
+    public void walrusInALaterComparisonOperandIsNotDefinite() {
+      // operands after the second are short-circuited: y may never be bound
+      assertRejected("""
+          def f(a):
+              a < 0 < (y := 1)
+              return y
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void walrusBindingsCascadeThroughAComparisonChain() {
+      // each operand of comparison i+1 is evaluated only after the operand of
+      // comparison i, so it can read the binding performed by that operand
+      assertAccepts("""
+          def f(a):
+              return a < (y := 1) < y
+          """);
+    }
+
+    @Test
+    public void walrusInAnAssertMessageIsNotDefinite() {
+      // the message is only evaluated if the assertion fails: m may never be bound
+      assertRejected("""
+          def f(a):
+              assert a, (m := 'no')
+              return m
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void walrusInAnAssertMessageIsStillALocal() {
+      var result = analyze("""
+          def f(a):
+              assert a, (m := 'no')
+              return 1
+          """);
+      assertTrue(byName(result, "f").locals().contains("m"));
     }
   }
 
@@ -2131,6 +2295,39 @@ public final class ScopeAnalyzerTest {
               global len
               len = 5
               return len
+          """);
+    }
+
+    @Test
+    public void globalDeclarationInAnIntermediateScopeStopsTheEnclosingLookup() {
+      // b declares x global, so c must read the module global and not capture
+      // the local x of a (CPython prints 0)
+      var result = analyze("""
+          x = 0
+          def a():
+              x = 1
+              def b():
+                  global x
+                  def c():
+                      return x
+                  return c
+              return b
+          """);
+      var analysisC = byName(result, "c");
+      assertTrue(analysisC.freeVariables().isEmpty(),
+          () -> "c should read the global, but captures " + analysisC.freeVariables());
+      assertFalse(byName(result, "b").freeVariables().contains("x"));
+      assertAccepts("""
+          x = 0
+          def a():
+              x = 1
+              def b():
+                  global x
+                  def c():
+                      return x
+                  return c
+              return b
+          r = a()()()
           """);
     }
   }

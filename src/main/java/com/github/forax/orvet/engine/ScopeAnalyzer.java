@@ -436,7 +436,7 @@ public final class ScopeAnalyzer {
           }
         }
       }
-      case Stmt.Raise _ -> { }
+      case Stmt.Raise(var exception, _, _) -> collectExprBindings(exception, scope, inLoop);
       case Stmt.Global _ -> { }  // a compile-time declaration, no binding of its own
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         collectStatements(body.stmts(), scope, inLoop, finallyDepth);
@@ -483,7 +483,10 @@ public final class ScopeAnalyzer {
           scope.recordAssignment(id, inLoop);
         }
       }
-      case Target.SubscriptTarget _ -> { }
+      case Target.SubscriptTarget(var value, var index, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
+        collectExprBindings(index, scope, inLoop);
+      }
       case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           collectTargetBindings(element, scope, inLoop);
@@ -889,6 +892,9 @@ public final class ScopeAnalyzer {
     }
     for (var current = scope; current.parent != null; current = current.parent) {
       var parent = current.parent;
+      if (parent.globals.contains(name)) {
+        return;
+      }
       if (!parent.locals.contains(name)) {
         continue;
       }
@@ -1080,7 +1086,9 @@ public final class ScopeAnalyzer {
       case Stmt.Assert(var test, var message, _, _) -> {
         checkExpr(test, scope, assigned);
         if (message.isPresent()) {
-          checkExpr(message.get(), scope, assigned);
+          // the message is only evaluated if the assertion fails, so a walrus binding
+          // it performs is not definite afterward
+          checkExpr(message.get(), scope, new LinkedHashSet<>(assigned));
         }
         return Optional.of(assigned);
       }
@@ -1128,13 +1136,17 @@ public final class ScopeAnalyzer {
         var merged = merge(paths);
 
         // the finalizer also runs on the exceptional path, where only the incoming state is
-        // guaranteed, so only its own assignments are added to the normal state
-        if (merged != null && finallyBody.isPresent()) {
+        // guaranteed, so only its own assignments are added to the normal state;
+        // it is checked even when no path completes normally, because the exceptional
+        // path still runs it
+        if (finallyBody.isPresent()) {
           var finallyResult = checkStmts(finallyBody.get().stmts(), scope, new LinkedHashSet<>(assigned), null);
           if (finallyResult.isEmpty()) {
             return Optional.empty();  // a finalizer that never completes normally
           }
-          merged.addAll(finallyResult.get());
+          if (merged != null) {
+            merged.addAll(finallyResult.get());
+          }
         }
         return merged == null ? Optional.empty() : Optional.of(merged);
       }
@@ -1294,9 +1306,18 @@ public final class ScopeAnalyzer {
         checkCaptures(function, scope, assigned);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
+        // the first two operands are always evaluated, but the following operands are only
+        // evaluated if all the previous comparisons are true, so a walrus binding performed
+        // by those operands is not definite afterward (bindings still cascade: the operand
+        // of comparison i+1 can read the binding of the operand of comparison i)
         checkExpr(first, scope, assigned);
-        for (var restItem : rest) {
-          checkExpr(restItem, scope, assigned);
+        if (rest.isEmpty()) {
+          return;
+        }
+        checkExpr(rest.getFirst(), scope, assigned);
+        var chainState = new LinkedHashSet<>(assigned);
+        for (var i = 1; i < rest.size(); i++) {
+          checkExpr(rest.get(i), scope, chainState);
         }
       }
       case Expr.Conditional(var test, var then, var orElse, _, _) -> {
