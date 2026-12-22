@@ -12,15 +12,6 @@ import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyTuple;
-import com.github.forax.orvet.rt.error.PyEOFError;
-import com.github.forax.orvet.rt.error.PyException;
-import com.github.forax.orvet.rt.error.PyIndentationError;
-import com.github.forax.orvet.rt.error.PyMemoryError;
-import com.github.forax.orvet.rt.error.PyModuleNotFoundError;
-import com.github.forax.orvet.rt.error.PyNotImplementedError;
-import com.github.forax.orvet.rt.error.PyRecursionError;
-import com.github.forax.orvet.rt.error.PySyntaxError;
-import com.github.forax.orvet.rt.error.PySystemExit;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
@@ -561,16 +552,15 @@ public final class BytecodeGenerator {
     /// then the suffix values are extracted from the last one to the first, and only then are
     /// the targets assigned left to right, the starred one receiving the result list.
     private void storeStarredSequence(List<Target> elements, int starIndex) {
-      var before = starIndex;
       var after = elements.size() - starIndex - 1;
-      var minimum = before + after;
+      var minimum = starIndex + after;
 
-      mv.visitInvokeDynamicInsn("UNPACK_STAR", UNARY, BSM_UNPACK, before, after);
+      mv.visitInvokeDynamicInsn("UNPACK_STAR", UNARY, BSM_UNPACK, starIndex, after);
       var sequence = allocate();
       mv.visitVarInsn(ASTORE, sequence);
 
       var slots = new int[elements.size()];
-      for (var i = 0; i < before; i++) {
+      for (var i = 0; i < starIndex; i++) {
         mv.visitVarInsn(ALOAD, sequence);
         mv.visitInvokeDynamicInsn("UNPACK_STAR_GET", UNARY, BSM_UNPACK, i, minimum);
         slots[i] = allocate();
@@ -578,7 +568,7 @@ public final class BytecodeGenerator {
       }
 
       mv.visitVarInsn(ALOAD, sequence);
-      mv.visitInvokeDynamicInsn("UNPACK_STAR_REST", UNARY, BSM_UNPACK, before, after);
+      mv.visitInvokeDynamicInsn("UNPACK_STAR_REST", UNARY, BSM_UNPACK, starIndex, after);
       var rest = allocate();
       mv.visitVarInsn(ASTORE, rest);
 
@@ -586,8 +576,8 @@ public final class BytecodeGenerator {
         mv.visitVarInsn(ALOAD, sequence);
         mv.visitVarInsn(ALOAD, rest);
         mv.visitInvokeDynamicInsn("UNPACK_STAR_SUFFIX", BINARY, BSM_UNPACK, after, i);
-        slots[before + 1 + i] = allocate();
-        mv.visitVarInsn(ASTORE, slots[before + 1 + i]);
+        slots[starIndex + 1 + i] = allocate();
+        mv.visitVarInsn(ASTORE, slots[starIndex + 1 + i]);
       }
 
       slots[starIndex] = rest;  // the remainder list is the value of the starred target
@@ -1354,17 +1344,6 @@ public final class BytecodeGenerator {
         case Expr.DictDisplay d -> dictDisplay(d);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
         case Expr.Comprehension c -> comprehension(c);
-        case Expr.BlockExpr b -> {
-          // real JVM local slots, also at module level where slots is otherwise empty, so
-          // the generated names are neither module globals nor pre-declared function locals
-          for (var local : b.locals()) {
-            if (!slots.containsKey(local)) {
-              declare(local);
-            }
-          }
-          block(b.body());
-          expr(b.result());  // leaves exactly one object on the stack
-        }
       }
     }
 

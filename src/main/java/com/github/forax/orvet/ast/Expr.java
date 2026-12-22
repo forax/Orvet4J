@@ -233,16 +233,6 @@ public sealed interface Expr {
     }
   }
 
-  /// Executes [body], then evaluates [result]. The names in `locals` are private to the block.
-  record BlockExpr(Block body, Expr result, List<String> locals, int line, int column)
-      implements Expr {
-    public BlockExpr {
-      requireNonNull(body);
-      requireNonNull(result);
-      locals = List.copyOf(locals);
-    }
-  }
-
   /// A list, set or dictionary comprehension. The first iterable is evaluated in the
   /// containing scope; each following iterable sees the targets of the preceding clauses.
   record Comprehension(

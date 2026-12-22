@@ -236,8 +236,15 @@ public final class Engine {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> compileModuleFStringParts(scopeContext, parts);
-      case Expr.BlockExpr _ -> { }  // a comprehension, lambdas inside are rejected by the AST builder
-      case Expr.Comprehension _ -> { /*FIXME*/ }
+      case Expr.Comprehension(var _, var clauses, var key, var element, _, _) -> {
+        for (var clause : clauses) {
+          compileModuleExpressions(scopeContext, clause.iterable());
+          compileModuleTargetExprs(scopeContext, clause.target());
+          compileModuleExprs(scopeContext, clause.filters());
+        }
+        key.ifPresent(k -> compileModuleExpressions(scopeContext, k));
+        compileModuleExpressions(scopeContext, element);
+      }
     }
   }
 

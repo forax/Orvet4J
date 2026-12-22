@@ -60,6 +60,20 @@ public final class EngineTest {
   }
 
   @Test
+  public void compileTheWorldCompilesModuleLevelComprehensions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        values = [1, 2, 3]
+        doubles = [x * 2 for x in values if x > 0]
+        uniques = {x for x in values}
+        table = {x: x * 2 for x in values}
+        nested = [[y for y in range(x)] for x in values]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
   public void compileTheWorldFindsLambdasInsideModuleBlocks() {
     var context = FunctionScopeContext.create();
     var script = ASTBuilder.createScript("""

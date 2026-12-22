@@ -608,39 +608,6 @@ public final class ScopeAnalyzer {
         key.ifPresent(k -> collectExprBindings(k, scope, /*inLoop=*/true));
         collectExprBindings(element, scope, /*inLoop=*/true);
       }
-      case Expr.BlockExpr(var body, var result, _, _, _) -> {
-        collectBlockExprBindings(body.stmts(), scope, inLoop);
-        collectExprBindings(result, scope, /*inLoop=*/true);
-      }
-    }
-  }
-
-  /// Registers the bindings of the statements of a [Expr.BlockExpr] without registering the
-  /// block's own targets: the generated names of a comprehension are backed by JVM local
-  /// slots and never appear in [FunctionScope#locals].
-  private static void collectBlockExprBindings(List<Stmt> stmts, FunctionScope scope, boolean inLoop) {
-    for (var stmt : stmts) {
-      switch (stmt) {
-        case Stmt.Assign(_, var value, _, _) -> collectExprBindings(value, scope, inLoop);
-        case Stmt.For(var target, var iter, var body, _, _, _) -> {
-          collectExprBindings(iter, scope, inLoop);  // the iterable is evaluated once
-          collectBlockExprTargetExprs(target, scope, /*inLoop=*/true);
-          collectBlockExprBindings(body.stmts(), scope, /*inLoop=*/true);
-        }
-        case Stmt.If(var test, var body, var orElse, _, _) -> {
-          collectExprBindings(test, scope, inLoop);
-          collectBlockExprBindings(body.stmts(), scope, inLoop);
-          collectBlockExprBindings(orElse.stmts(), scope, inLoop);
-        }
-        case Stmt.Collect(_, _, var key, var value, _, _) -> {
-          if (key.isPresent()) {
-            collectExprBindings(key.get(), scope, inLoop);
-          }
-          collectExprBindings(value, scope, inLoop);
-        }
-        case Stmt.ExprStmt(var expr, _, _) -> collectExprBindings(expr, scope, inLoop);
-        default -> throw new AssertionError("unexpected statement in a block expression: " + stmt);
-      }
     }
   }
 
@@ -895,10 +862,6 @@ public final class ScopeAnalyzer {
       }
       case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
       case Expr.Comprehension c -> resolveComprehension(c, scope);
-      case Expr.BlockExpr(var body, var result, _, _, _) -> {
-        resolveStatements(body.stmts(), scope);  // the generated names resolve as non-locals
-        resolveExpr(result, scope);
-      }
     }
   }
 
@@ -1401,18 +1364,6 @@ public final class ScopeAnalyzer {
       }
       case Expr.JoinedString(var parts, _, _) -> checkFStringParts(parts, scope, assigned);
       case Expr.Comprehension c -> checkComprehension(c, scope, assigned);
-      case Expr.BlockExpr(var body, var result, var locals, _, _) -> {
-        // the post-state of the loop body is the entry state intersected with the break
-        // states, so a walrus assigned by the comprehension is not definite afterwards,
-        // while everything assigned before it still is; the body always completes normally
-        var state = checkStmts(body.stmts(), scope, new LinkedHashSet<>(assigned), /*loop=*/null)
-            .orElseThrow();  // a block expression always completes normally
-        for (var local : locals) {
-          state.remove(local);  // the block's own names never escape
-        }
-        assigned.addAll(state);
-        checkExpr(result, scope, assigned);
-      }
     }
   }
   /// The comprehension body executes zero or more times. Keep body assignments visible within

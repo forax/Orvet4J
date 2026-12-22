@@ -1,7 +1,5 @@
 package com.github.forax.orvet.ast;
 
-import com.github.forax.orvet.engine.BytecodeGenerator;
-
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -194,10 +192,6 @@ final class ASTPrinter {
           .toList());
       case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
       case Expr.Comprehension e -> comprehension(e);
-      case Expr.BlockExpr e -> node("blockexpr", l, c, list(
-          e.locals().stream().collect(Collectors.joining(" ", "[", "]")),
-          block(e.body()),
-          expr(e.result())));
     };
   }
 
