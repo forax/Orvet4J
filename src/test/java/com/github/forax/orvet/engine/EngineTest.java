@@ -1,6 +1,7 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
+import com.github.forax.orvet.rt.ModuleContext;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -124,6 +125,138 @@ public final class EngineTest {
     var context = FunctionScopeContext.create();
     var script = ASTBuilder.createScript("""
         f = lambda: lambda: (v := v)
+        """);
+
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.compileTheWorld(context, script));
+  }
+
+  // =====================================================================
+  // Lambdas inside comprehensions
+  // =====================================================================
+
+  @Test
+  public void lambdaDefaultInsideAComprehensionIsEvaluatedAtCreation() {
+    Engine.run(new ModuleContext(), """
+        functions = [
+            lambda x=x: x
+            for x in [10, 20, 30]
+        ]
+
+        assert [f() for f in functions] == [10, 20, 30]
+        """);
+  }
+
+  @Test
+  public void nestedClosureInsideAComprehensionLambda() {
+    Engine.run(new ModuleContext(), """
+        functions = [
+            lambda x=x: (lambda: x)
+            for x in [10, 20, 30]
+        ]
+
+        assert [f()() for f in functions] == [10, 20, 30]
+        """);
+  }
+
+  @Test
+  public void lambdasInsideSetAndDictComprehensions() {
+    Engine.run(new ModuleContext(), """
+        functionCount = len({lambda x=x: x for x in [10, 20]})
+        assert functionCount == 2
+
+        table = {k: (lambda x=k: x) for k in [1, 2]}
+        assert [table[1](), table[2]()] == [1, 2]
+        """);
+  }
+
+  @Test
+  public void comprehensionLambdaInsideAFunction() {
+    Engine.run(new ModuleContext(), """
+        def make(xs):
+            return [lambda x=x: x for x in xs]
+
+        functions = make([1, 2, 3])
+        assert [f() for f in functions] == [1, 2, 3]
+        """);
+  }
+
+  @Test
+  public void comprehensionLambdaShadowsAnEnclosingLocal() {
+    Engine.run(new ModuleContext(), """
+        def make(xs):
+            x = 100
+            x = 200
+            return [lambda x=x: x for x in xs]
+
+        functions = make([1, 2, 3])
+        assert [f() for f in functions] == [1, 2, 3]
+        """);
+  }
+
+  @Test
+  public void lambdaBodyMayUseAWalrusInsideAComprehension() {
+    Engine.run(new ModuleContext(), """
+        functions = [lambda: (v := 5) * 2 for x in [10, 20]]
+        assert [f() for f in functions] == [10, 10]
+        """);
+  }
+
+  @Test
+  public void capturingAComprehensionVariableAtModuleLevelIsRejected() {
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.run(new ModuleContext(), """
+            functions = [lambda: x for x in [10, 20, 30]]
+            """));
+  }
+
+  @Test
+  public void capturingAComprehensionVariableInsideAFunctionIsRejected() {
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.run(new ModuleContext(), """
+            def make(xs):
+                return [lambda: x for x in xs]
+
+            functions = make([1, 2, 3])
+            """));
+  }
+
+  @Test
+  public void compileTheWorldCompilesLambdasInsideModuleComprehensions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        functions = [lambda x=x: x for x in range(3)]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldCompilesNestedLambdasInsideModuleComprehensions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        functions = [lambda x=x: (lambda: x) for x in range(3)]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldCompilesLambdasInsideComprehensionsInsideFunctions() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        def make(xs):
+            return [lambda x=x: (lambda: x) for x in xs]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldRejectsCapturingAComprehensionVariable() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        functions = [lambda: x for x in range(3)]
         """);
 
     assertThrows(SemanticErrorException.class,

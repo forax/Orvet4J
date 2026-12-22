@@ -2667,5 +2667,200 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
+
+
+  @Nested
+  public final class LambdasInsideComprehensions {
+
+    /// The analysis of the function whose parameters are exactly {@code parameters},
+    /// which disambiguates the `$lambda` functions of nested lambdas.
+    private static ScopeAnalyzer.FunctionAnalysis byParams(
+        Map<Stmt.FunctionDef, ScopeAnalyzer.FunctionAnalysis> result, String... parameters) {
+      var expected = List.of(parameters);
+      for (var entry : result.entrySet()) {
+        var names = entry.getKey().parameters().stream().map(Stmt.FunctionDef.Param::name).toList();
+        if (names.equals(expected)) {
+          return entry.getValue();
+        }
+      }
+      throw new AssertionError("no function with parameters " + expected);
+    }
+
+    @Test
+    public void capturingAnIterationVariableIsRejected() {
+      assertRejected("""
+          def f(xs):
+              return [lambda: x for x in xs]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void capturingAnIterationVariableThroughANestedLambdaIsRejected() {
+      assertRejected("""
+          def f(xs):
+              return [lambda: lambda: x for x in xs]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void anIterationVariableInADefaultOfANestedLambdaIsRejected() {
+      // the default of the inner lambda is evaluated in the environment of the outer lambda,
+      // which would need to capture the iteration variable
+      assertRejected("""
+          def f(xs):
+              return [lambda: lambda x=x: x for x in xs]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void capturingFromTheIterableOrTheFilterOfTheSameComprehensionIsRejected() {
+      assertRejected("""
+          def f(xs):
+              return [x for x in xs if (lambda: x)()]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void lambdaDefaultReadsTheIterationVariable() {
+      var result = analyze("""
+          def f(xs):
+              return [lambda x=x: x for x in xs]
+          """);
+      assertEquals(Set.of("xs"), byName(result, "f").locals());
+      var lambdaAnalysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), lambdaAnalysis.locals());
+      assertTrue(lambdaAnalysis.freeVariables().isEmpty());
+      assertTrue(result.values().stream().allMatch(a -> a.freeVariables().isEmpty()));
+    }
+
+    @Test
+    public void lambdaWithAParameterShadowingTheIterationVariable() {
+      var result = analyze("""
+          def f(xs):
+              return [lambda x: x for x in xs]
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").locals());
+      assertTrue(byName(result, "$lambda").freeVariables().isEmpty());
+    }
+
+    @Test
+    public void nestedClosureOverALambdaParameter() {
+      // `lambda x=x: (lambda: x)`: the inner lambda captures the parameter of the outer lambda
+      var result = analyze("""
+          def f(xs):
+              return [lambda x=x: (lambda: x) for x in xs]
+          """);
+      var outer = byParams(result, "x");
+      var inner = byParams(result);
+      assertEquals(Set.of("x"), inner.freeVariables());
+      assertTrue(outer.freeVariables().isEmpty());
+    }
+
+    @Test
+    public void anIntermediateLambdaParameterShadowsTheIterationVariable() {
+      assertAccepts("""
+          def f(xs):
+              return [lambda x=x: (lambda x: x)(x) for x in xs]
+          """);
+    }
+
+    @Test
+    public void comprehensionTargetShadowsAnEnclosingLocalWithoutAnEffectivelyFinalError() {
+      // the lambda never captures the local `x`, it reads the iteration variable and its own parameter
+      assertAccepts("""
+          def f(xs):
+              x = 100
+              x = 200
+              return [lambda x=x: x for x in xs]
+          """);
+    }
+
+    @Test
+    public void theComprehensionBindingTakesPrecedenceOverALocalOfTheOwner() {
+      // the iteration variable shadows the local `x`, so the lambda can not capture the local either
+      assertRejected("""
+          def f(xs):
+              x = 100
+              x = 200
+              return [lambda: x for x in xs]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void comprehensionInsideALambdaBodyReadsTheLocalsOfTheEnclosingFunction() {
+      // `values` is a local of `f`, not an iteration variable, so the lambda captures it by value
+      assertAccepts("""
+          def f(xss):
+              values = [1, 2]
+              return [lambda: [y for y in values] for xs in xss]
+          """);
+    }
+
+    @Test
+    public void comprehensionInsideALambdaBodyCanNotReadTheOuterIterationVariables() {
+      // the iterable of the inner comprehension is evaluated when the lambda is called, it would
+      // need to capture the iteration variable `xs` of the comprehension creating the lambda
+      assertRejected("""
+          def f(xss):
+              return [lambda: [y for y in xs] for xs in xss]
+          """, "cannot capture comprehension variable 'xs'");
+    }
+
+    @Test
+    public void walrusInsideALambdaBodyIsALocalOfTheLambda() {
+      var result = analyze("""
+          def f(xs):
+              return [lambda: (v := 1) for x in xs]
+          """);
+      assertEquals(Set.of("xs"), byName(result, "f").locals());
+      assertEquals(Set.of("v"), byName(result, "$lambda").locals());
+    }
+
+    @Test
+    public void aModuleLevelLambdaInsideAComprehensionCanNotCaptureTheIterationVariable() {
+      assertRejected("""
+          functions = [lambda: x for x in range(10)]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void aModuleLevelLambdaDefaultCanReadTheIterationVariable() {
+      assertAccepts("""
+          functions = [lambda x=x: x for x in range(10)]
+          """);
+    }
+
+    @Test
+    public void anExceptionAliasRemainsNonCapturableInsideAComprehension() {
+      assertRejected("""
+          def f(xs):
+              try:
+                  raise ValueError("x")
+              except ValueError as e:
+                  pass
+              return [lambda: e for x in xs]
+          """, "exception alias 'e' can not be captured by '$lambda'");
+    }
+
+    @Test
+    public void ordinaryClosureCapturesStillPopulateTheFreeVariables() {
+      var result = analyze("""
+          def f(xs):
+              extra = 42
+              return [lambda x=x: extra for x in xs]
+          """);
+      assertEquals(Set.of("extra"), byName(result, "$lambda").freeVariables());
+    }
+
+    @Test
+    public void aCapturedWalrusTargetAssignedInsideTheComprehensionIsStillRejected() {
+      // the walrus target is a local of the enclosing function, assigned inside a loop
+      assertRejected("""
+          def f(xs):
+              v = [x for x in xs if (lambda: last)() and (last := x)]
+              return v
+          """, "assigned inside a loop");
+    }
+  }
 }
 }

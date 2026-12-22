@@ -296,7 +296,7 @@ The Maven compiler targets Java release 25. `ClassFileVersion` chooses generated
 The AST builder rejects unsupported syntax with source location. Current unsupported categories include:
 
 - generator expressions;
-- `lambda` inside comprehensions, star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
+- star expressions/unpacking, `*`/`**` call-site unpacking and `{**...}` dict displays;
 - duplicate keyword names, annotations, type parameters/type aliases and decorators;
 - classes, `with`, `from ... import ...`, relative imports, `nonlocal`, `match`;
 - exception constructs outside the supported subset: bare `raise`, `raise ... from ...` (exception chaining),

@@ -11,6 +11,7 @@ import java.util.stream.IntStream;
 
 import static java.util.stream.Collectors.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1544,12 +1545,13 @@ public final class ASTBuilderTest {
     }
 
     @Test
-    public void lambdaInsideComprehensionIsRejected() {
-      assertUnsupported("v = [lambda y: x for x in xs]\n", "lambda inside comprehension", 1, 5);
-      assertUnsupported("v = [x for x in (lambda: 1)]\n", "lambda inside comprehension", 1, 17);
-      assertUnsupported("v = [x for x in xs if (lambda: 1)]\n", "lambda inside comprehension", 1, 23);
-      assertUnsupported("d = {k: (lambda: 1) for k in ks}\n", "lambda inside comprehension", 1, 9);
-      assertUnsupported("v = {(lambda: 1) for x in xs}\n", "lambda inside comprehension", 1, 6);
+    public void lambdaInsideComprehensionIsAcceptedByTheParser() {
+      // the rejection of a capture of an iteration variable moved to the scope analysis
+      ASTBuilder.createScript("v = [lambda y: x for x in xs]\n");
+      ASTBuilder.createScript("v = [x for x in (lambda: 1)]\n");
+      ASTBuilder.createScript("v = [x for x in xs if (lambda: 1)]\n");
+      ASTBuilder.createScript("d = {k: (lambda: 1) for k in ks}\n");
+      ASTBuilder.createScript("v = {(lambda: 1) for x in xs}\n");
     }
 
     @Test
@@ -1850,6 +1852,104 @@ public final class ASTBuilderTest {
       ASTBuilder.createScript("[i for i in xs if [(j := 0) for _ in ys] for j in zs]\n");
       ASTBuilder.createScript("[i for i in xs if [(j := 0) for _ in ys] for j, k in zs]\n");
       ASTBuilder.createScript("[i for i in xs if (j := 0) if [[y for j in zs]] ]\n");
+    }
+  }
+
+
+  @Nested
+  public final class LambdasInsideComprehensions {
+
+    /// The element of the comprehension of the first assignment of the script.
+    private static Expr comprehensionElement(String source) {
+      var script = ASTBuilder.createScript(source);
+      var comprehension = (Expr.Comprehension) ((Stmt.Assign) script.body().stmts().getFirst()).value();
+      return comprehension.element();
+    }
+
+    private static Expr.Lambda lambdaElement(String source) {
+      return (Expr.Lambda) comprehensionElement(source);
+    }
+
+    @Test
+    public void lambdaInsideEachComprehensionKind() {
+      assertEquals(Expr.Comprehension.Kind.LIST,
+          ((Expr.Comprehension) ((Stmt.Assign) ASTBuilder.createScript(
+              "functions = [lambda: x for x in xs]\n").body().stmts().getFirst()).value()).kind());
+      assertEquals(Expr.Comprehension.Kind.SET,
+          ((Expr.Comprehension) ((Stmt.Assign) ASTBuilder.createScript(
+              "functions = {lambda: x for x in xs}\n").body().stmts().getFirst()).value()).kind());
+      var dict = (Expr.Comprehension) ((Stmt.Assign) ASTBuilder.createScript(
+          "functions = {lambda: x: lambda: x for x in xs}\n").body().stmts().getFirst()).value();
+      assertEquals(Expr.Comprehension.Kind.DICT, dict.kind());
+      assertInstanceOf(Expr.Lambda.class, dict.key().orElseThrow());
+      assertInstanceOf(Expr.Lambda.class, dict.element());
+    }
+
+    @Test
+    public void lambdaInsideAListComprehension() {
+      var lambda = lambdaElement("functions = [lambda: x for x in xs]\n");
+      assertEquals("$lambda", lambda.function().name());
+      assertEquals(List.of(), lambda.function().parameters());
+      var body = lambda.function().body().stmts();
+      assertEquals(1, body.size());
+      assertInstanceOf(Expr.Name.class, ((Stmt.Return) body.getFirst()).value());
+    }
+
+    @Test
+    public void lambdaDefaultReadsTheIterationVariable() {
+      var lambda = lambdaElement("functions = [lambda x=x: x for x in xs]\n");
+      var parameters = lambda.function().parameters();
+      assertEquals(1, parameters.size());
+      assertEquals("x", parameters.getFirst().name());
+      assertInstanceOf(Expr.Name.class, parameters.getFirst().defaultExpr().orElseThrow());
+    }
+
+    @Test
+    public void nestedLambdaInsideADefaultExpression() {
+      var lambda = lambdaElement("functions = [lambda f=lambda: x: f() for x in xs]\n");
+      var defaultExpr = lambda.function().parameters().getFirst().defaultExpr().orElseThrow();
+      assertInstanceOf(Expr.Lambda.class, defaultExpr);
+    }
+
+    @Test
+    public void nestedLambdaInsideTheBody() {
+      var lambda = lambdaElement("functions = [lambda x=x: lambda: x for x in xs]\n");
+      var innerLambda = (Expr.Lambda) ((Stmt.Return) lambda.function().body().stmts().getFirst()).value();
+      assertEquals("$lambda", innerLambda.function().name());
+    }
+
+    @Test
+    public void comprehensionInsideALambdaBody() {
+      var lambda = lambdaElement("functions = [lambda: [y for y in ys] for x in xs]\n");
+      var innerComprehension = (Expr.Comprehension) ((Stmt.Return) lambda.function().body().stmts().getFirst()).value();
+      assertEquals(Expr.Comprehension.Kind.LIST, innerComprehension.kind());
+      assertEquals("y", ((Target.NameTarget) innerComprehension.clauses().getFirst().target()).id());
+      assertEquals("ys", ((Expr.Name) innerComprehension.clauses().getFirst().iterable()).id());
+    }
+
+    @Test
+    public void walrusInsideALambdaBody() {
+      // the walrus belongs to the scope of the lambda, the comprehension rules do not apply
+      var lambda = lambdaElement("functions = [lambda: (v := 1) for x in xs]\n");
+      var value = ((Stmt.Return) lambda.function().body().stmts().getFirst()).value();
+      assertInstanceOf(Expr.NamedAssignment.class, value);
+      // the walrus flags the function of the lambda, not the script
+      assertTrue(lambda.function().hasNamedAssignment());
+      assertFalse(ASTBuilder.createScript("functions = [lambda: (v := 1) for x in xs]\n").hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusRebindingAnIterationVariableInsideALambdaBodyIsAllowed() {
+      // the body of the lambda does not see the iteration variables of the enclosing comprehension,
+      // the binding is a local of the lambda itself
+      var lambda = lambdaElement("functions = [lambda: (x := 1) for x in xs]\n");
+      var value = ((Stmt.Return) lambda.function().body().stmts().getFirst()).value();
+      assertEquals("x", ((Expr.NamedAssignment) value).name());
+    }
+
+    @Test
+    public void lambdaInsideAComprehensionFlagsTheScript() {
+      assertTrue(ASTBuilder.createScript("functions = [lambda: 1 for x in xs]\n").hasLambda());
     }
   }
 }

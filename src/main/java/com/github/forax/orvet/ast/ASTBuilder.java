@@ -183,6 +183,10 @@ public final class ASTBuilder {
   private record ComprehensionFrame(HashMap<String, NameContext> iterationTargets,
                                     HashSet<String> activeIterationNames) {}
 
+  /// A marker when the lambda is inside a comprehensio
+  private static final ComprehensionFrame LAMBDA_BOUNDARY =
+      new ComprehensionFrame(new HashMap<>(), new HashSet<>());
+
   /// The frames of the comprehensions currently being built, innermost first.
   private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
 
@@ -590,6 +594,9 @@ public final class ASTBuilder {
   /// `true` if `name` is the source name of an iteration variable of a comprehension being built.
   private boolean isIterationVariable(String name) {
     for (var frame : comprehensionFrames) {
+      if (frame == LAMBDA_BOUNDARY) {
+        break;
+      }
       if (frame.activeIterationNames().contains(name)) {
         return true;
       }
@@ -718,16 +725,19 @@ public final class ASTBuilder {
   }
 
   private Expr.Lambda lambda(LambdefContext ctx) {
-    if (!comprehensionFrames.isEmpty()) {
-      throw unsupported("lambda inside comprehension", ctx);
-    }
     var parameterList = parameters(one(ctx, Lambda_paramsContext.class));
-    var body = functionBody(() -> {
-      var bodyExpression = expression(one(ctx, ExpressionContext.class));
-      return new Block(
-          List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
-          line(ctx), column(ctx));
-    });
+    comprehensionFrames.push(LAMBDA_BOUNDARY);
+    FunctionBody body;
+    try {
+      body = functionBody(() -> {
+        var bodyExpression = expression(one(ctx, ExpressionContext.class));
+        return new Block(
+            List.of(new Stmt.Return(bodyExpression, bodyExpression.line(), bodyExpression.column())),
+            line(ctx), column(ctx));
+      });
+    } finally {
+      comprehensionFrames.pop();
+    }
     lambdaSeen = true;
     var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
         parameterList.keywordOnlyCount(),
@@ -1150,7 +1160,7 @@ public final class ASTBuilder {
           line(name), column(name));
     }
     var frame = comprehensionFrames.peek();
-    if (frame != null) {  // inside a comprehension
+    if (frame != null && frame != LAMBDA_BOUNDARY) {  // inside a comprehension, not inside a lambda body
       if (isIterationVariable(id)) {
         throw new SyntaxErrorException(
             "assignment expression cannot rebind comprehension iteration variable '" + id + "'",

@@ -7,6 +7,7 @@ import com.github.forax.orvet.ast.Target;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -93,7 +94,7 @@ public final class ScopeAnalyzer {
       return aliases.contains(name);
     }
 
-    /** The names declared {@code global} in this function, empty if it declares none. */
+    /// The names declared `global` in this function, empty if it declares none.
     public Set<String> globals() {
       return Collections.unmodifiableSet(globals);
     }
@@ -105,12 +106,12 @@ public final class ScopeAnalyzer {
       }
     }
 
-    /** The locals (parameters first) and the free variables of this function. */
+    /// The locals (parameters first) and the free variables of this function.
     public FunctionAnalysis analysis() {
       return new FunctionAnalysis(locals, frees);
     }
 
-    /** The scope of a function directly nested in this one; no analysis is run. */
+    /// The scope of a function directly nested in this one; no analysis is run.
     private FunctionScope inner(Stmt.FunctionDef def) {
       var child = childByDef.get(def);
       if (child == null) {
@@ -120,7 +121,7 @@ public final class ScopeAnalyzer {
       return child;
     }
 
-    /** The function represented by this scope; the module scope has no function. */
+    /// The function represented by this scope; the module scope has no function.
     public Stmt.FunctionDef definition() {
       if (function == null) {
         throw new IllegalStateException("the module scope has no function definition");
@@ -128,7 +129,7 @@ public final class ScopeAnalyzer {
       return function;
     }
 
-    /** The scopes of functions directly nested in this function. */
+    /// The scopes of functions directly nested in this function.
     public List<FunctionScope> children() {
       return List.copyOf(children);
     }
@@ -165,7 +166,7 @@ public final class ScopeAnalyzer {
   public static FunctionScope resolveTopLevel(Stmt.FunctionDef function) {
     Objects.requireNonNull(function);
     var scope = collectFunction(function, /*parent=*/null);   // pass 1
-    resolveStatements(function.body().stmts(), scope);                      // pass 2
+    resolveStatements(function.body().stmts(), scope, Map.of());          // pass 2
     checkEffectivelyFinal(scope);                                           // pass 3
     return scope;
   }
@@ -187,7 +188,7 @@ public final class ScopeAnalyzer {
         script.hasNamedAssignment(), script.hasLambda());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
-    resolveStatements(stmts, module);
+    resolveStatements(stmts, module, Map.of());
     checkEffectivelyFinal(module);
     checkDefiniteAssignment(stmts, module);
 
@@ -202,6 +203,30 @@ public final class ScopeAnalyzer {
       result.put(child.function, child.analysis());
       checkSubtree(child, result);
     }
+  }
+
+  /// Passes 1, 2 and 3 at module scope: builds the scope tree of every function whose enclosing
+  /// scope is the module (the functions nested in them included), resolves the statements of the
+  /// module — a lambda created inside a module-level comprehension is resolved with the bindings
+  /// of that comprehension — and checks the effectively-final restrictions.
+  ///
+  /// Unlike [#analyzeAll(Script)], the definite assignment (pass 4) is not run: the body of a
+  /// function is still checked and compiled lazily, when it is first needed.
+  ///
+  /// The scopes of the functions directly nested in the module are registered in
+  /// {@code context}, so the lazy compilation of their bodies uses those scopes instead of
+  /// resolving them again as unrelated top-level functions.
+  public static void analyzeModule(Script script, FunctionScopeContext context) {
+    Objects.requireNonNull(script);
+    Objects.requireNonNull(context);
+    var stmts = script.body().stmts();
+    var module = new FunctionScope(/*parent=*/null, /*function=*/null,
+        script.hasNamedAssignment(), script.hasLambda());
+    discoverGlobals(stmts, module);
+    collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
+    resolveStatements(stmts, module, Map.of());
+    checkEffectivelyFinal(module);
+    module.childByDef().forEach(context::registerScope);
   }
 
   // ---------------------------------------------------------------------
@@ -571,7 +596,9 @@ public final class ScopeAnalyzer {
           }
           inComprehensionLoop = true;
         }
-        key.ifPresent(k -> collectExprBindings(k, scope, /*inLoop=*/true));
+        if (key.isPresent()) {
+          collectExprBindings(key.get(), scope, /*inLoop=*/true);
+        }
         collectExprBindings(element, scope, /*inLoop=*/true);
       }
     }
@@ -608,119 +635,138 @@ public final class ScopeAnalyzer {
   // Pass 2: free-variable resolution (closure chain)
   // ---------------------------------------------------------------------
 
-  private static void resolveStatements(List<Stmt> stmts, FunctionScope scope) {
+  private static void resolveStatements(List<Stmt> stmts, FunctionScope scope,
+                                        Map<String, FunctionScope> comprehensionBindings) {
     for (var stmt : stmts) {
-      resolveStatement(stmt, scope);
+      resolveStatement(stmt, scope, comprehensionBindings);
     }
   }
 
-  private static void resolveStatement(Stmt stmt, FunctionScope scope) {
+  private static void resolveStatement(Stmt stmt, FunctionScope scope,
+                                       Map<String, FunctionScope> comprehensionBindings) {
     switch (stmt) {
-      case Stmt.ExprStmt(var expr, _, _) -> resolveExpr(expr, scope, Set.of());
+      case Stmt.ExprStmt(var expr, _, _) -> resolveExpr(expr, scope, comprehensionBindings);
       case Stmt.Collect(_, _, var key, var value, _, _) -> {
         if (key.isPresent()) {
-          resolveExpr(key.get(), scope, Set.of());
+          resolveExpr(key.get(), scope, comprehensionBindings);
         }
-        resolveExpr(value, scope, Set.of());
+        resolveExpr(value, scope, comprehensionBindings);
       }
       case Stmt.Assign(var targets, var value, _, _) -> {
         for (var target : targets) {
-          resolveTargetExprs(target, scope, Set.of());
+          resolveTargetExprs(target, scope, comprehensionBindings);
         }
-        resolveExpr(value, scope, Set.of());
+        resolveExpr(value, scope, comprehensionBindings);
       }
       case Stmt.AugAssign(var target, _, var value, _, _) -> {
-        resolveTargetExprs(target, scope, Set.of());
-        resolveExpr(value, scope, Set.of());
+        resolveTargetExprs(target, scope, comprehensionBindings);
+        resolveExpr(value, scope, comprehensionBindings);
       }
       case Stmt.Del(var targets, _, _) -> {
         for (var target : targets) {
-          resolveExpr(target.value(), scope, Set.of());
-          resolveExpr(target.index(), scope, Set.of());
+          resolveExpr(target.value(), scope, comprehensionBindings);
+          resolveExpr(target.index(), scope, comprehensionBindings);
         }
       }
-      case Stmt.Return(var value, _, _) -> resolveExpr(value, scope, Set.of());
+      case Stmt.Return(var value, _, _) -> resolveExpr(value, scope, comprehensionBindings);
       case Stmt.Break _, Stmt.Continue _ -> { }
       case Stmt.If(var test, var body, var orElse, _, _) -> {
-        resolveExpr(test, scope, Set.of());
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveExpr(test, scope, comprehensionBindings);
+        resolveStatements(body.stmts(), scope, comprehensionBindings);
+        resolveStatements(orElse.stmts(), scope, comprehensionBindings);
       }
       case Stmt.While(var test, var body, var orElse, _, _) -> {
-        resolveExpr(test, scope, Set.of());
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveExpr(test, scope, comprehensionBindings);
+        resolveStatements(body.stmts(), scope, comprehensionBindings);
+        resolveStatements(orElse.stmts(), scope, comprehensionBindings);
       }
       case Stmt.For(var target, var iter, var body, var orElse, _, _) -> {
-        resolveTargetExprs(target, scope, Set.of());
-        resolveExpr(iter, scope, Set.of());
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveTargetExprs(target, scope, comprehensionBindings);
+        resolveExpr(iter, scope, comprehensionBindings);
+        resolveStatements(body.stmts(), scope, comprehensionBindings);
+        resolveStatements(orElse.stmts(), scope, comprehensionBindings);
       }
       case Stmt.FunctionDef def -> {
         for (var parameter : def.parameters()) {
           var defaultExpr = parameter.defaultExpr();
           if (defaultExpr.isPresent()) {
-            resolveExpr(defaultExpr.get(), scope, Set.of());  // enclosing scope
+            resolveExpr(defaultExpr.get(), scope, comprehensionBindings);  // enclosing scope
           }
         }
-        resolveStatements(def.body().stmts(), scope.inner(def));
+        resolveStatements(def.body().stmts(), scope.inner(def), comprehensionBindings);
       }
       case Stmt.Assert(var test, var message, _, _) -> {
-        resolveExpr(test, scope, Set.of());
+        resolveExpr(test, scope, comprehensionBindings);
         if (message.isPresent()) {
-          resolveExpr(message.get(), scope, Set.of());
+          resolveExpr(message.get(), scope, comprehensionBindings);
         }
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
       case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
-      case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope, Set.of());
+      case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope, comprehensionBindings);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         // the exception type names are compiler metadata, they resolve no variable
-        resolveStatements(body.stmts(), scope);
+        resolveStatements(body.stmts(), scope, comprehensionBindings);
         for (var handler : handlers) {
-          resolveStatements(handler.body().stmts(), scope);
+          resolveStatements(handler.body().stmts(), scope, comprehensionBindings);
         }
         if (orElse.isPresent()) {
-          resolveStatements(orElse.get().stmts(), scope);
+          resolveStatements(orElse.get().stmts(), scope, comprehensionBindings);
         }
         if (finallyBody.isPresent()) {
-          resolveStatements(finallyBody.get().stmts(), scope);
+          resolveStatements(finallyBody.get().stmts(), scope, comprehensionBindings);
         }
       }
     }
   }
 
-  private static void resolveTargetExprs(Target target, FunctionScope scope, Set<String> bound) {
+  private static void resolveTargetExprs(Target target, FunctionScope scope,
+                                         Map<String, FunctionScope> comprehensionBindings) {
     switch (target) {
       case Target.NameTarget _ -> { }
       case Target.SubscriptTarget(var value, var index, _, _) -> {
-        resolveExpr(value, scope, bound);
-        resolveExpr(index, scope, bound);
+        resolveExpr(value, scope, comprehensionBindings);
+        resolveExpr(index, scope, comprehensionBindings);
       }
       case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
-          resolveTargetExprs(element, scope, bound);
+          resolveTargetExprs(element, scope, comprehensionBindings);
         }
       }
-      case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, scope, bound);
+      case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, scope, comprehensionBindings);
     }
   }
   private static void resolveComprehension(Expr.Comprehension comprehension, FunctionScope scope,
-      Set<String> bound) {
-    var inner = new HashSet<>(bound);  // grows clause by clause
+      Map<String, FunctionScope> comprehensionBindings) {
+    var inner = new HashMap<>(comprehensionBindings);  // grows clause by clause
     for (var clause : comprehension.clauses()) {
       resolveExpr(clause.iterable(), scope, inner);
       resolveTargetExprs(clause.target(), scope, inner);
-      collectComprehensionTargetNames(clause.target(), inner);
+      collectComprehensionTargetNames(clause.target(), scope, inner);
       for (var filter : clause.filters()) {
         resolveExpr(filter, scope, inner);
       }
     }
-    comprehension.key().ifPresent(key -> resolveExpr(key, scope, inner));
+    var comprehensionKey = comprehension.key();
+    if (comprehensionKey.isPresent()) {
+      resolveExpr(comprehensionKey.get(), scope, inner);
+    }
     resolveExpr(comprehension.element(), scope, inner);
   }
 
+  private static void collectComprehensionTargetNames(
+      Target target, FunctionScope owner, Map<String, FunctionScope> bindings) {
+    switch (target) {
+      case Target.NameTarget t -> bindings.put(t.id(), owner);
+      case Target.SequenceTarget t -> t.elements().forEach(
+          element -> collectComprehensionTargetNames(element, owner, bindings));
+      case Target.StarTarget t -> collectComprehensionTargetNames(t.target(), owner, bindings);
+      case Target.SubscriptTarget _ -> { }
+    }
+  }
+
+  /// The names bound by a comprehension target, used by the definite assignment pass, which
+  /// only needs to skip those names: their bindings are the comprehension slots, not locals.
   private static void collectComprehensionTargetNames(Target target, Set<String> names) {
     switch (target) {
       case Target.NameTarget t -> names.add(t.id());
@@ -731,111 +777,139 @@ public final class ScopeAnalyzer {
   }
 
 
-  private static void resolveExpr(Expr expr, FunctionScope scope, Set<String> bound) {
+  private static void resolveExpr(Expr expr, FunctionScope scope,
+                                  Map<String, FunctionScope> comprehensionBindings) {
     switch (expr) {
       case Expr.Name(var id, var line, var column) -> {
         // a comprehension binding shadows locals and globals, and is never a free variable
-        if (!bound.contains(id)) {
-          resolveName(id, line, column, scope);
+        var owner = comprehensionBindings.get(id);
+        if (owner != null) {
+          if (owner == scope) {
+            return;  // a comprehension variable of this scope, it is neither a local nor a free variable
+          }
+          if (hasLocalBetween(id, scope, owner)) {
+            resolveName(id, line, column, scope);  // shadowed by a local of an intervening function
+            return;
+          }
+          throw new SemanticErrorException("cannot capture comprehension variable '" + id + "'", line, column);
         }
+        resolveName(id, line, column, scope);
       }
       case Expr.Literal _, Expr.NoneLiteral _ -> { }
       case Expr.BinOp(_, var l, var r, _, _) -> {
-        resolveExpr(l, scope, bound);
-        resolveExpr(r, scope, bound);
+        resolveExpr(l, scope, comprehensionBindings);
+        resolveExpr(r, scope, comprehensionBindings);
       }
-      case Expr.UnaryOp(_, var operand, _, _) -> resolveExpr(operand, scope, bound);
-      case Expr.Not(var operand, _, _) -> resolveExpr(operand, scope, bound);
+      case Expr.UnaryOp(_, var operand, _, _) -> resolveExpr(operand, scope, comprehensionBindings);
+      case Expr.Not(var operand, _, _) -> resolveExpr(operand, scope, comprehensionBindings);
       case Expr.And(var left, var right, _, _) -> {
-        resolveExpr(left, scope, bound);
-        resolveExpr(right, scope, bound);
+        resolveExpr(left, scope, comprehensionBindings);
+        resolveExpr(right, scope, comprehensionBindings);
       }
       case Expr.Or(var left, var right, _, _) -> {
-        resolveExpr(left, scope, bound);
-        resolveExpr(right, scope, bound);
+        resolveExpr(left, scope, comprehensionBindings);
+        resolveExpr(right, scope, comprehensionBindings);
       }
-      case Expr.NamedAssignment(_, var value, _, _) -> resolveExpr(value, scope, bound);
+      case Expr.NamedAssignment(_, var value, _, _) ->
+          resolveExpr(value, scope, comprehensionBindings);
       case Expr.Lambda(var function, _, _) -> {
+        // a default expression is evaluated when the function object is created, in the
+        // environment enclosing the lambda
         for (var parameter : function.parameters()) {
           var defaultExpr = parameter.defaultExpr();
           if (defaultExpr.isPresent()) {
-            resolveExpr(defaultExpr.get(), scope, bound);  // enclosing scope
+            resolveExpr(defaultExpr.get(), scope, comprehensionBindings);  // enclosing scope
           }
         }
-        resolveStatements(function.body().stmts(), scope.inner(function));
+        // the body is evaluated later: it inherits the comprehension bindings to detect a
+        // forbidden capture, but resolves its names in the scope of the lambda itself
+        resolveStatements(function.body().stmts(), scope.inner(function), comprehensionBindings);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
-        resolveExpr(first, scope, bound);
+        resolveExpr(first, scope, comprehensionBindings);
         for (var restItem : rest) {
-          resolveExpr(restItem, scope, bound);
+          resolveExpr(restItem, scope, comprehensionBindings);
         }
       }
       case Expr.Conditional(var test, var then, var orElse, _, _) -> {
-        resolveExpr(test, scope, bound);
-        resolveExpr(then, scope, bound);
-        resolveExpr(orElse, scope, bound);
+        resolveExpr(test, scope, comprehensionBindings);
+        resolveExpr(then, scope, comprehensionBindings);
+        resolveExpr(orElse, scope, comprehensionBindings);
       }
       case Expr.Call(var func, var args, _, _) -> {
-        resolveExpr(func, scope, bound);
+        resolveExpr(func, scope, comprehensionBindings);
         for (var arg : args.positional()) {
-          resolveExpr(arg, scope, bound);
+          resolveExpr(arg, scope, comprehensionBindings);
         }
         for (var arg : args.keywords()) {
-          resolveExpr(arg.value(), scope, bound);
+          resolveExpr(arg.value(), scope, comprehensionBindings);
         }
       }
       case Expr.MethodCall(var receiver, _, var args, _, _) -> {
-        resolveExpr(receiver, scope, bound);
+        resolveExpr(receiver, scope, comprehensionBindings);
         for (var arg : args.positional()) {
-          resolveExpr(arg, scope, bound);
+          resolveExpr(arg, scope, comprehensionBindings);
         }
         for (var arg : args.keywords()) {
-          resolveExpr(arg.value(), scope, bound);
+          resolveExpr(arg.value(), scope, comprehensionBindings);
         }
       }
-      case Expr.Attribute(var receiver, _, _, _) -> resolveExpr(receiver, scope, bound);
+      case Expr.Attribute(var receiver, _, _, _) -> resolveExpr(receiver, scope, comprehensionBindings);
       case Expr.Subscript(var value, var index, _, _) -> {
-        resolveExpr(value, scope, bound);
-        resolveExpr(index, scope, bound);
+        resolveExpr(value, scope, comprehensionBindings);
+        resolveExpr(index, scope, comprehensionBindings);
       }
       case Expr.Slice(var lower, var upper, var step, _, _) -> {
-        resolveExpr(lower, scope, bound);
-        resolveExpr(upper, scope, bound);
-        resolveExpr(step, scope, bound);
+        resolveExpr(lower, scope, comprehensionBindings);
+        resolveExpr(upper, scope, comprehensionBindings);
+        resolveExpr(step, scope, comprehensionBindings);
       }
       case Expr.ListDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope, bound);
+          resolveExpr(element, scope, comprehensionBindings);
         }
       }
       case Expr.TupleDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope, bound);
+          resolveExpr(element, scope, comprehensionBindings);
         }
       }
       case Expr.SetDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope, bound);
+          resolveExpr(element, scope, comprehensionBindings);
         }
       }
       case Expr.DictDisplay(var entries, _, _) -> {
         for (var entry : entries) {
-          resolveExpr(entry.key(), scope, bound);
-          resolveExpr(entry.value(), scope, bound);
+          resolveExpr(entry.key(), scope, comprehensionBindings);
+          resolveExpr(entry.value(), scope, comprehensionBindings);
         }
       }
-      case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope, bound);
-      case Expr.Comprehension c -> resolveComprehension(c, scope, bound);
+      case Expr.JoinedString(var parts, _, _) ->
+          resolveFStringParts(parts, scope, comprehensionBindings);
+      case Expr.Comprehension c -> resolveComprehension(c, scope, comprehensionBindings);
     }
   }
 
-  private static void resolveFStringParts(List<Expr.FStringPart> parts, FunctionScope scope, Set<String> bound) {
+  private static void resolveFStringParts(List<Expr.FStringPart> parts, FunctionScope scope,
+                                          Map<String, FunctionScope> comprehensionBindings) {
     for (var part : parts) {
       if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
-        resolveExpr(expression, scope, bound);
-        resolveFStringParts(formatSpec, scope, bound);
+        resolveExpr(expression, scope, comprehensionBindings);
+        resolveFStringParts(formatSpec, scope, comprehensionBindings);
       }
     }
+  }
+
+  /// `true` if a local or a parameter named `name` is defined in `scope` or in one
+  /// of the function scopes enclosing it.
+  private static boolean hasLocalBetween(String name, FunctionScope scope, FunctionScope owner) {
+    for (var current = scope; current != owner; current = current.parent) {
+      if (current.locals.contains(name)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static void resolveName(String name, int line, int column, FunctionScope scope) {
@@ -1357,7 +1431,10 @@ public final class ScopeAnalyzer {
         checkExpr(filter, scope, state, inner);
       }
     }
-    comprehension.key().ifPresent(key -> checkExpr(key, scope, state, inner));
+    var comprehensionKey = comprehension.key();
+    if (comprehensionKey.isPresent()) {
+      checkExpr(comprehensionKey.get(), scope, state, inner);
+    }
     checkExpr(comprehension.element(), scope, state, inner);
   }
 
@@ -1372,8 +1449,7 @@ public final class ScopeAnalyzer {
     }
   }
 
-  private static void requireAssigned(
-      String name, FunctionScope scope, Set<String> assigned, int line, int column) {
+  private static void requireAssigned(String name, FunctionScope scope, Set<String> assigned, int line, int column) {
     if (scope.locals.contains(name) && !assigned.contains(name)) {
       throw new SemanticErrorException(
           "local variable '" + name + "' may be used before assignment", line, column);
