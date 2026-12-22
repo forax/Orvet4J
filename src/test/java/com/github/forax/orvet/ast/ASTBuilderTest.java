@@ -927,7 +927,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false, false);
+      return new Script(block(1, 1, stmts), false, false, false);
     }
 
     private static Expr.Name name(String id) {
@@ -1103,7 +1103,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false, false);
+          1, 1)), 1, 1), false, false, false);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1949,7 +1949,48 @@ public final class ASTBuilderTest {
 
     @Test
     public void lambdaInsideAComprehensionFlagsTheScript() {
-      assertTrue(ASTBuilder.createScript("functions = [lambda: 1 for x in xs]\n").hasLambda());
+      var script = ASTBuilder.createScript("functions = [lambda: 1 for x in xs]\n");
+      assertTrue(script.hasLambda());
+      assertTrue(script.hasLambdaInComprehension());
+    }
+
+    @Test
+    public void aModuleLevelLambdaOutsideAComprehensionDoesNotFlagTheScript() {
+      var script = ASTBuilder.createScript("f = lambda: 1\n");
+      assertTrue(script.hasLambda());
+      assertFalse(script.hasLambdaInComprehension());
+    }
+
+    @Test
+    public void aComprehensionLambdaInsideAFunctionBodyDoesNotFlagTheScript() {
+      // that lambda is resolved lazily, when the function body is compiled
+      var script = ASTBuilder.createScript("""
+          def f():
+              return [lambda: 1 for x in xs]
+          """);
+      assertFalse(script.hasLambda());
+      assertFalse(script.hasLambdaInComprehension());
+    }
+
+    @Test
+    public void aComprehensionLambdaInsideAModuleLevelLambdaBodyDoesNotFlagTheScript() {
+      // the comprehension lambda is resolved with the scope tree of the enclosing lambda
+      var script = ASTBuilder.createScript("f = lambda: [lambda: 1 for x in xs]\n");
+      assertTrue(script.hasLambda());
+      assertFalse(script.hasLambdaInComprehension());
+    }
+
+    @Test
+    public void aComprehensionLambdaInADefaultExpressionOfATopLevelFunctionFlagsTheScript() {
+      // the default expression is evaluated by the top-level statement itself
+      var script = ASTBuilder.createScript("def f(callbacks=[lambda: 1 for x in xs]): return callbacks\n");
+      assertTrue(script.hasLambdaInComprehension());
+    }
+
+    @Test
+    public void aLambdaInsideAComprehensionIterableFlagsTheScript() {
+      var script = ASTBuilder.createScript("v = [x for x in (lambda: xs)()]\n");
+      assertTrue(script.hasLambdaInComprehension());
     }
   }
 }

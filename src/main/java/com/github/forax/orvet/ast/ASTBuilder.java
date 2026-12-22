@@ -179,6 +179,7 @@ public final class ASTBuilder {
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
+  private boolean lambdaInComprehensionSeen;
 
   private record ComprehensionFrame(HashMap<String, NameContext> iterationTargets,
                                     HashSet<String> activeIterationNames) {}
@@ -209,7 +210,8 @@ public final class ASTBuilder {
     var tree = parser.file_input();
     var builder = new ASTBuilder(input);
     var body = builder.fileInput(tree);
-    return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen);
+    return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen,
+        builder.lambdaInComprehensionSeen);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -739,6 +741,9 @@ public final class ASTBuilder {
       comprehensionFrames.pop();
     }
     lambdaSeen = true;
+    if (!comprehensionFrames.isEmpty()) {
+      lambdaInComprehensionSeen = true;
+    }
     var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
         parameterList.keywordOnlyCount(),
         Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
@@ -842,11 +847,13 @@ public final class ASTBuilder {
     var savedNamedAssignment = namedAssignmentSeen;
     var savedGlobalDeclaration = globalDeclarationSeen;
     var savedLambdaSeen = lambdaSeen;
+    var savedLambdaInComprehension = lambdaInComprehensionSeen;
     inFunction = true;
     loopDepth = 0;  // a function body resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
     globalDeclarationSeen = false;  // and the global declaration seen
     lambdaSeen = false;  // and the lambda seen
+    lambdaInComprehensionSeen = false;  // and the comprehension lambda seen
     var block = body.get();
     var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, globalDeclarationSeen);
     inFunction = savedInFunction;
@@ -854,6 +861,7 @@ public final class ASTBuilder {
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
     lambdaSeen = savedLambdaSeen;
+    lambdaInComprehensionSeen = savedLambdaInComprehension;
     return functionBody;
   }
 

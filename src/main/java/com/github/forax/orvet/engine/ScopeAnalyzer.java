@@ -209,13 +209,6 @@ public final class ScopeAnalyzer {
   /// scope is the module (the functions nested in them included), resolves the statements of the
   /// module — a lambda created inside a module-level comprehension is resolved with the bindings
   /// of that comprehension — and checks the effectively-final restrictions.
-  ///
-  /// Unlike [#analyzeAll(Script)], the definite assignment (pass 4) is not run: the body of a
-  /// function is still checked and compiled lazily, when it is first needed.
-  ///
-  /// The scopes of the functions directly nested in the module are registered in
-  /// {@code context}, so the lazy compilation of their bodies uses those scopes instead of
-  /// resolving them again as unrelated top-level functions.
   public static void analyzeModule(Script script, FunctionScopeContext context) {
     Objects.requireNonNull(script);
     Objects.requireNonNull(context);

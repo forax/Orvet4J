@@ -6,12 +6,14 @@ public final class Script {
   private final Block body;
   private final boolean hasNamedAssignment;  // if `false` avoid walrus analysis later
   private final boolean hasLambda;           // if `false` avoid lambda analysis later
+  private final boolean hasLambdaInComprehension;  // if `false` avoid the module analysis later
 
-  Script(Block body, boolean hasNamedAssignment, boolean hasLambda) {
+  Script(Block body, boolean hasNamedAssignment, boolean hasLambda, boolean hasLambdaInComprehension) {
     requireNonNull(body);
     this.body = body;
     this.hasNamedAssignment = hasNamedAssignment;
     this.hasLambda = hasLambda;
+    this.hasLambdaInComprehension = hasLambdaInComprehension;
   }
 
   public Block body() {
@@ -26,12 +28,17 @@ public final class Script {
     return hasLambda;
   }
 
+  public boolean hasLambdaInComprehension() {
+    return hasLambdaInComprehension;
+  }
+
   @Override
   public String toString() {
     return "Script[" +
         "body=" + body +
         ", hasNamedAssignment=" + hasNamedAssignment +
-        ", hasLambda=" + hasLambda + ']';
+        ", hasLambda=" + hasLambda +
+        ", hasLambdaInComprehension=" + hasLambdaInComprehension + ']';
   }
 
 }

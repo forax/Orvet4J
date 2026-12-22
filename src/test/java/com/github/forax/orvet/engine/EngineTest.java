@@ -262,4 +262,35 @@ public final class EngineTest {
     assertThrows(SemanticErrorException.class,
         () -> Engine.compileTheWorld(context, script));
   }
+
+  @Test
+  public void aModuleLevelFunctionBodyIsStillCheckedLazily() {
+    // no top-level comprehension creates a lambda, so the module scope analysis is skipped:
+    // the effectively-final violation of `unused` is only reported when its body is compiled
+    Engine.run(new ModuleContext(), """
+        def unused():
+            x = 1
+            def g():
+                return x
+            x = 2
+            return g
+        """);
+  }
+
+  @Test
+  public void theModuleScopeAnalysisRunsWhenATopLevelComprehensionCreatesALambda() {
+    // the same script as above, with a lambda created by a top-level comprehension:
+    // the module scope analysis runs and reports the violation at compile time
+    assertThrows(SemanticErrorException.class,
+        () -> Engine.run(new ModuleContext(), """
+            functions = [lambda x=x: x for x in range(3)]
+
+            def unused():
+                x = 1
+                def g():
+                    return x
+                x = 2
+                return g
+            """));
+  }
 }
