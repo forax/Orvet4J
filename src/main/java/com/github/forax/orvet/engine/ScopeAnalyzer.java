@@ -446,7 +446,10 @@ public final class ScopeAnalyzer {
           scope.recordAssignment(id, inLoop);
         }
       }
-      case Target.SubscriptTarget _ -> { }
+      case Target.SubscriptTarget(var value, var index, _, _) -> {
+        collectExprBindings(value, scope, inLoop);
+        collectExprBindings(index, scope, inLoop);
+      }
       case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
           collectTargetBindings(element, scope, inLoop);
@@ -1090,12 +1093,14 @@ public final class ScopeAnalyzer {
 
         // the finalizer also runs on the exceptional path, where only the incoming state is
         // guaranteed, so only its own assignments are added to the normal state
-        if (merged != null && finallyBody.isPresent()) {
+        if (finallyBody.isPresent()) {
           var finallyResult = checkStmts(finallyBody.get().stmts(), scope, new LinkedHashSet<>(assigned), null);
           if (finallyResult.isEmpty()) {
             return Optional.empty();  // a finalizer that never completes normally
           }
-          merged.addAll(finallyResult.get());
+          if (merged != null) {
+            merged.addAll(finallyResult.get());
+          }
         }
         return merged == null ? Optional.empty() : Optional.of(merged);
       }
