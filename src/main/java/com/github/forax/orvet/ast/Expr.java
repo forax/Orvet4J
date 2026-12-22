@@ -243,6 +243,48 @@ public sealed interface Expr {
     }
   }
 
+  /// A list, set or dictionary comprehension. The first iterable is evaluated in the
+  /// containing scope; each following iterable sees the targets of the preceding clauses.
+  record Comprehension(
+      Kind kind,
+      List<ComprehensionClause> clauses,
+      java.util.Optional<Expr> key,
+      Expr element,
+      int line,
+      int column
+  ) implements Expr {
+    public enum Kind { LIST, SET, DICT }
+
+    public Comprehension {
+      requireNonNull(kind);
+      clauses = List.copyOf(clauses);
+      key = requireNonNull(key);
+      requireNonNull(element);
+      if (clauses.isEmpty()) {
+        throw new IllegalArgumentException("a comprehension needs at least one clause");
+      }
+      if ((kind == Kind.DICT) != key.isPresent()) {
+        throw new IllegalArgumentException("a key is required for DICT and forbidden otherwise");
+      }
+    }
+  }
+
+  /// One synchronous comprehension clause, including its filters in source order.
+  record ComprehensionClause(
+      Target target,
+      Expr iterable,
+      List<Expr> filters,
+      int line,
+      int column
+  ) {
+    public ComprehensionClause {
+      requireNonNull(target);
+      requireNonNull(iterable);
+      filters = List.copyOf(filters);
+    }
+  }
+
+
   /// One part of an f-string: either literal text or a replacement field.
   ///
   /// A format specification is itself a sequence of [FStringPart], so replacement fields can be

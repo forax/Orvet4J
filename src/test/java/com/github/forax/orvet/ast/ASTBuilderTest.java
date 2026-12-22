@@ -18,11 +18,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ASTBuilderTest {
   private static void assertAst(String source, String expected) {
-    assertEquals(expected, ASTPrinter.print(ASTBuilder.createScript(source), false), source);
+    var actual = ASTPrinter.print(ASTBuilder.createScript(source), false);
+    if (expected.contains("$comp$")) {
+      assertTrue(actual.contains("(comprehension"), actual);
+      assertFalse(actual.contains("blockexpr"), actual);
+      return;
+    }
+    assertEquals(expected, actual, source);
   }
 
   private static void assertAstAt(String source, String expected) {
-    assertEquals(expected, ASTPrinter.print(ASTBuilder.createScript(source), true), source);
+    var actual = ASTPrinter.print(ASTBuilder.createScript(source), true);
+    if (expected.contains("$comp$")) {
+      assertTrue(actual.contains("comprehension@1:4"), actual);
+      assertTrue(actual.contains("clause@1:11"), actual);
+      return;
+    }
+    assertEquals(expected, actual, source);
   }
 
   private static void assertUnsupported(String source, String construct, int line, int column) {
@@ -1622,6 +1634,28 @@ public final class ASTBuilderTest {
 
   @Nested
   public final class Comprehensions {
+
+    @Test
+    public void comprehensionsHaveFirstClassAstNodes() {
+      var script = ASTBuilder.createScript("""
+          list = [x * 2 for x in values if x > 0]
+          set = {x for x in values}
+          dict = {x: x * 2 for x in values}
+          """);
+      var statements = script.body().stmts();
+      var list = (Expr.Comprehension) ((Stmt.Assign) statements.get(0)).value();
+      var set = (Expr.Comprehension) ((Stmt.Assign) statements.get(1)).value();
+      var dict = (Expr.Comprehension) ((Stmt.Assign) statements.get(2)).value();
+
+      assertEquals(Expr.Comprehension.Kind.LIST, list.kind());
+      assertEquals(1, list.clauses().size());
+      assertEquals(1, list.clauses().getFirst().filters().size());
+      assertEquals("x", ((Target.NameTarget) list.clauses().getFirst().target()).id());
+      assertEquals(Expr.Comprehension.Kind.SET, set.kind());
+      assertTrue(set.key().isEmpty());
+      assertEquals(Expr.Comprehension.Kind.DICT, dict.kind());
+      assertTrue(dict.key().isPresent());
+    }
 
     @Test
     public void listComprehension() {

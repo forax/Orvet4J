@@ -193,6 +193,7 @@ final class ASTPrinter {
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());
       case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
+      case Expr.Comprehension e -> comprehension(e);
       case Expr.BlockExpr e -> node("blockexpr", l, c, list(
           e.locals().stream().collect(Collectors.joining(" ", "[", "]")),
           block(e.body()),
@@ -227,6 +228,19 @@ final class ASTPrinter {
     };
   }
 
+  private String comprehension(Expr.Comprehension e) {
+    var parts = new ArrayList<String>();
+    parts.add(e.kind().name());
+    for (var clause : e.clauses()) {
+      parts.add(node("clause", clause.line(), clause.column(), list(
+          target(clause.target()),
+          expr(clause.iterable()),
+          list(clause.filters(), this::expr))));
+    }
+    e.key().ifPresent(key -> parts.add(node("key", e.line(), e.column(), expr(key))));
+    parts.add(node("element", e.line(), e.column(), expr(e.element())));
+    return node("comprehension", e.line(), e.column(), parts);
+  }
 
   private List<String> callArguments(Expr.CallArguments args) {
     var result = new ArrayList<String>(args.positional().size() + args.keywords().size());

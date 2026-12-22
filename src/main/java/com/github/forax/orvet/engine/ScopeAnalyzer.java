@@ -5,6 +5,7 @@ import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.ast.Target;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -30,13 +31,37 @@ public final class ScopeAnalyzer {
   // FunctionScope: result of passes 1-3 for one function
   // ---------------------------------------------------------------------
 
+  /// A lexical scope participates in name lookup; it does not necessarily own a runtime
+  /// environment or support closure capture.
+  private sealed interface LexicalScope permits FunctionScope, ComprehensionScope {
+    LexicalScope parent();
+    boolean contains(String name);
+
+    default LexicalScope resolve(String name) {
+      if (contains(name)) {
+        return this;
+      }
+      var parent = parent();
+      return parent == null ? null : parent.resolve(name);
+    }
+  }
+
+  /// Comprehension bindings are visible progressively while clauses are analyzed. The set is
+  /// populated after each clause's iterable has been resolved.
+  private record ComprehensionScope(LexicalScope parent, Set<String> names) implements LexicalScope {
+    @Override
+    public boolean contains(String name) {
+      return names.contains(name);
+    }
+  }
+
   /// The result of passes 1, 2 and 3 for one function. It can only be obtained from
   /// [#resolveTopLevel(Stmt.FunctionDef)] or from [#inner(Stmt.FunctionDef)],
   /// so holding one guarantees that the resolution has been done.
   ///
   /// The module scope (only used by [#analyzeAll(Script)]) is a FunctionScope
   /// with a null function.
-  public static final class FunctionScope {
+  public static final class FunctionScope implements LexicalScope {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
     private final boolean hasNamedAssignment;
@@ -52,6 +77,7 @@ public final class ScopeAnalyzer {
     private final ArrayList<FunctionScope> children;
     // identity based, FunctionDef is a record so two identical defs are equals()
     private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> childByDef;
+    private final ArrayDeque<ComprehensionScope> comprehensionScopes;
 
     private FunctionScope(FunctionScope parent, Stmt.FunctionDef function,
                           boolean hasNamedAssignment, boolean hasLambda) {
@@ -69,7 +95,23 @@ public final class ScopeAnalyzer {
       this.loopAssigned = new LinkedHashSet<>();
       this.children = new ArrayList<>();
       this.childByDef = new IdentityHashMap<>();
+      this.comprehensionScopes = new ArrayDeque<>();
       super();
+    }
+
+    @Override
+    public FunctionScope parent() {
+      return parent;
+    }
+
+    @Override
+    public boolean contains(String name) {
+      return locals.contains(name);
+    }
+
+    private boolean isComprehensionLocal(String name) {
+      return !comprehensionScopes.isEmpty()
+          && comprehensionScopes.peek().resolve(name) instanceof ComprehensionScope;
     }
 
     private void addParam(Stmt.FunctionDef.Param param) {
@@ -553,6 +595,19 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> collectFStringParts(parts, scope, inLoop);
+      case Expr.Comprehension(var _, var clauses, var key, var element, _, _) -> {
+        var inComprehensionLoop = false;
+        for (var clause : clauses) {
+          collectExprBindings(clause.iterable(), scope, inComprehensionLoop);
+          collectBlockExprTargetExprs(clause.target(), scope, /*inLoop=*/true);
+          for (var filter : clause.filters()) {
+            collectExprBindings(filter, scope, /*inLoop=*/true);
+          }
+          inComprehensionLoop = true;
+        }
+        key.ifPresent(k -> collectExprBindings(k, scope, /*inLoop=*/true));
+        collectExprBindings(element, scope, /*inLoop=*/true);
+      }
       case Expr.BlockExpr(var body, var result, _, _, _) -> {
         collectBlockExprBindings(body.stmts(), scope, inLoop);
         collectExprBindings(result, scope, /*inLoop=*/true);
@@ -718,6 +773,37 @@ public final class ScopeAnalyzer {
       case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, scope);
     }
   }
+  private static void resolveComprehension(Expr.Comprehension comprehension, FunctionScope scope) {
+    var parent = scope.comprehensionScopes.isEmpty()
+        ? scope : scope.comprehensionScopes.peek();
+    var names = new LinkedHashSet<String>();
+    var lexicalScope = new ComprehensionScope(parent, names);
+    scope.comprehensionScopes.push(lexicalScope);
+    try {
+      for (var clause : comprehension.clauses()) {
+        resolveExpr(clause.iterable(), scope);
+        resolveTargetExprs(clause.target(), scope);
+        collectComprehensionTargetNames(clause.target(), names);
+        for (var filter : clause.filters()) {
+          resolveExpr(filter, scope);
+        }
+      }
+      comprehension.key().ifPresent(key -> resolveExpr(key, scope));
+      resolveExpr(comprehension.element(), scope);
+    } finally {
+      scope.comprehensionScopes.pop();
+    }
+  }
+
+  private static void collectComprehensionTargetNames(Target target, Set<String> names) {
+    switch (target) {
+      case Target.NameTarget t -> names.add(t.id());
+      case Target.SequenceTarget t -> t.elements().forEach(element -> collectComprehensionTargetNames(element, names));
+      case Target.StarTarget t -> collectComprehensionTargetNames(t.target(), names);
+      case Target.SubscriptTarget _ -> { }
+    }
+  }
+
 
   private static void resolveExpr(Expr expr, FunctionScope scope) {
     switch (expr) {
@@ -808,6 +894,7 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
+      case Expr.Comprehension c -> resolveComprehension(c, scope);
       case Expr.BlockExpr(var body, var result, _, _, _) -> {
         resolveStatements(body.stmts(), scope);  // the generated names resolve as non-locals
         resolveExpr(result, scope);
@@ -825,6 +912,9 @@ public final class ScopeAnalyzer {
   }
 
   private static void resolveName(String name, int line, int column, FunctionScope scope) {
+    // A comprehension binding shadows function locals and globals, but is not a function local
+    // and must not become a free variable.
+    if (scope.isComprehensionLocal(name)) return;
     // a name declared global resolves as a module global: it is never a local and never
     // captured from an enclosing function, even if one has a local with the same spelling
     if (scope.globals.contains(name)) {
@@ -1204,7 +1294,7 @@ public final class ScopeAnalyzer {
   private static void checkExpr(Expr expr, FunctionScope scope, Set<String> assigned) {
     switch (expr) {
       case Expr.Name(var id, var line, var column) -> {
-        if (scope.locals.contains(id) && !assigned.contains(id)) {
+        if (!scope.isComprehensionLocal(id) && scope.locals.contains(id) && !assigned.contains(id)) {
           throw new SemanticErrorException(
               "local variable '" + id + "' may be used before assignment", line, column);
         }
@@ -1310,6 +1400,7 @@ public final class ScopeAnalyzer {
         }
       }
       case Expr.JoinedString(var parts, _, _) -> checkFStringParts(parts, scope, assigned);
+      case Expr.Comprehension c -> checkComprehension(c, scope, assigned);
       case Expr.BlockExpr(var body, var result, var locals, _, _) -> {
         // the post-state of the loop body is the entry state intersected with the break
         // states, so a walrus assigned by the comprehension is not definite afterwards,
@@ -1324,6 +1415,31 @@ public final class ScopeAnalyzer {
       }
     }
   }
+  /// The comprehension body executes zero or more times. Keep body assignments visible within
+  /// later clauses and the element, but do not make them definite after the comprehension.
+  private static void checkComprehension(
+      Expr.Comprehension comprehension, FunctionScope scope, Set<String> assigned) {
+    var state = new LinkedHashSet<>(assigned);
+    var parent = scope.comprehensionScopes.isEmpty()
+        ? scope : scope.comprehensionScopes.peek();
+    var names = new LinkedHashSet<String>();
+    scope.comprehensionScopes.push(new ComprehensionScope(parent, names));
+    try {
+      for (var clause : comprehension.clauses()) {
+        checkExpr(clause.iterable(), scope, state);
+        checkTargetExprs(clause.target(), scope, state);
+        collectComprehensionTargetNames(clause.target(), names);
+        for (var filter : clause.filters()) {
+          checkExpr(filter, scope, state);
+        }
+      }
+      comprehension.key().ifPresent(key -> checkExpr(key, scope, state));
+      checkExpr(comprehension.element(), scope, state);
+    } finally {
+      scope.comprehensionScopes.pop();
+    }
+  }
+
 
   private static void checkFStringParts(List<Expr.FStringPart> parts, FunctionScope scope, Set<String> assigned) {
     for (var part : parts) {

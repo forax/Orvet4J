@@ -31,9 +31,11 @@ import org.objectweb.asm.Type;
 
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -359,6 +361,8 @@ public final class BytecodeGenerator {
     private final Set<String> frees;
     private final Set<String> globals;
     private final HashMap<String, Integer> slots;
+    /// Comprehension locals shadow function locals but never enter FunctionScope.locals.
+    private final ArrayDeque<Map<String, Integer>> comprehensionSlots;
     private int nextSlot;
     private int selfSlot = -1;
     private Label breakTarget;
@@ -383,6 +387,7 @@ public final class BytecodeGenerator {
       this.frees = frees;
       this.globals = globals;
       this.slots = new HashMap<>();
+      this.comprehensionSlots = new ArrayDeque<>();
       this.finalizers = new ArrayList<>();
       this.openFinallyStmts = new ArrayList<>();
       super();
@@ -428,6 +433,11 @@ public final class BytecodeGenerator {
     }
 
     private void loadName(String name) {
+      var comprehensionSlot = comprehensionSlot(name);
+      if (comprehensionSlot != null) {
+        mv.visitVarInsn(ALOAD, comprehensionSlot);
+        return;
+      }
       var slot = slots.get(name);
       if (slot != null) {
         mv.visitVarInsn(ALOAD, slot);
@@ -442,6 +452,15 @@ public final class BytecodeGenerator {
 
     /// Stores the value on top of the stack.
     private void storeName(String name) {
+      var comprehensionSlot = comprehensionSlot(name);
+      if (comprehensionSlot != null) {
+        mv.visitVarInsn(ASTORE, comprehensionSlot);
+        return;
+      }
+      storeEnclosingName(name);
+    }
+
+    private void storeEnclosingName(String name) {
       var slot = slots.get(name);
       if (slot != null) {
         mv.visitVarInsn(ASTORE, slot);
@@ -453,6 +472,17 @@ public final class BytecodeGenerator {
       }
       throw new AssertionError("'" + name + "' is not a local of '" + function.name() + "'");
     }
+
+    private Integer comprehensionSlot(String name) {
+      for (var scope : comprehensionSlots) {
+        var slot = scope.get(name);
+        if (slot != null) {
+          return slot;
+        }
+      }
+      return null;
+    }
+
 
     private void storeTarget(Target target) {
       switch (target) {
@@ -979,6 +1009,96 @@ public final class BytecodeGenerator {
       mv.visitLabel(end);
     }
 
+    private void comprehension(Expr.Comprehension comprehension) {
+      line(comprehension.line());
+      var accumulator = allocate();
+      switch (comprehension.kind()) {
+        case LIST -> mv.visitMethodInsn(INVOKESTATIC, LIST, "newList", "()L" + PY_LIST + ";", false);
+        case SET -> mv.visitMethodInsn(INVOKESTATIC, SET, "newSet", "()L" + PY_SET + ";", false);
+        case DICT -> mv.visitMethodInsn(INVOKESTATIC, DICT, "newDict", "()L" + PY_DICT + ";", false);
+      }
+      mv.visitVarInsn(ASTORE, accumulator);
+
+      var locals = new HashMap<String, Integer>();
+      comprehensionSlots.push(locals);
+      try {
+        comprehensionClause(comprehension, 0, accumulator, locals);
+      } finally {
+        comprehensionSlots.pop();
+      }
+      mv.visitVarInsn(ALOAD, accumulator);
+    }
+
+    private void comprehensionClause(
+        Expr.Comprehension comprehension, int clauseIndex, int accumulator,
+        Map<String, Integer> locals) {
+      if (clauseIndex == comprehension.clauses().size()) {
+        collectComprehensionElement(comprehension, accumulator);
+        return;
+      }
+
+      var clause = comprehension.clauses().get(clauseIndex);
+      // The iterable is emitted before this clause's target names are installed. For later
+      // clauses, mappings from earlier clauses are already active.
+      expr(clause.iterable());
+      intrinsic(ITERATION, "$iterator$", UNARY);
+      var iterator = allocate();
+      mv.visitVarInsn(ASTORE, iterator);
+
+      declareComprehensionTarget(clause.target(), locals);
+      var top = new Label();
+      var exhausted = new Label();
+      var next = new Label();
+      mv.visitLabel(top);
+      mv.visitVarInsn(ALOAD, iterator);
+      intrinsic(ITERATION, "$next$", UNARY);
+      mv.visitInsn(DUP);
+      mv.visitJumpInsn(IFNULL, exhausted);
+      storeTarget(clause.target());
+
+      for (var filter : clause.filters()) {
+        branch(filter, next, false);
+      }
+      comprehensionClause(comprehension, clauseIndex + 1, accumulator, locals);
+      mv.visitLabel(next);
+      mv.visitJumpInsn(GOTO, top);
+      mv.visitLabel(exhausted);
+      mv.visitInsn(POP);
+    }
+
+    private void declareComprehensionTarget(Target target, Map<String, Integer> locals) {
+      switch (target) {
+        case Target.NameTarget t -> locals.put(t.id(), allocate());
+        case Target.SequenceTarget t -> t.elements().forEach(element -> declareComprehensionTarget(element, locals));
+        case Target.StarTarget t -> declareComprehensionTarget(t.target(), locals);
+        case Target.SubscriptTarget _ -> { }
+      }
+    }
+
+    private void collectComprehensionElement(Expr.Comprehension comprehension, int accumulator) {
+      mv.visitVarInsn(ALOAD, accumulator);
+      switch (comprehension.kind()) {
+        case LIST -> {
+          mv.visitTypeInsn(CHECKCAST, PY_LIST);
+          expr(comprehension.element());
+          mv.visitMethodInsn(INVOKESTATIC, LIST, "$append$", "(L" + PY_LIST + ";" + O + ")V", false);
+        }
+        case SET -> {
+          mv.visitTypeInsn(CHECKCAST, PY_SET);
+          expr(comprehension.element());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_SET, "add", "(" + O + ")Z", false);
+          mv.visitInsn(POP);
+        }
+        case DICT -> {
+          mv.visitTypeInsn(CHECKCAST, PY_DICT);
+          expr(comprehension.key().orElseThrow());
+          expr(comprehension.element());
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_DICT, "put", "(" + O + O + ")" + O, false);
+          mv.visitInsn(POP);
+        }
+      }
+    }
+
     /// Adds one element to the accumulator of the enclosing block expression, with the same
     /// runtime calls the displays use; the accumulator stays on the operand stack while the
     /// element is evaluated, and for a dictionary the key is evaluated before the value.
@@ -1188,7 +1308,7 @@ public final class BytecodeGenerator {
         case Expr.NamedAssignment a -> {
           expr(a.value());
           mv.visitInsn(DUP);
-          storeName(a.name());
+          storeEnclosingName(a.name());
         }
         case Expr.Lambda l -> functionValue(l.function());
         case Expr.Compare c -> compareValue(c);
@@ -1233,6 +1353,7 @@ public final class BytecodeGenerator {
         case Expr.SetDisplay d -> setDisplay(d);
         case Expr.DictDisplay d -> dictDisplay(d);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
+        case Expr.Comprehension c -> comprehension(c);
         case Expr.BlockExpr b -> {
           // real JVM local slots, also at module level where slots is otherwise empty, so
           // the generated names are neither module globals nor pre-declared function locals

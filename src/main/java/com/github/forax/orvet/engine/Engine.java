@@ -237,6 +237,7 @@ public final class Engine {
       }
       case Expr.JoinedString(var parts, _, _) -> compileModuleFStringParts(scopeContext, parts);
       case Expr.BlockExpr _ -> { }  // a comprehension, lambdas inside are rejected by the AST builder
+      case Expr.Comprehension _ -> { /*FIXME*/ }
     }
   }
 

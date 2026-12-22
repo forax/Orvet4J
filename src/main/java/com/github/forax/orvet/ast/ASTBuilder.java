@@ -180,17 +180,14 @@ public final class ASTBuilder {
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
 
-  private record ComprehensionFrame(HashMap<String, String> renameMap, HashMap<String, NameContext> iterationTargets) {}
+  private record ComprehensionFrame(HashMap<String, NameContext> iterationTargets,
+                                    HashSet<String> activeIterationNames) {}
 
   /// The frames of the comprehensions currently being built, innermost first.
   private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
 
   /// Greater than 0 while a comprehension iterable is parsed.
   private int comprehensionIterableDepth;
-
-  /// Counter incremented for every generated name, so the generated names
-  /// of two comprehensions never collide (`$` can not appear in a Python identifier).
-  private int comprehensionCounter;
 
   private ASTBuilder(CharStream input) {
     this.input = input;
@@ -544,7 +541,7 @@ public final class ASTBuilder {
 
   private Target starAtom(Star_atomContext ctx) {
     if (ctx.getChild(0) instanceof NameContext n) {
-      return new Target.NameTarget(rename(identifier(n)), line(n), column(n));
+      return new Target.NameTarget(identifier(n), line(n), column(n));
     }
     // '(' target_with_star_atom ')'  or  '(' star_targets_tuple_seq? ')'  or  '[' star_targets_list_seq? ']'
     if (ctx.getChild(1) instanceof Target_with_star_atomContext inner) {
@@ -590,21 +587,10 @@ public final class ASTBuilder {
 
   private record CompFilterStep(Expr test, int line, int column) implements CompStep {}
 
-  /// The generated name `name` maps to in the comprehensions currently being built,
-  private String rename(String name) {
-    for (var frame : comprehensionFrames) {
-      var renamed = frame.renameMap().get(name);
-      if (renamed != null) {
-        return renamed;
-      }
-    }
-    return name;
-  }
-
   /// `true` if `name` is the source name of an iteration variable of a comprehension being built.
   private boolean isIterationVariable(String name) {
     for (var frame : comprehensionFrames) {
-      if (frame.renameMap().containsKey(name)) {
+      if (frame.activeIterationNames().contains(name)) {
         return true;
       }
     }
@@ -625,17 +611,10 @@ public final class ASTBuilder {
     }
   }
 
-  /// Desugars a list, set or dictionary comprehension into an [Expr.BlockExpr] that builds
-  /// the accumulator with ordinary [Stmt.For]/[Stmt.If]/[Stmt.Collect] statements.
-  private Expr comprehension(Stmt.Collect.Kind kind, ParserRuleContext ctx, ParseTree element) {
-    var n = comprehensionCounter++;
-    var acc = "$comp$" + n + "$acc";
-    var locals = new ArrayList<String>();
-    locals.add(acc);
-
+  /// Builds a source-level comprehension node.
+  private Expr comprehension(Expr.Comprehension.Kind kind, ParserRuleContext ctx, ParseTree element) {
     var clauses = all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class);
-    // collect the target of each iteration variable upfront,
-    // so a walrus target can be matched against a clause
+    // Collect every target up front to find if there is a walrus
     var iterationTargets = new HashMap<String, NameContext>();
     for (var clause : clauses) {
       var targets = new ArrayList<NameContext>();
@@ -645,11 +624,10 @@ public final class ASTBuilder {
       }
     }
 
-    var renameMap = new HashMap<String, String>();
-    var frame = new ComprehensionFrame(renameMap, iterationTargets);
+    var frame = new ComprehensionFrame(iterationTargets, new HashSet<>());
     comprehensionFrames.push(frame);
     try {
-      var steps = new ArrayList<CompStep>();
+      var resultClauses = new ArrayList<Expr.ComprehensionClause>(clauses.size());
       for (var clause : clauses) {
         if (has(clause, "async")) {
           throw unsupported("async comprehension", clause);
@@ -662,27 +640,24 @@ public final class ASTBuilder {
         } finally {
           comprehensionIterableDepth--;
         }
-        // map every source name of this clause to a fresh generated name, overriding any
-        // earlier mapping, so `[... for x in xs for x in x]` needs no special case
-        var targets = new ArrayList<NameContext>();
-        collectTargetNames(one(clause, Star_targetsContext.class), targets);
-        for (var target : targets) {
-          var name = identifier(target);
-          var generated = "$comp$" + n + "$" + name;
-          renameMap.put(name, generated);
-          locals.add(generated);
+        var targetNames = new ArrayList<NameContext>();
+        collectTargetNames(one(clause, Star_targetsContext.class), targetNames);
+        for (var targetName : targetNames) {
+          frame.activeIterationNames().add(identifier(targetName));
         }
+        var filters = new ArrayList<Expr>();
         var target = starTargets(one(clause, Star_targetsContext.class));
-        steps.add(new CompForStep(target, iterable, line(clause), column(clause)));
         for (var i = 1; i < disjunctions.size(); i++) {
           var filter = disjunctions.get(i);
-          steps.add(new CompFilterStep(disjunction(filter), line(filter), column(filter)));
+          filters.add(disjunction(filter));
         }
+        resultClauses.add(new Expr.ComprehensionClause(
+            target, iterable, filters, line(clause), column(clause)));
       }
 
       Expr key;
       Expr value;
-      if (kind == Stmt.Collect.Kind.DICT) {
+      if (kind == Expr.Comprehension.Kind.DICT) {
         var expressions = all((KvpairContext) element, ExpressionContext.class);
         key = expression(expressions.get(0));  // the key is evaluated before the value
         value = expression(expressions.get(1));
@@ -691,37 +666,8 @@ public final class ASTBuilder {
         value = namedExpression((Named_expressionContext) element);
       }
 
-      // fold the steps from the inside out, starting from the collection of the element:
-      // one `if` per filter (innermost filter last, multiple filters are nested and not an
-      // `and`), then the clause's `for`, so the outermost `for` is the first one in the source
-      var current = (Stmt) new Stmt.Collect(kind, acc, Optional.ofNullable(key), value,
-          line(element), column(element));
-      for (var i = steps.size() - 1; i >= 0; i--) {
-        current = switch (steps.get(i)) {
-          case CompForStep(var target, var iterable, var line, var column) -> new Stmt.For(
-              target, iterable, new Block(List.of(current), line, column),
-              new Block(List.of(), line, column), line, column);
-          case CompFilterStep(var test, var line, var column) -> new Stmt.If(
-              test, new Block(List.of(current), line, column),
-              new Block(List.of(), line, column), line, column);
-        };
-      }
-
-      var emptyDisplay = switch (kind) {
-        case LIST -> new Expr.ListDisplay(List.of(), line(ctx), column(ctx));
-        case SET -> new Expr.SetDisplay(List.of(), line(ctx), column(ctx));
-        case DICT -> new Expr.DictDisplay(List.of(), line(ctx), column(ctx));
-      };
-      return new Expr.BlockExpr(
-          new Block(
-              List.of(
-                  new Stmt.Assign(
-                      List.of(new Target.NameTarget(acc, line(ctx), column(ctx))),
-                      emptyDisplay, line(ctx), column(ctx)),
-                  current),
-              line(ctx), column(ctx)),
-          new Expr.Name(acc, line(ctx), column(ctx)),
-          List.copyOf(locals), line(ctx), column(ctx));
+      return new Expr.Comprehension(kind, resultClauses, Optional.ofNullable(key),
+          value, line(ctx), column(ctx));
     } finally {
       comprehensionFrames.pop();
     }
@@ -1496,17 +1442,17 @@ public final class ASTBuilder {
 
   private Expr atom(AtomContext ctx) {
     return switch (ctx.getChild(0)) {
-      case NameContext n -> new Expr.Name(rename(identifier(n)), line(ctx), column(ctx));
+      case NameContext n -> new Expr.Name(identifier(n), line(ctx), column(ctx));
       case StringsContext s -> strings(s);
       case TupleContext t -> new Expr.TupleDisplay(starNamedExpressions(t), line(t), column(t));
       case GroupContext g -> group(g);
       case GenexpContext g -> throw unsupported("generator expression", g);
       case ListContext l -> new Expr.ListDisplay(starNamedExpressions(l), line(l), column(l));
-      case ListcompContext c -> comprehension(Stmt.Collect.Kind.LIST, c, one(c, Named_expressionContext.class));
+      case ListcompContext c -> comprehension(Expr.Comprehension.Kind.LIST, c, one(c, Named_expressionContext.class));
       case DictContext d -> dictDisplay(d);
       case SetContext s -> new Expr.SetDisplay(starNamedExpressions(s), line(s), column(s));
-      case DictcompContext c -> comprehension(Stmt.Collect.Kind.DICT, c, one(c, KvpairContext.class));
-      case SetcompContext c -> comprehension(Stmt.Collect.Kind.SET, c, one(c, Named_expressionContext.class));
+      case DictcompContext c -> comprehension(Expr.Comprehension.Kind.DICT, c, one(c, KvpairContext.class));
+      case SetcompContext c -> comprehension(Expr.Comprehension.Kind.SET, c, one(c, Named_expressionContext.class));
       case TerminalNode t -> switch (t.getText()) {
         case "True" -> new Expr.Literal(Boolean.TRUE, line(t), column(t));
         case "False" -> new Expr.Literal(Boolean.FALSE, line(t), column(t));
