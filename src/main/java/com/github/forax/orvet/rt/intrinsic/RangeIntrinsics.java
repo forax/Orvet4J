@@ -141,6 +141,18 @@ public final class RangeIntrinsics {
     }
   }
 
+  /// The range that `reversed()` iterates: the same elements in reverse order.
+  public static PyRange reversedRange(PyRange range) {   // FIXME
+    var start = bigStart(range);
+    var step = bigStep(range);
+    var length = bigLength(range);
+    if (length.signum() == 0) {
+      return PyRange.of(start, start, step.negate());  // empty stays empty
+    }
+    var last = start.add(length.subtract(BigInteger.ONE).multiply(step));
+    return PyRange.of(last, start.subtract(step), step.negate());
+  }
+
   /// Equality compares the sequences, not the arguments: range(0) == range(1, 1), range(0, 3, 5) == range(0, 1).
   public static boolean sameSequence(PyRange left, PyRange right) {
     if (left == right) {

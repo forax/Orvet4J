@@ -130,6 +130,7 @@ public final class BytecodeGenerator {
       "OverflowError",
       "RecursionError",
       "RuntimeError",
+      "StopIteration",
       "SyntaxError",
       "SystemExit",
       "TypeError",

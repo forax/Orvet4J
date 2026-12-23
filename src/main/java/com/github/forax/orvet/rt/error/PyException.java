@@ -5,7 +5,8 @@ import java.io.Serial;
 /// Runtime representation of the Python Exception exception.
 public sealed class PyException extends PyBaseException
     permits PyArithmeticError, PyAssertionError, PyAttributeError, PyEOFError, PyImportError,
-            PyLookupError, PyMemoryError, PyNameError, PyRuntimeError, PySyntaxError, PyTypeError, PyValueError {
+            PyLookupError, PyMemoryError, PyNameError, PyRuntimeError, PyStopIteration, PySyntaxError,
+            PyTypeError, PyValueError {
   @Serial
   private static final long serialVersionUID = 1L;
 

@@ -5,6 +5,7 @@ import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
@@ -80,7 +81,8 @@ public final class IntrinsicSupport {
         || v instanceof String || v instanceof PyNone || v instanceof PyEllipsis
         || v instanceof PyTuple || v instanceof PyList<?>
         || v instanceof PyDict<?, ?> || v instanceof PyDictView || v instanceof PySet<?>
-        || v instanceof PyFunction || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
+        || v instanceof PyFunction || v instanceof PyIterator || v instanceof PyRange
+        || v instanceof PySlice || v instanceof PyType
         || v instanceof PyForeignObject;
   }
 

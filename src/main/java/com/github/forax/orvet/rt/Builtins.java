@@ -19,6 +19,7 @@ import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyRecursionError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PySyntaxError;
 import com.github.forax.orvet.rt.error.PySystemExit;
 import com.github.forax.orvet.rt.error.PyTypeError;
@@ -119,6 +120,7 @@ final class Builtins {
           "OverflowError",
           "RecursionError",
           "RuntimeError",
+          "StopIteration",
           "SyntaxError",
           "SystemExit",
           "TypeError",
@@ -156,18 +158,18 @@ final class Builtins {
           fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
           variadic("iter"),
           variadic("sorted"),
+          fixedWithDefaults("enumerate", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
+          fixed("filter", CLINIC_FIXED, "function", "iterable"),
+          fixedWithDefaults("map", PyFunction.VARARGS, 1, 1, EMPTY, "function"),
+          fixedWithDefaults("next", CLINIC_FIXED, 2, 2, new Object[] { MISSING }, "iterator", "default"),
+          fixed("reversed", CLINIC_FIXED, "sequence"),
+          variadicAndKeywordRest("zip"),
 
           // -- Not yet implemented --
 
-          // Asynchronous and iterator-related
+          // Asynchronous iterator
           variadic("aiter"),
           variadic("anext"),
-          variadic("enumerate"),
-          variadic("filter"),
-          variadic("map"),
-          variadic("next"),
-          variadic("reversed"),
-          variadic("zip"),
 
           // Types
           variadic("bytearray"),
@@ -374,6 +376,8 @@ final class Builtins {
   public static Object _RecursionError_(Object message) { return new PyRecursionError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _RuntimeError_(Object message) { return new PyRuntimeError(StringIntrinsics.$str$(message)); }
+  @SuppressWarnings("unused")
+  public static Object _StopIteration_(Object message) { return new PyStopIteration(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
   public static Object _SyntaxError_(Object message) { return new PySyntaxError(StringIntrinsics.$str$(message)); }
   @SuppressWarnings("unused")
@@ -746,6 +750,70 @@ final class Builtins {
       arrayList.add(item);
     }
     return TupleIntrinsics.fromArray(arrayList.toArray());
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _enumerate_(Object iterable, Object start) {
+    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);
+    return new PyIterator.EnumerateIterator(iterator, normalizeInt(asIndex(start)));
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _filter_(Object function, Object iterable) {
+    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);
+    return new PyIterator.FilterIterator(iterator, function);
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _map_(Object function, Object[] rest) {
+    if (rest.length == 0) {
+      throw new PyTypeError("map() must have at least two arguments.");
+    }
+    var iterators = new PyIterator[rest.length];
+    for (var i = 0; i < rest.length; i++) {
+      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(rest[i]);
+    }
+    return new PyIterator.MapIterator(function, iterators);
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _next_(Object iterator, Object defaultValue) {
+    var value = IteratorIntrinsics.$next$(iterator);
+    if (value != null) {
+      return value;
+    }
+    if (defaultValue == CodeInitialization.MISSING) {
+      throw new PyStopIteration();
+    }
+    return defaultValue;
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _reversed_(Object sequence) {
+    return IteratorIntrinsics.$reversedIterator$(sequence);
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _zip_(Object[] args, PyDict<Object, Object> kwargs) {
+    var strict = false;
+    for (var i = 0; i < kwargs.entryCount(); i++) {
+      if (!kwargs.isLive(i)) {
+        continue;
+      }
+      var keyAt = kwargs.keyAt(i);
+      if (!(keyAt instanceof String key)) {
+        throw new PyTypeError("'" + StringIntrinsics.$str$(keyAt) + "' is an invalid keyword argument for zip()");
+      }
+      switch (key) {
+        case "strict" -> strict = TruthinessIntrinsics.$truthy$(kwargs.valueAt(i));
+        default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for zip()");
+      }
+    }
+    var iterators = new PyIterator[args.length];
+    for (var i = 0; i < args.length; i++) {
+      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(args[i]);
+    }
+    return new PyIterator.ZipIterator(iterators, strict);
   }
 
   @SuppressWarnings("unused")

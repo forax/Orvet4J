@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -36,7 +37,7 @@ public final class TruthinessIntrinsics {
       case PyDictView view -> { return !view.isEmpty(); }
       case PySet<?> set -> { return set.size() != 0; }
       case PyRange range -> { return !RangeIntrinsics.$isEmpty$(range); }
-      case PySlice _, PyEllipsis _, PyFunction _, PyType _ -> { return true; }
+      case PySlice _, PyEllipsis _, PyFunction _, PyType _, PyIterator _ -> { return true; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.truthy(foreign, foreign); }
       default -> throw unconvertible(value);
     }

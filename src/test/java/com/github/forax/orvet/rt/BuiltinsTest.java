@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -1801,6 +1802,283 @@ public final class BuiltinsTest {
     public void builtinFunctionsCanNotBeCreated() {
       assertCannotCreate("builtin_function_or_method", "type(len)()");
       assertCannotCreate("builtin_function_or_method", "type(len)(len)");
+    }
+  }
+
+
+  @Nested
+  public final class Iterators {
+
+    @Test
+    public void enumerateEmitsPairsStartingFromZeroByDefault() throws IOException {
+      assertEquals("[(0, 'a'), (1, 'b'), (2, 'c')]",
+          reprOf("list(enumerate(['a', 'b', 'c']))"));
+    }
+
+    @Test
+    public void enumerateAcceptsAStartValue() throws IOException {
+      assertEquals("[(5, 'a'), (6, 'b')]", reprOf("list(enumerate(['a', 'b'], 5))"));
+      assertEquals("[(5, 'a'), (6, 'b')]", reprOf("list(enumerate(['a', 'b'], start=5))"));
+      assertEquals("[(-2, 'a'), (-1, 'b')]", reprOf("list(enumerate(['a', 'b'], -2))"));
+    }
+
+    @Test
+    public void enumerateHandlesAnEmptyInputAndALargeStart() throws IOException {
+      assertEquals("[]", reprOf("list(enumerate([]))"));
+      assertEquals("(100000000000000000000, 'x')", reprOf("next(enumerate(['x'], 10**20))"));
+    }
+
+    @Test
+    public void enumerateWorksInAForLoop() throws IOException {
+      assertEquals("0 one\n1 two\n", runCaptureOutput("""
+          for i, name in enumerate(['one', 'two']):
+              print(i, name)
+          """));
+    }
+
+    @Test
+    public void filterWithNoneKeepsTheTruthyValues() throws IOException {
+      assertEquals("[1, 'x']", reprOf("list(filter(None, [0, 1, '', 'x', None]))"));
+    }
+
+    @Test
+    public void filterKeepsTheValuesThePredicateIsTruthyAbout() throws IOException {
+      assertEquals("[2, 4]\n", runCaptureOutput("""
+          def is_even(x):
+              return x % 2 == 0
+          print(list(filter(is_even, [1, 2, 3, 4])))
+          """));
+    }
+
+    @Test
+    public void filterHandlesAnEmptyOrAllFilteredInput() throws IOException {
+      assertEquals("[]", reprOf("list(filter(None, []))"));
+      assertEquals("[]\n", runCaptureOutput("""
+          def always_false(x):
+              return False
+          print(list(filter(always_false, [1, 2])))
+          """));
+    }
+
+    @Test
+    public void mapAppliesTheFunctionToEachElement() throws IOException {
+      assertEquals("[2, 4, 6]\n", runCaptureOutput("""
+          def double(x):
+              return x * 2
+          print(list(map(double, [1, 2, 3])))
+          """));
+    }
+
+    @Test
+    public void mapAcceptsSeveralIterablesAndStopsAtTheShortest() throws IOException {
+      assertEquals("[11, 22, 33]\n", runCaptureOutput("""
+          def add(a, b):
+              return a + b
+          print(list(map(add, [1, 2, 3, 4], [10, 20, 30])))
+          """));
+      assertEquals("[]\n", runCaptureOutput("""
+          def add(a, b):
+              return a + b
+          print(list(map(add, [], [])))
+          """));
+    }
+
+    @Test
+    public void mapRequiresAtLeastOneIterable() {
+      assertRaises(PyTypeError.class, "map(len)");
+      assertRaises(PyTypeError.class, "map()");
+    }
+
+    @Test
+    public void nextReturnsValuesUntilExhaustion() throws IOException {
+      assertEquals("1\n2\n", runCaptureOutput("""
+          it = iter([1, 2])
+          print(next(it))
+          print(next(it))
+          """));
+    }
+
+    @Test
+    public void nextReturnsTheDefaultOnExhaustion() throws IOException {
+      assertEquals("done\n", runCaptureOutput("""
+          it = iter([])
+          print(next(it, 'done'))
+          """));
+      assertEquals("1", reprOf("next(iter([1]), 'default')"));
+    }
+
+    @Test
+    public void nextRaisesStopIterationWithoutADefault() {
+      assertRaises(PyStopIteration.class, "next(iter([]))");
+      assertRaises(PyStopIteration.class, """
+          it = iter([1])
+          next(it)
+          next(it)
+          """);
+    }
+
+    @Test
+    public void stopIterationCanBeCaughtInPython() throws IOException {
+      assertEquals("exhausted\n", runCaptureOutput("""
+          it = iter([1])
+          next(it)
+          try:
+              next(it)
+          except StopIteration:
+              print('exhausted')
+          """));
+    }
+
+    @Test
+    public void nextDoesNotConfusePythonNoneWithExhaustion() throws IOException {
+      assertEquals("None\ndone\n", runCaptureOutput("""
+          it = iter([None])
+          print(next(it, 'done'))
+          print(next(it, 'done'))
+          """));
+    }
+
+    @Test
+    public void iterOfAnIteratorIsTheSameObject() throws IOException {
+      assertEquals("True\n", runCaptureOutput("""
+          it = iter([1])
+          print(it is iter(it))
+          """));
+    }
+
+    @Test
+    public void iteratorNextMethodRaisesStopIteration() throws IOException {
+      assertEquals("exhausted\n", runCaptureOutput("""
+          it = iter([])
+          try:
+              it.__next__()
+          except StopIteration:
+              print('exhausted')
+          """));
+    }
+
+    @Test
+    public void iteratorIsAlwaysTruthy() throws IOException {
+      assertEquals("True", reprOf("bool(iter([]))"));
+      assertEquals("True", reprOf("bool(iter([1]))"));
+    }
+
+    @Test
+    public void reversedReversesSequences() throws IOException {
+      assertEquals("[3, 2, 1]", reprOf("list(reversed([1, 2, 3]))"));
+      assertEquals("(3, 2, 1)", reprOf("tuple(reversed((1, 2, 3)))"));
+      assertEquals("['c', 'b', 'a']", reprOf("list(reversed('abc'))"));
+      assertEquals("[2, 1, 0]", reprOf("list(reversed(range(3)))"));
+      assertEquals("[10, 7, 4, 1]", reprOf("list(reversed(range(1, 11, 3)))"));
+      assertEquals("[]", reprOf("list(reversed(range(0)))"));
+    }
+
+    @Test
+    public void reversedReversesDictionariesAndTheirViews() throws IOException {
+      assertEquals("['b', 'a']\n", runCaptureOutput("""
+          d = {'a': 1, 'b': 2}
+          print(list(reversed(d)))
+          """));
+      assertEquals("['b', 'a']\n", runCaptureOutput("""
+          d = {'a': 1, 'b': 2}
+          print(list(reversed(d.keys())))
+          """));
+      assertEquals("[2, 1]\n", runCaptureOutput("""
+          d = {'a': 1, 'b': 2}
+          print(list(reversed(d.values())))
+          """));
+      assertEquals("[('b', 2), ('a', 1)]\n", runCaptureOutput("""
+          d = {'a': 1, 'b': 2}
+          print(list(reversed(d.items())))
+          """));
+    }
+
+    @Test
+    public void reversedRejectsSetsAndNonSequences() {
+      assertRaises(PyTypeError.class, "reversed({1, 2})");
+      assertRaises(PyTypeError.class, "reversed(frozenset([1]))");
+      assertRaises(PyTypeError.class, "reversed(42)");
+      assertRaises(PyTypeError.class, "reversed(None)");
+    }
+
+    @Test
+    public void reversedStringIteratesCodePointsBackward() throws IOException {
+      // a supplementary code point (here an emoji) stays one element
+      assertEquals("['\uD83D\uDE00', 'a']", reprOf("list(reversed('a' + chr(0x1F600)))"));
+    }
+
+    @Test
+    public void zipCombinesIterablesIntoTuples() throws IOException {
+      assertEquals("[(1, 'a'), (2, 'b')]", reprOf("list(zip([1, 2], 'ab'))"));
+      assertEquals("[(1,)]", reprOf("list(zip([1]))"));
+      assertEquals("[]", reprOf("list(zip())"));
+      assertEquals("[]", reprOf("list(zip([], [1]))"));
+      assertEquals("[(1, 'x')]", reprOf("list(zip([1, 2, 3], ['x']))"));
+    }
+
+    @Test
+    public void zipStopsAtTheShortestIterableWithoutStrict() throws IOException {
+      assertEquals("[(1, 'a')]", reprOf("list(zip([1, 2, 3], ['a'], strict=False))"));
+    }
+
+    @Test
+    public void zipInStrictModeStopsCleanlyOnEqualLengths() throws IOException {
+      assertEquals("[(1, 'a'), (2, 'b')]", reprOf("list(zip([1, 2], 'ab', strict=True))"));
+    }
+
+    @Test
+    public void zipInStrictModeReportsAShorterLaterArgument() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(zip([1, 2, 3], ['a', 'b'], strict=True))"));
+      assertEquals("zip() argument 2 is shorter than argument 1", exception.getMessage());
+    }
+
+    @Test
+    public void zipInStrictModeReportsALongerLaterArgument() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(zip([1], ['a', 'b'], strict=True))"));
+      assertEquals("zip() argument 2 is longer than argument 1", exception.getMessage());
+    }
+
+    @Test
+    public void zipInStrictModeReportsTheFirstArgumentAsShorterWithARange() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(zip([1, 2], ['a', 'b'], [True], strict=True))"));
+      assertEquals("zip() argument 3 is shorter than arguments 1-2", exception.getMessage());
+    }
+
+    @Test
+    public void zipRejectsUnknownKeywordArguments() {
+      assertRaises(PyTypeError.class, "list(zip([1], [2], other=True))");
+    }
+
+    @Test
+    public void forLoopsConsumeTheNewIterablesDirectly() throws IOException {
+      assertEquals("0 a\n1 b\n", runCaptureOutput("""
+          for i, name in zip([0, 1], ['a', 'b']):
+              print(i, name)
+          """));
+      assertEquals("1\n2\n3\n", runCaptureOutput("""
+          for x in map(lambda v: v + 1, [0, 1, 2]):
+              print(x)
+          """));
+    }
+
+    @Test
+    public void sequenceMutationDuringReversedIterationFollowsTheDocumentedSemantics() throws IOException {
+      // the reversed list iterator captures the initial size: appended elements are never visited
+      assertEquals("[3, 2, 1]\n", runCaptureOutput("""
+          l = [1, 2, 3]
+          r = reversed(l)
+          l.append(4)
+          print(list(r))
+          """));
+      // a shrunk list suspends iteration instead of failing
+      assertEquals("[3, 2, 1]\n", runCaptureOutput("""
+          l = [1, 2, 3, 4]
+          del l[-1]
+          print(list(reversed(l)))
+          """));
     }
   }
 }

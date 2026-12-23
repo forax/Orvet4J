@@ -9,17 +9,27 @@ import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.DictIterator;
 import com.github.forax.orvet.rt.PyIterator.DictViewIterator;
+import com.github.forax.orvet.rt.PyIterator.EnumerateIterator;
+import com.github.forax.orvet.rt.PyIterator.FilterIterator;
 import com.github.forax.orvet.rt.PyIterator.ForeignIterator;
 import com.github.forax.orvet.rt.PyIterator.ListIterator;
+import com.github.forax.orvet.rt.PyIterator.MapIterator;
+import com.github.forax.orvet.rt.PyIterator.ReversedDictIterator;
+import com.github.forax.orvet.rt.PyIterator.ReversedDictViewIterator;
+import com.github.forax.orvet.rt.PyIterator.ReversedListIterator;
+import com.github.forax.orvet.rt.PyIterator.ReversedStringIterator;
+import com.github.forax.orvet.rt.PyIterator.ReversedTupleIterator;
 import com.github.forax.orvet.rt.PyIterator.SetIterator;
 import com.github.forax.orvet.rt.PyIterator.SmallRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.StringIterator;
 import com.github.forax.orvet.rt.PyIterator.TupleIterator;
+import com.github.forax.orvet.rt.PyIterator.ZipIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.RT;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
 import java.util.Map;
@@ -78,7 +88,31 @@ public final class IteratorIntrinsics {
       case SmallRangeIterator it -> { return it.next(); }
       case BigRangeIterator it -> { return it.next(); }
       case ForeignIterator it -> { return it.next(); }
+      case EnumerateIterator it -> { return it.next(); }
+      case FilterIterator it -> { return it.next(); }
+      case MapIterator it -> { return it.next(); }
+      case ZipIterator it -> { return it.next(); }
+      case ReversedStringIterator it -> { return it.next(); }
+      case ReversedTupleIterator it -> { return it.next(); }
+      case ReversedListIterator it -> { return it.next(); }
+      case ReversedDictIterator it -> { return it.next(); }
+      case ReversedDictViewIterator it -> { return it.next(); }
       default -> throw new PyTypeError("'" + typeName(iterator) + "' object has no next");
+    }
+  }
+
+  /// `reversed(object)`: the reverse iterator of a supported reversible value.
+  @Intrinsic
+  public static Object $reversedIterator$(Object value) {
+    switch (value) {
+      case PyTuple tuple -> { return new ReversedTupleIterator(tuple); }
+      case PyList<?> list -> { return new ReversedListIterator(list); }
+      case String string -> { return new ReversedStringIterator(string); }
+      case PyDict<?,?> dict -> { return new ReversedDictIterator(dict); }
+      case PyDictView view -> { return new ReversedDictViewIterator(view.dict(), view.kind()); }
+      case PyRange.PyRangeSmall range -> { return $iterator$(RangeIntrinsics.reversedRange(range)); }
+      case PyRange.PyRangeBig range -> { return $iterator$(RangeIntrinsics.reversedRange(range)); }
+      default -> throw new PyTypeError("'" + typeName(value) + "' object is not reversible");
     }
   }
 
@@ -93,12 +127,24 @@ public final class IteratorIntrinsics {
 
   public static Map<String, PyFunction> methodMap() {
     return Map.ofEntries(
+        Map.entry("__iter__", method("__iter__", "self")),
         Map.entry("__next__", method("__next__", "self"))
     );
   }
 
-  /// Python `iterator.__next__()`.
+  /// Python `iterator.__iter__()`: an iterator is its own iterator.
+  public static Object ___iter___(PyIterator iterator) {
+    return iterator;
+  }
+
+  /// Python `iterator.__next__()`: the Python-facing boundary of the internal iteration
+  /// protocol, which translates the Java null reported at exhaustion into a Python
+  /// StopIteration. Internal callers of [#$next$] are not affected and keep receiving null.
   public static Object ___next___(PyIterator iterator) {
-    return $next$(iterator);
+    var value = $next$(iterator);
+    if (value == null) {
+      throw new PyStopIteration();
+    }
+    return value;
   }
 }
