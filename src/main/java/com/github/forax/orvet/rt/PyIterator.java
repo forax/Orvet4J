@@ -9,21 +9,16 @@ import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TruthinessIntrinsics;
 
 import java.math.BigInteger;
-import java.util.Objects;
 
-/// Iterators used by {@code for} and returned by the builtins {@code iter}, {@code enumerate},
+/// Iterators used by `for` and returned by the builtins {@code iter}, {@code enumerate},
 /// {@code filter}, {@code map}, {@code zip} and {@code reversed}.
 ///
-/// An iterator that escapes to Python code is confined to the thread that created it: its
-/// {@code next()} raises a Python RuntimeError when called from another thread. The internal
-/// iterators of {@code for} loops, of unpacking and of the builtins that only consume an
-/// iterable ({@code list()}, {@code tuple()}, {@code sum()}, {@code all()}, ...) are created
-/// with a null owner and skip that check.
-///
-/// Each concrete iterator embeds its own ownership check: there is deliberately no common
-/// base class and no centralized check in {@code $next$}, so the JIT can inline {@code next()}
-/// and scalar-replace the iterators that do not escape.
+/// Iterators used by `for` or tuple extraction are *internal* because they can not escape
+/// to Python. The oethers are *external* and because they are mutable, they need to check
+/// the thread ownership.
 public sealed interface PyIterator {
+  // Each concrete iterator embeds its own ownership check so the JIT can inline `next()`
+  // and scalar-replace the iterators that do not escape.
 
   final class TupleIterator implements PyIterator {
     private final PyTuple tuple;
