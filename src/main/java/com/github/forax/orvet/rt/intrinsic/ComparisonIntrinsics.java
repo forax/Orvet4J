@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -74,6 +75,7 @@ public final class ComparisonIntrinsics {
         }
       }
       case PyNone _ -> { return right == PyNone.INSTANCE || equalsGeneric(left, right); }
+      case PyEllipsis _ -> { return right == PyEllipsis.INSTANCE || equalsGeneric(left, right); }
       case PyTuple l -> {
         switch (right) {
           case PyTuple r -> { return tupleEquals(l, r); }

@@ -503,7 +503,7 @@ public final class ScopeAnalyzer {
         }
         collectFunction(function, scope);
       }
-      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _, Expr.EllipsisLiteral _ -> { }
       case Expr.BinOp(_, var left, var right, _, _) -> {
         collectExprBindings(left, scope, inLoop);
         collectExprBindings(right, scope, inLoop);
@@ -788,7 +788,7 @@ public final class ScopeAnalyzer {
         }
         resolveName(id, line, column, scope);
       }
-      case Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.Literal _, Expr.NoneLiteral _, Expr.EllipsisLiteral _ -> { }
       case Expr.BinOp(_, var l, var r, _, _) -> {
         resolveExpr(l, scope, comprehensionBindings);
         resolveExpr(r, scope, comprehensionBindings);
@@ -1297,7 +1297,7 @@ public final class ScopeAnalyzer {
               "local variable '" + id + "' may be used before assignment", line, column);
         }
       }
-      case Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.Literal _, Expr.NoneLiteral _, Expr.EllipsisLiteral _ -> { }
       case Expr.BinOp(_, var left, var right, _, _) -> {
         checkExpr(left, scope, assigned, bound);
         checkExpr(right, scope, assigned, bound);

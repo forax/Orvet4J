@@ -166,6 +166,7 @@ final class ASTPrinter {
       case Expr.Name e -> leaf(e.id(), l, c);
       case Expr.Literal e -> leaf(literal(e.value()), l, c);
       case Expr.NoneLiteral _ -> leaf("None", l, c);
+      case Expr.EllipsisLiteral _ -> leaf("...", l, c);
       case Expr.BinOp e -> node(e.op().symbol(), l, c, expr(e.left()), expr(e.right()));
       case Expr.UnaryOp e -> node("unary" + e.op().symbol(), l, c, expr(e.operand()));
       case Expr.Not e -> node("not", l, c, expr(e.operand()));

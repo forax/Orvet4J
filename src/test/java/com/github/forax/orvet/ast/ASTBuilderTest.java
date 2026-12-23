@@ -110,7 +110,6 @@ public final class ASTBuilderTest {
 
   @Test
   public void unsupportedLiterals() {
-    assertUnsupported("x = ...\n", "ellipsis", 1, 4);
     assertUnsupported("x = 1j\n", "imaginary literal", 1, 4);
     assertUnsupported("x = b'a'\n", "bytes literal", 1, 4);
     assertUnsupported("x = t'a'\n", "t-string", 1, 4);
@@ -480,7 +479,7 @@ public final class ASTBuilderTest {
   @Test
   public void annotatedRestAndKeywordRestParametersAreNotScalarSpeculations() {
     var def = functionDef("def f(x: int, *rest: int, **kwargs: float):\n    pass\n");
-    assertSame(SpeculativeType.INT, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.INT, def.parameters().getFirst().speculativeType());
     assertSame(SpeculativeType.OTHER_OR_NONE, def.rest().orElseThrow().speculativeType());
     assertSame(SpeculativeType.OTHER_OR_NONE, def.keywordRest().orElseThrow().speculativeType());
   }

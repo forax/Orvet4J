@@ -87,6 +87,7 @@ final class Builtins {
           variadic("range"),
           variadic("slice"),
           fixed("NoneType", 0),
+          fixed("ellipsis", 0),
           fixed("function", 0),
           variadicAndKeywordRest("builtin_function_or_method"),
           specialized("type", 0, TypeIntrinsics.class, Object.class, "object")
@@ -281,6 +282,7 @@ final class Builtins {
       }
       builtins.put(type.function().name(), type);
     }
+    builtins.put("Ellipsis", PyEllipsis.INSTANCE);
     for(var function : CodeInitialization.BUILTINS_FUNCTIONS) {
       builtins.put(function.name(), function);
     }
@@ -609,6 +611,11 @@ final class Builtins {
   @SuppressWarnings("unused")
   public static Object _NoneType_() {
     return PyNone.INSTANCE;
+  }
+
+  @SuppressWarnings("unused")
+  public static Object _ellipsis_() {
+    return PyEllipsis.INSTANCE;
   }
 
   // Types that can not be instantiated from Python. CPython rejects the call whatever the

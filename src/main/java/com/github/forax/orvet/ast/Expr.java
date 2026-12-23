@@ -59,6 +59,8 @@ public sealed interface Expr {
 
   record NoneLiteral(int line, int column) implements Expr {}
 
+  record EllipsisLiteral(int line, int column) implements Expr {}
+
   record BinOp(BinaryOperator op, Expr left, Expr right, int line, int column) implements Expr {
     public BinOp {
       requireNonNull(op);

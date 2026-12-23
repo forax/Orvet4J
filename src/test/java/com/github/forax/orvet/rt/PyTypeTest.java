@@ -17,6 +17,7 @@ public final class PyTypeTest {
         Map.entry(PyType.BOOL, "bool"),
         Map.entry(PyType.STR, "str"),
         Map.entry(PyType.NONE_TYPE, "NoneType"),
+        Map.entry(PyType.ELLIPSIS_TYPE, "ellipsis"),
         Map.entry(PyType.TUPLE, "tuple"),
         Map.entry(PyType.LIST, "list"),
         Map.entry(PyType.DICT, "dict"),
@@ -50,6 +51,7 @@ public final class PyTypeTest {
     assertEquals("<class 'bool'>", PyType.BOOL.toString());
     assertEquals("<class 'str'>", PyType.STR.toString());
     assertEquals("<class 'NoneType'>", PyType.NONE_TYPE.toString());
+    assertEquals("<class 'ellipsis'>", PyType.ELLIPSIS_TYPE.toString());
     assertEquals("<class 'tuple'>", PyType.TUPLE.toString());
     assertEquals("<class 'list'>", PyType.LIST.toString());
     assertEquals("<class 'dict'>", PyType.DICT.toString());

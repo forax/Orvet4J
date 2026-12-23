@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -64,7 +65,7 @@ public final class HashingIntrinsics {
       }
       case PyRange range -> { return hashTuple(RangeIntrinsics.canonicalTuple(range)); }
       case PySlice slice -> { return hashTuple(slice.asTuple()); }
-      case PyNone _, PyType _, PyFunction _ -> { return hashIdentity(value); }
+      case PyNone _, PyEllipsis _, PyType _, PyFunction _ -> { return hashIdentity(value); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.hash(foreign); }
       default -> throw unconvertible(value);
     }

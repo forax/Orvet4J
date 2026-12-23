@@ -50,6 +50,7 @@ public final class BytecodeGenerator {
   private static final String GEN_PACKAGE = "com/github/forax/orvet/gen/";
   private static final String RT = "com/github/forax/orvet/rt/RT";
   private static final String PY_NONE = "com/github/forax/orvet/rt/PyNone";
+  private static final String PY_ELLIPSIS = "com/github/forax/orvet/rt/PyEllipsis";
   private static final String PY_DICT = "com/github/forax/orvet/rt/PyDict";
   private static final String PY_TUPLE = "com/github/forax/orvet/rt/PyTuple";
   private static final String PY_LIST = "com/github/forax/orvet/rt/PyList";
@@ -1279,6 +1280,8 @@ public final class BytecodeGenerator {
         case Expr.Literal l -> literal(l.value());
         case Expr.NoneLiteral _ ->
             mv.visitFieldInsn(GETSTATIC, PY_NONE, "INSTANCE", "L" + PY_NONE + ";");
+        case Expr.EllipsisLiteral _ ->
+            mv.visitFieldInsn(GETSTATIC, PY_ELLIPSIS, "INSTANCE", "L" + PY_ELLIPSIS + ";");
         case Expr.BinOp b -> {
           expr(b.left());
           expr(b.right());

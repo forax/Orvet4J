@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -39,6 +40,7 @@ public final class TypeIntrinsics {
       case Double _ -> { return PyType.FLOAT; }
       case String _ -> { return PyType.STR; }
       case PyNone _ -> { return PyType.NONE_TYPE; }
+      case PyEllipsis _ -> { return PyType.ELLIPSIS_TYPE; }
       case PyTuple _ -> { return PyType.TUPLE; }
       case PyList<?> _ -> { return PyType.LIST; }
       case PyDict<?, ?> _ -> { return PyType.DICT; }

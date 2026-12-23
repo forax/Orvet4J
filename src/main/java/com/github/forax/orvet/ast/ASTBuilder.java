@@ -1475,7 +1475,7 @@ public final class ASTBuilder {
         case "True" -> new Expr.Literal(Boolean.TRUE, line(t), column(t));
         case "False" -> new Expr.Literal(Boolean.FALSE, line(t), column(t));
         case "None" -> new Expr.NoneLiteral(line(t), column(t));
-        case "..." -> throw unsupported("ellipsis", t);
+        case "..." -> new Expr.EllipsisLiteral(line(t), column(t));
         default -> new Expr.Literal(Literals.parseNumber(t.getText(), line(t), column(t)), line(t), column(t));
       };
       default -> throw new AssertionError(ctx.getText());

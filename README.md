@@ -65,7 +65,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | F-strings | Interpolation, conversions (`!s`, `!r`, `!a`), format specifications with nested fields and debug fields |
 | Collections | Lists, dictionaries, sets, frozensets and tuples |
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
-| Other types | `None`, `range` and `slice` |
+| Other types | `None`, `Ellipsis`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries, sets and ranges |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 | Exceptions | `raise expr`, `assert`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |

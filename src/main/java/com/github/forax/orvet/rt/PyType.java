@@ -9,6 +9,7 @@ public enum PyType {
   FLOAT("float"),
   STR("str"),
   NONE_TYPE("NoneType"),
+  ELLIPSIS_TYPE("ellipsis"),
   TUPLE("tuple"),
   LIST("list"),
   DICT("dict"),

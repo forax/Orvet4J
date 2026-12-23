@@ -187,7 +187,7 @@ public final class Engine {
   private static void compileModuleExpressions(FunctionScopeContext scopeContext, Expr expr) {
     switch (expr) {
       case Expr.Lambda(var function, _, _) -> compileTree(scopeContext, scopeContext.resolveScope(function));
-      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _ -> { }
+      case Expr.Name _, Expr.Literal _, Expr.NoneLiteral _, Expr.EllipsisLiteral _ -> { }
       case Expr.BinOp(_, var left, var right, _, _) -> {
         compileModuleExpressions(scopeContext, left);
         compileModuleExpressions(scopeContext, right);

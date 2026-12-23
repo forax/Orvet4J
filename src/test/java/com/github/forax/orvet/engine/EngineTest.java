@@ -293,4 +293,29 @@ public final class EngineTest {
                 return g
             """));
   }
+
+  @Test
+  public void ellipsisIsThePythonSingleton() {
+    Engine.run(new ModuleContext(), """
+        assert ... is Ellipsis
+        assert Ellipsis is ...
+        assert ... == Ellipsis
+        assert bool(...) is True
+        assert str(...) == "Ellipsis"
+        assert repr(...) == "Ellipsis"
+        assert type(Ellipsis) is type(...)
+        assert type(...) is ellipsis
+        assert ellipsis() is ...
+        assert type(Ellipsis)() is ...
+        assert hash(Ellipsis) == hash(...)
+
+        table = {Ellipsis: "value"}
+        assert table[...] == "value"
+
+        saved = Ellipsis
+        Ellipsis = "shadowed"
+        assert saved is ...
+        assert Ellipsis == "shadowed"
+        """);
+  }
 }
