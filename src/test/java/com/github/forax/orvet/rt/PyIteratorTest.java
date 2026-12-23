@@ -917,99 +917,6 @@ public final class PyIteratorTest {
 
 
   @Nested
-  public final class ReversedDictionaryIteration {
-
-    @Test
-    public void reversedDictIteratorVisitsKeysInReverseInsertionOrder() {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      dict.put("second", 2L);
-      dict.put("third", 3L);
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      assertEquals("third", iterator.next());
-      assertEquals("second", iterator.next());
-      assertEquals("first", iterator.next());
-      assertNull(iterator.next());
-      assertNull(iterator.next());
-    }
-
-    @Test
-    public void reversedDictIteratorSkipsDeletedEntries() {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      dict.put("deleted", 2L);
-      dict.put("last", 3L);
-      dict.remove("deleted");
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      assertEquals("last", iterator.next());
-      assertEquals("first", iterator.next());
-      assertNull(iterator.next());
-    }
-
-    @Test
-    public void reversedDictIteratorAllowsReplacingValues() {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      dict.put("second", 2L);
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      assertEquals("second", iterator.next());
-
-      // Replacing a value does not change the dictionary's key layout.
-      dict.put("second", 20L);
-
-      assertEquals("first", iterator.next());
-      assertNull(iterator.next());
-      assertEquals(20L, dict.get("second"));
-    }
-
-    @Test
-    public void reversedDictIteratorHandlesAnEmptyDictionary() {
-      var dict = new PyDict<>();
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      assertNull(iterator.next());
-      assertNull(iterator.next());
-    }
-
-    @Test
-    public void reversedDictIteratorFailsWhenTheDictionarySizeChanges() {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      dict.put("second", 2L);
-
-      var error = assertThrows(PyRuntimeError.class, iterator::next);
-      assertEquals("dictionary changed size during iteration", error.getMessage());
-    }
-
-    @Test
-    public void reversedDictIteratorFailsWhenKeysChangeWithoutChangingTheSize() {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      dict.put("second", 2L);
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-
-      assertEquals("second", iterator.next());
-
-      // A deletion followed by an insertion preserves size but changes the key set.
-      dict.remove("first");
-      dict.put("replacement", 3L);
-
-      var error = assertThrows(PyRuntimeError.class, iterator::next);
-      assertEquals("dictionary keys changed during iteration", error.getMessage());
-
-      // Once iteration has failed, subsequent calls keep failing with the same error.
-      var repeatedError = assertThrows(PyRuntimeError.class, iterator::next);
-      assertEquals(error.getMessage(), repeatedError.getMessage());
-    }
-  }
-
-
-  @Nested
   public final class ReversedDictViewIteration {
 
     private static PyDict<String, Object> dict() {
@@ -1305,17 +1212,6 @@ public final class PyIteratorTest {
     public void reversedStringIteratorOwnership() throws InterruptedException {
       var iterator = new PyIterator.ReversedStringIterator("ab");
       assertEquals("b", iterator.next());
-
-      assertNextFromAnotherThreadFails(iterator);
-    }
-
-    @Test
-    public void reversedDictIteratorOwnership() throws InterruptedException {
-      var dict = new PyDict<String, Object>();
-      dict.put("first", 1L);
-      dict.put("last", 2L);
-      var iterator = new PyIterator.ReversedDictIterator(dict);
-      assertEquals("last", iterator.next());
 
       assertNextFromAnotherThreadFails(iterator);
     }

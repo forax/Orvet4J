@@ -14,7 +14,6 @@ import com.github.forax.orvet.rt.PyIterator.FilterIterator;
 import com.github.forax.orvet.rt.PyIterator.ForeignIterator;
 import com.github.forax.orvet.rt.PyIterator.ListIterator;
 import com.github.forax.orvet.rt.PyIterator.MapIterator;
-import com.github.forax.orvet.rt.PyIterator.ReversedDictIterator;
 import com.github.forax.orvet.rt.PyIterator.ReversedDictViewIterator;
 import com.github.forax.orvet.rt.PyIterator.ReversedListIterator;
 import com.github.forax.orvet.rt.PyIterator.ReversedStringIterator;
@@ -113,7 +112,6 @@ public final class IteratorIntrinsics {
       case ReversedStringIterator it -> { return it.next(); }
       case ReversedTupleIterator it -> { return it.next(); }
       case ReversedListIterator it -> { return it.next(); }
-      case ReversedDictIterator it -> { return it.next(); }
       case ReversedDictViewIterator it -> { return it.next(); }
       default -> throw new PyTypeError("'" + typeName(iterator) + "' object has no next");
     }
@@ -127,7 +125,7 @@ public final class IteratorIntrinsics {
       case PyTuple tuple -> { return new ReversedTupleIterator(tuple); }
       case PyList<?> list -> { return new ReversedListIterator(list); }
       case String string -> { return new ReversedStringIterator(string); }
-      case PyDict<?,?> dict -> { return new ReversedDictIterator(dict); }
+      case PyDict<?,?> dict -> { return new ReversedDictViewIterator(dict, PyDictView.Kind.KEYS); }
       case PyDictView view -> { return new ReversedDictViewIterator(view.dict(), view.kind()); }
       case PyRange.PyRangeSmall range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
       case PyRange.PyRangeBig range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
