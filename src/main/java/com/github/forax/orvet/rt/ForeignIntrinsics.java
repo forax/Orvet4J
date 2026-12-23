@@ -29,14 +29,8 @@ import static com.github.forax.orvet.rt.ForeignPythonRuntime.OpKind;
 ///
 /// Two result disciplines coexist, following Python's protocols:
 /// - the arithmetic, bitwise, shift, in-place, item and conversion operations return the
-///   Python result unchanged after classification (an Orvet primitive or a [PyForeignObject]);
-/// - the comparison and membership operations return a Java boolean, using the
-///   [ForeignPythonRuntime#invokeBool2] boolean dispatcher, which applies Python truthiness
-///   to the result of the operation inside the same Python invocation, because a rich
-///   comparison may return an arbitrary object whose truthiness decides the outcome.
-///   The explicit [truthy] operation, backed by the same boolean dispatcher through
-///   [ForeignPythonRuntime#invokeBool1], is still used by [logicalNot] and by the
-///   identity-aware equality [sameOrEqual].
+///   Python result unchanged after classification (a primitive or a [PyForeignObject]);
+/// - the comparison and membership operations return a Java boolean.
 public final class ForeignIntrinsics {
   private ForeignIntrinsics() {
     throw new AssertionError();
