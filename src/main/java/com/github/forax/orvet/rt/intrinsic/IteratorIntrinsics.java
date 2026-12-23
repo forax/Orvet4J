@@ -71,6 +71,7 @@ public final class IteratorIntrinsics {
       case PySet<?> set -> { return new SetIterator(set); }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
       case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
+      case PyIterator iterator -> { return iterator; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
       default -> throw new PyTypeError("cannot unpack non-iterable " + IntrinsicSupport.typeName(sequence) + " object");
     }

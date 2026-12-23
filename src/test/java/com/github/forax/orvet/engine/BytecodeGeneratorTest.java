@@ -2891,6 +2891,36 @@ public final class BytecodeGeneratorTest {
     }
 
     @Test
+    public void builtinIteratorsUnpackByTheirValues() {
+      var mapped = run("a, b = map(int, ['1', '2'])");
+      assertEquals(1L, mapped.getGlobal("a"));
+      assertEquals(2L, mapped.getGlobal("b"));
+
+      var zipped = run("first, second = zip([1, 2], ['a', 'b'])");
+      assertEquals(new PyTuple.PyTuple2(1L, "a"), zipped.getGlobal("first"));
+      assertEquals(new PyTuple.PyTuple2(2L, "b"), zipped.getGlobal("second"));
+
+      var backwards = run("r, s = reversed([1, 2])");
+      assertEquals(2L, backwards.getGlobal("r"));
+      assertEquals(1L, backwards.getGlobal("s"));
+    }
+
+    @Test
+    public void builtinIteratorWithASingleElementUnpacks() {
+      var module = run("a, = filter(lambda v: v % 2 == 0, [10, 21])");
+      assertEquals(10L, module.getGlobal("a"));
+    }
+
+    @Test
+    public void builtinIteratorsReportTooFewOrTooManyValues() {
+      var tooFew = assertThrows(PyValueError.class, () -> run("a, b = map(int, ['1'])"));
+      assertEquals("not enough values to unpack (expected 2, got 1)", tooFew.getMessage());
+
+      var tooMany = assertThrows(PyValueError.class, () -> run("a, b = map(int, ['1', '2', '3'])"));
+      assertEquals("too many values to unpack (expected 2)", tooMany.getMessage());
+    }
+
+    @Test
     public void tooFewValuesRaisesValueErrorWithBothCounts() {
       var e = assertThrows(PyValueError.class, () -> run("a, b = (1,)"));
       assertEquals("not enough values to unpack (expected 2, got 1)", e.getMessage());
@@ -3152,6 +3182,21 @@ public final class BytecodeGeneratorTest {
       assertEquals(1L, twoSided.getGlobal("b"));
       assertEquals(new PyList<Object>(2L, 3L), twoSided.getGlobal("rest"));
       assertEquals(5L, twoSided.getGlobal("d"));
+    }
+
+    @Test
+    public void starredUnpackingOfABuiltinIterator() {
+      // enumerate() returns a PyIterator: the starred target consumes the remaining pairs
+      var module = run("a, *b = enumerate('abc')");
+
+      assertEquals(new PyTuple.PyTuple2(0L, "a"), module.getGlobal("a"));
+      assertEquals(new PyList<Object>(new PyTuple.PyTuple2(1L, "b"), new PyTuple.PyTuple2(2L, "c")),
+          module.getGlobal("b"));
+
+      var middle = run("first, *rest, last = map(int, ['1', '2', '3', '4'])");
+      assertEquals(1L, middle.getGlobal("first"));
+      assertEquals(new PyList<Object>(2L, 3L), middle.getGlobal("rest"));
+      assertEquals(4L, middle.getGlobal("last"));
     }
 
     @Test

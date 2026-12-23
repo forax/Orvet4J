@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics.$iterator$;
 import static com.github.forax.orvet.rt.intrinsic.UnpackIntrinsics.$unpack$;
 import static com.github.forax.orvet.rt.intrinsic.UnpackIntrinsics.$unpackGet$;
 import static com.github.forax.orvet.rt.intrinsic.UnpackIntrinsics.$unpackPostCheck$;
@@ -144,6 +145,78 @@ public final class UnpackIntrinsicsTest {
     var error = assertThrows(PyValueError.class,
         () -> $unpackPostCheck$(unpacked, 2));
     assertEquals("too many values to unpack (expected 2)",
+        error.getMessage());
+  }
+
+  @Test
+  public void unpackOfAnIteratorReusesItAndReadsItsValues() {
+    // a PyIterator is its own iterator: $unpack$ must return it unchanged so the
+    // values of map(), enumerate(), zip(), ... can be fetched through the protocol
+    var iterator = $iterator$(tuple(1L, 2L, 3L));
+
+    var unpacked = $unpack$(iterator, 3);
+
+    assertSame(iterator, unpacked);
+    assertInstanceOf(PyIterator.class, unpacked);
+    assertEquals(1L, $unpackGet$(unpacked, 0, 3));
+    assertEquals(2L, $unpackGet$(unpacked, 1, 3));
+    assertEquals(3L, $unpackGet$(unpacked, 2, 3));
+    assertDoesNotThrow(() -> $unpackPostCheck$(unpacked, 3));
+  }
+
+  @Test
+  public void unpackOfAnIteratorReportsTooFewValues() {
+    var unpacked = $unpack$($iterator$(tuple(1L)), 2);
+
+    assertEquals(1L, $unpackGet$(unpacked, 0, 2));
+
+    var error = assertThrows(PyValueError.class,
+        () -> $unpackGet$(unpacked, 1, 2));
+    assertEquals("not enough values to unpack (expected 2, got 1)",
+        error.getMessage());
+  }
+
+  @Test
+  public void unpackOfAnIteratorReportsTooManyValues() {
+    var unpacked = $unpack$($iterator$(tuple(1L, 2L, 3L)), 2);
+
+    assertEquals(1L, $unpackGet$(unpacked, 0, 2));
+    assertEquals(2L, $unpackGet$(unpacked, 1, 2));
+
+    var error = assertThrows(PyValueError.class,
+        () -> $unpackPostCheck$(unpacked, 2));
+    assertEquals("too many values to unpack (expected 2)",
+        error.getMessage());
+  }
+
+  @Test
+  public void unpackStarOfAnIteratorReusesItAndStagesItsValues() {
+    var iterator = $iterator$(tuple(1L, 2L, 3L, 4L, 5L));
+
+    var unpacked = $unpackStar$(iterator, 1, 2);
+
+    assertSame(iterator, unpacked);
+    assertEquals(1L, $unpackStarGet$(unpacked, 0, 3));
+
+    var rest = (PyList<?>) $unpackStarRest$(unpacked, 1, 2);
+    assertArrayEquals(new Object[]{2L, 3L, 4L, 5L}, rest.toArray());
+
+    // suffix values are already staged at the end of the rest list
+    assertEquals(5L, $unpackStarSuffix$(unpacked, rest, 2, 1));
+    assertEquals(4L, $unpackStarSuffix$(unpacked, rest, 2, 0));
+
+    assertArrayEquals(new Object[]{2L, 3L}, rest.toArray());
+  }
+
+  @Test
+  public void unpackStarOfAnIteratorReportsTooFewValues() {
+    var unpacked = $unpackStar$($iterator$(tuple(1L, 2L)), 1, 2);
+
+    assertEquals(1L, $unpackStarGet$(unpacked, 0, 3));
+
+    var error = assertThrows(PyValueError.class,
+        () -> $unpackStarRest$(unpacked, 1, 2));
+    assertEquals("not enough values to unpack (expected at least 3, got 2)",
         error.getMessage());
   }
 

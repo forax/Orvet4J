@@ -48,7 +48,8 @@ public final class IteratorIntrinsicTest {
         new PyDict<>(),
         PySet.of(1L, 2L),
         PySet.frozen(1L, 2L),
-        PyRange.of(0L, 3L, 1L));
+        PyRange.of(0L, 3L, 1L),
+        $iterator$(tuple(1L, 2L)));
     for (var iterable : iterables) {
       assertEquals($iterator$(iterable).getClass(), $unpackIterator$(iterable).getClass());
     }
@@ -61,6 +62,28 @@ public final class IteratorIntrinsicTest {
       var unpackError = assertThrows(PyTypeError.class, () -> $unpackIterator$(value));
       assertTrue(unpackError.getMessage().startsWith("cannot unpack non-iterable "));
     }
+  }
+
+  @Test
+  public void unpackIteratorOfAnIteratorIsTheIteratorItself() {
+    for (var iterator : List.of(
+        $iterator$(tuple(1L, 2L)),
+        $iterator$("ab"),
+        $iterator$(pyList(1L, 2L)),
+        $reversedIterator$(tuple(1L, 2L)),
+        new PyIterator.EnumerateIterator((PyIterator) $iterator$(tuple(1L, 2L)), 0L),
+        new PyIterator.ZipIterator(new PyIterator[]{ (PyIterator) $iterator$("ab"), (PyIterator) $iterator$(tuple(1L, 2L)) }, false))) {
+      assertSame(iterator, $unpackIterator$(iterator), iterator.getClass().getSimpleName());
+    }
+  }
+
+  @Test
+  public void unpackIteratorAnswersTheSameValuesAsTheIteratorItself() {
+    // a, b = map(int, '12') eventually fetches the values with $next$, as a for loop does
+    var iterator = (PyIterator) $unpackIterator$($iterator$(tuple("one", "two")));
+    assertEquals("one", IteratorIntrinsics.$next$(iterator));
+    assertEquals("two", IteratorIntrinsics.$next$(iterator));
+    assertNull(IteratorIntrinsics.$next$(iterator));
   }
 
   @Test
