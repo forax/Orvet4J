@@ -9,6 +9,7 @@ import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.DictIterator;
 import com.github.forax.orvet.rt.PyIterator.DictViewIterator;
+import com.github.forax.orvet.rt.PyIterator.ForeignIterator;
 import com.github.forax.orvet.rt.PyIterator.ListIterator;
 import com.github.forax.orvet.rt.PyIterator.SetIterator;
 import com.github.forax.orvet.rt.PyIterator.SmallRangeIterator;
@@ -76,7 +77,7 @@ public final class IteratorIntrinsics {
       case SetIterator it -> { return it.next(); }
       case SmallRangeIterator it -> { return it.next(); }
       case BigRangeIterator it -> { return it.next(); }
-      case PyIterator.ForeignIterator it -> { return it.next(); }
+      case ForeignIterator it -> { return it.next(); }
       default -> throw new PyTypeError("'" + typeName(iterator) + "' object has no next");
     }
   }
