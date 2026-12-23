@@ -18,6 +18,7 @@ import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyRecursionError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PySyntaxError;
 import com.github.forax.orvet.rt.error.PySystemExit;
 import com.github.forax.orvet.rt.error.PyTypeError;
@@ -139,6 +140,7 @@ final class ForeignSupport {
       case "SyntaxError" -> new PySyntaxError(detail, cause);
       case "IndentationError" -> new PyIndentationError(detail, cause);
       case "RuntimeError" -> new PyRuntimeError(detail, cause);
+      case "StopIteration" -> new PyStopIteration(detail, cause);
       default -> null;
     };
   }
