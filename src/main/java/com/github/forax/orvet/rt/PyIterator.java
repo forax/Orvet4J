@@ -331,24 +331,49 @@ public sealed interface PyIterator {
   final class MapIterator implements PyIterator {
     private final PyIterator[] iterators;
     private final Object mapper;
+    private final boolean strict;
     private PyFunction function;  // the function, converted on the first step
 
-    public MapIterator(Object mapper, PyIterator[] iterators) {
+    public MapIterator(Object mapper, PyIterator[] iterators, boolean strict) {
       this.mapper = mapper;
       this.iterators = iterators;
+      this.strict = strict;
       super();
     }
 
     public Object next() {
+      if (iterators.length == 0) {
+        return null;
+      }
       var values = new Object[iterators.length];
       for (var i = 0; i < iterators.length; i++) {
         var value = IteratorIntrinsics.$next$(iterators[i]);
         if (value == null) {
+          if (strict) {
+            checkStrict(i);
+          }
           return null;
         }
         values[i] = value;
       }
       return mapper().call(values);
+    }
+
+    /// An earlier iterator is exhausted
+    private void checkStrict(int exhausted) {
+      if (exhausted != 0) {
+        throw strictError(exhausted, "shorter");
+      }
+      for (var i = 1; i < iterators.length; i++) {
+        if (IteratorIntrinsics.$next$(iterators[i]) != null) {
+          throw strictError(i, "longer");
+        }
+      }
+    }
+
+    private static PyValueError strictError(int argument, String direction) {
+      return new PyValueError("map() argument " + (argument + 1) + " is " + direction + " than argument"
+          + (argument == 1 ? " " : "s 1-") + argument);
     }
 
     private PyFunction mapper() {

@@ -160,7 +160,7 @@ final class Builtins {
           variadic("sorted"),
           fixedWithDefaults("enumerate", CLINIC_FIXED, 0, 2, new Object[] { 0L }, "iterable", "start"),
           fixed("filter", CLINIC_FIXED, "function", "iterable"),
-          fixedWithDefaults("map", PyFunction.VARARGS, 1, 1, EMPTY, "function"),
+          fixedWithDefaults("map", PyFunction.VARARGS | PyFunction.KWARGS, 1, 1, EMPTY, "function"),
           fixedWithDefaults("next", CLINIC_FIXED, 2, 2, new Object[] { MISSING }, "iterator", "default"),
           fixed("reversed", CLINIC_FIXED, "sequence"),
           variadicAndKeywordRest("zip"),
@@ -765,15 +765,29 @@ final class Builtins {
   }
 
   @SuppressWarnings("unused")
-  public static Object _map_(Object function, Object[] rest) {
-    if (rest.length == 0) {
+  public static Object _map_(Object mapper, Object[] iterables, PyDict<Object, Object> kwargs) {
+    if (iterables.length == 0) {
       throw new PyTypeError("map() must have at least two arguments.");
     }
-    var iterators = new PyIterator[rest.length];
-    for (var i = 0; i < rest.length; i++) {
-      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(rest[i]);
+    var strict = false;
+    for (var i = 0; i < kwargs.entryCount(); i++) {
+      if (!kwargs.isLive(i)) {
+        continue;
+      }
+      var keyAt = kwargs.keyAt(i);
+      if (!(keyAt instanceof String key)) {
+        throw new PyTypeError("'" + StringIntrinsics.$str$(keyAt) + "' is an invalid keyword argument for map()");
+      }
+      switch (key) {
+        case "strict" -> strict = TruthinessIntrinsics.$truthy$(kwargs.valueAt(i));
+        default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for map()");
+      }
     }
-    return new PyIterator.MapIterator(function, iterators);
+    var iterators = new PyIterator[iterables.length];
+    for (var i = 0; i < iterables.length; i++) {
+      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(iterables[i]);
+    }
+    return new PyIterator.MapIterator(mapper, iterators, strict);
   }
 
   @SuppressWarnings("unused")

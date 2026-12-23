@@ -145,7 +145,7 @@ public final class IteratorIntrinsicTest {
         $reversedIterator$(PyRange.of(0L, 1L, 1L)),
         new PyIterator.EnumerateIterator((PyIterator) $iterator$(tuple(1L)), 0L),
         new PyIterator.FilterIterator((PyIterator) $iterator$(tuple(1L)), PyNone.INSTANCE),
-        new PyIterator.MapIterator(PyType.STR, new PyIterator[]{ (PyIterator) $iterator$(tuple(1L)) }),
+        new PyIterator.MapIterator(PyType.STR, new PyIterator[]{ (PyIterator) $iterator$(tuple(1L)) }, false),
         new PyIterator.ZipIterator(new PyIterator[]{ (PyIterator) $iterator$(tuple(1L)) }, false));
     for (var iterator : iterators) {
       // each dispatch case answers with a value first, then with the Java null sentinel

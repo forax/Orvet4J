@@ -518,7 +518,7 @@ public final class PyIteratorTest {
     public void mapIteratorAppliesTheFunctionToOneIterable() {
       var function = function("def double(x):\n  return x * 2", "double");
       var iterator = new PyIterator.MapIterator(
-          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})) });
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})) }, false);
 
       assertEquals(2L, iterator.next());
       assertEquals(4L, iterator.next());
@@ -532,7 +532,7 @@ public final class PyIteratorTest {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
           new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L})) });
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L})) }, false);
 
       assertEquals(11L, iterator.next());
       assertEquals(22L, iterator.next());
@@ -545,7 +545,7 @@ public final class PyIteratorTest {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
           new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) });
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) }, false);
 
       assertEquals(11L, iterator.next());
       assertNull(iterator.next());
@@ -562,7 +562,7 @@ public final class PyIteratorTest {
           """, "add_or_fail");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
           new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) });
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) }, false);
 
       assertEquals(11L, iterator.next());
       // the second source is exhausted: the function must not be called (a == 2 would raise)
@@ -574,9 +574,90 @@ public final class PyIteratorTest {
     public void mapIteratorHandlesAnEmptyInput() {
       var function = function("def identity(x):\n  return x", "identity");
       var iterator = new PyIterator.MapIterator(
-          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0])) });
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0])) }, false);
 
       assertNull(iterator.next());
+      assertNull(iterator.next());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeStopsCleanlyOnEqualLengths() {
+      var function = function("def add(a, b):\n  return a + b", "add");
+      var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})) }, true);
+
+      assertEquals(11L, iterator.next());
+      assertEquals(22L, iterator.next());
+      assertNull(iterator.next());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeReportsALaterArgumentShorter() {
+      var function = function("def add(a, b):\n  return a + b", "add");
+      var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})) }, true);
+
+      assertEquals(11L, iterator.next());
+      assertEquals(22L, iterator.next());
+
+      var error = assertThrows(PyValueError.class, iterator::next);
+      assertEquals("map() argument 2 is shorter than argument 1", error.getMessage());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeReportsTheFirstArgumentShorter() {
+      var function = function("def add(a, b):\n  return a + b", "add");
+      var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L})) }, true);
+
+      assertEquals(11L, iterator.next());
+      assertEquals(22L, iterator.next());
+
+      var error = assertThrows(PyValueError.class, iterator::next);
+      assertEquals("map() argument 2 is longer than argument 1", error.getMessage());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeReportsEveryLongerArgumentWithARange() {
+      var function = function("def add3(a, b, c):\n  return a + b", "add3");
+      var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L})) }, true);
+
+      assertEquals(11L, iterator.next());
+
+      var error = assertThrows(PyValueError.class, iterator::next);
+      assertEquals("map() argument 3 is shorter than arguments 1-2", error.getMessage());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeDoesNotCheckLargerIndexes() {
+      // the strict check stops at the first longer argument, like CPython
+      var function = function("def add3(a, b, c):\n  return a + b", "add3");
+      var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L, 200L})) }, true);
+
+      assertEquals(11L, iterator.next());
+
+      var error = assertThrows(PyValueError.class, iterator::next);
+      assertEquals("map() argument 2 is longer than argument 1", error.getMessage());
+    }
+
+    @Test
+    public void mapIteratorInStrictModeWithOneIterableNeverFails() {
+      // with a single iterable nothing can be longer or shorter: strict mode must not raise
+      var function = function("def double(x):\n  return x * 2", "double");
+      var iterator = new PyIterator.MapIterator(
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})) }, true);
+
+      assertEquals(2L, iterator.next());
+      assertEquals(4L, iterator.next());
       assertNull(iterator.next());
     }
   }

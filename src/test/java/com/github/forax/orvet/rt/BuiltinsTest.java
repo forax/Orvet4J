@@ -1890,6 +1890,50 @@ public final class BuiltinsTest {
     }
 
     @Test
+    public void mapInStrictModeStopsCleanlyOnEqualLengths() throws IOException {
+      assertEquals("[11, 22]\n", runCaptureOutput("""
+          def add(a, b):
+              return a + b
+          print(list(map(add, [1, 2], [10, 20], strict=True)))
+          """));
+    }
+
+    @Test
+    public void mapInStrictModeReportsAShorterLaterArgument() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(map(lambda a, b: a + b, [1, 2, 3], [10, 20], strict=True))"));
+      assertEquals("map() argument 2 is shorter than argument 1", exception.getMessage());
+    }
+
+    @Test
+    public void mapInStrictModeReportsALongerLaterArgument() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(map(lambda a, b: a + b, [1], [10, 20], strict=True))"));
+      assertEquals("map() argument 2 is longer than argument 1", exception.getMessage());
+    }
+
+    @Test
+    public void mapInStrictModeReportsTheFirstArgumentAsShorterWithARange() {
+      var exception = assertThrows(PyValueError.class,
+          () -> run("list(map(lambda a, b, c: a + b, [1, 2], [10, 20], [True], strict=True))"));
+      assertEquals("map() argument 3 is shorter than arguments 1-2", exception.getMessage());
+    }
+
+    @Test
+    public void mapInStrictModeWithASingleIterableDoesNotRaise() throws IOException {
+      assertEquals("[2, 4]\n", runCaptureOutput("""
+          def double(x):
+              return x * 2
+          print(list(map(double, [1, 2], strict=True)))
+          """));
+    }
+
+    @Test
+    public void mapRejectsUnknownKeywordArguments() {
+      assertRaises(PyTypeError.class, "list(map(lambda x: x, [1], other=True))");
+    }
+
+    @Test
     public void nextReturnsValuesUntilExhaustion() throws IOException {
       assertEquals("1\n2\n", runCaptureOutput("""
           it = iter([1, 2])
