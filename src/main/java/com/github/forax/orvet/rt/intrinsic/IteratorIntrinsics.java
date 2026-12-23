@@ -113,7 +113,7 @@ public final class IteratorIntrinsics {
       case ReversedTupleIterator it -> { return it.next(); }
       case ReversedListIterator it -> { return it.next(); }
       case ReversedDictViewIterator it -> { return it.next(); }
-      default -> throw new PyTypeError("'" + typeName(iterator) + "' object has no next");
+      default -> throw new PyTypeError("'" + typeName(iterator) + "' object is not an iterator");
     }
   }
 
