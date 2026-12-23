@@ -392,7 +392,7 @@ public final class PySetTest {
     @Test
     public void pythonIteratorRaisesRuntimeErrorOnMutationDuringIteration() {
       var set = PySet.of("a", "b", "c");
-      var iterator = new PyIterator.SetIterator(set);
+      var iterator = new PyIterator.SetIterator(set, null);
       assertEquals("a", iterator.next());
       set.add("d");
       var thrown = assertThrows(PyRuntimeError.class, iterator::next);
@@ -403,7 +403,7 @@ public final class PySetTest {
     public void pythonIteratorSkipsDeletedPositions() {
       var set = PySet.of("a", "b", "c");
       set.discard("a");
-      var iterator = new PyIterator.SetIterator(set);
+      var iterator = new PyIterator.SetIterator(set, null);
       assertEquals("b", iterator.next());
       assertEquals("c", iterator.next());
       assertNull(iterator.next());

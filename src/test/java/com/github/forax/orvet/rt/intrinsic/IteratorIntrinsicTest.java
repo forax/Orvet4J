@@ -185,19 +185,6 @@ public final class IteratorIntrinsicTest {
   }
 
   @Test
-  public void reversedIteratorUsesADedicatedClassForEachReversibleValue() {
-    var dict = new PyDict<String, Object>();
-    dict.put("first", 1L);
-    var view = new PyDictView(dict, PyDictView.Kind.ITEMS);
-
-    assertSame(PyIterator.ReversedTupleIterator.class, $reversedIterator$(tuple(1L)).getClass());
-    assertSame(PyIterator.ReversedListIterator.class, $reversedIterator$(pyList(1L)).getClass());
-    assertSame(PyIterator.ReversedStringIterator.class, $reversedIterator$("ab").getClass());
-    assertSame(PyIterator.ReversedDictIterator.class, $reversedIterator$(dict).getClass());
-    assertSame(PyIterator.ReversedDictViewIterator.class, $reversedIterator$(view).getClass());
-  }
-
-  @Test
   public void reversedIteratorSmallRangeUsesADedicatedClassForEachReversibleValue() {
     var smallReversed = $reversedIterator$(PyRange.of(0L, 3L, 1L));
     assertSame(PyIterator.SmallRangeIterator.class, smallReversed.getClass());

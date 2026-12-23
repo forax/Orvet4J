@@ -3,10 +3,12 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyValueError;
+import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,7 +20,7 @@ public final class PyIteratorTest {
     @Test
     public void tupleIteratorVisitsElementsInOrder() {
       var tuple = new PyTuple.PyTuple3("first", "second", "third");
-      var iterator = new PyIterator.TupleIterator(tuple);
+      var iterator = new PyIterator.TupleIterator(tuple, null);
 
       assertEquals("first", iterator.next());
       assertEquals("second", iterator.next());
@@ -30,7 +32,7 @@ public final class PyIteratorTest {
     @Test
     public void tupleIteratorSupportsTheGeneralTupleRepresentation() {
       var tuple = new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L, 4L, 5L});
-      var iterator = new PyIterator.TupleIterator(tuple);
+      var iterator = new PyIterator.TupleIterator(tuple, null);
 
       for (var expected = 1L; expected <= 5L; expected++) {
         assertEquals(expected, iterator.next());
@@ -40,7 +42,7 @@ public final class PyIteratorTest {
 
     @Test
     public void tupleIteratorDoesNotConfusePythonNoneWithExhaustion() {
-      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1(PyNone.INSTANCE));
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1(PyNone.INSTANCE), null);
 
       assertSame(PyNone.INSTANCE, iterator.next());
       assertNull(iterator.next());
@@ -48,7 +50,7 @@ public final class PyIteratorTest {
 
     @Test
     public void tupleIteratorHandlesAnEmptyTuple() {
-      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0]));
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0]), null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -60,7 +62,7 @@ public final class PyIteratorTest {
 
     @Test
     public void listIteratorVisitsElementsInOrderAndThenReturnsNull() {
-      var iterator = new PyIterator.ListIterator(new PyList<>("first", "second"));
+      var iterator = new PyIterator.ListIterator(new PyList<>("first", "second"), null);
 
       assertEquals("first", iterator.next());
       assertEquals("second", iterator.next());
@@ -71,7 +73,7 @@ public final class PyIteratorTest {
     @Test
     public void listIteratorDoesNotConfusePythonNoneWithExhaustion() {
       var list = new PyList<>(PyNone.INSTANCE);
-      var iterator = new PyIterator.ListIterator(list);
+      var iterator = new PyIterator.ListIterator(list, null);
 
       assertSame(PyNone.INSTANCE, iterator.next());
       assertNull(iterator.next());
@@ -80,7 +82,7 @@ public final class PyIteratorTest {
     @Test
     public void listIteratorObservesChangesToUnvisitedElementsAndAppends() {
       var list = new PyList<>("first", "second");
-      var iterator = new PyIterator.ListIterator(list);
+      var iterator = new PyIterator.ListIterator(list, null);
 
       assertEquals("first", iterator.next());
 
@@ -99,7 +101,7 @@ public final class PyIteratorTest {
     @Test
     public void listIteratorHandlesAnInitiallyEmptyList() {
       var list = new PyList<>();
-      var iterator = new PyIterator.ListIterator(list);
+      var iterator = new PyIterator.ListIterator(list, null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -112,7 +114,7 @@ public final class PyIteratorTest {
 
     @Test
     public void stringIteratorVisitsCharactersInOrder() {
-      var iterator = new PyIterator.StringIterator("abc");
+      var iterator = new PyIterator.StringIterator("abc", null);
 
       assertEquals("a", iterator.next());
       assertEquals("b", iterator.next());
@@ -123,7 +125,7 @@ public final class PyIteratorTest {
 
     @Test
     public void stringIteratorReturnsUnicodeCodePointsRatherThanUtf16Chars() {
-      var iterator = new PyIterator.StringIterator("A\uD83D\uDE00\uD834\uDD1EZ");
+      var iterator = new PyIterator.StringIterator("A\uD83D\uDE00\uD834\uDD1EZ", null);
 
       assertEquals("A", iterator.next());
       assertEquals("\uD83D\uDE00", iterator.next());
@@ -134,7 +136,7 @@ public final class PyIteratorTest {
 
     @Test
     public void stringIteratorHandlesAnEmptyString() {
-      var iterator = new PyIterator.StringIterator("");
+      var iterator = new PyIterator.StringIterator("", null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -151,7 +153,7 @@ public final class PyIteratorTest {
       dict.put("first", 1L);
       dict.put("second", 2L);
       dict.put("third", 3L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertEquals("first", iterator.next());
       assertEquals("second", iterator.next());
@@ -164,7 +166,7 @@ public final class PyIteratorTest {
     public void dictIteratorDoesNotConfusePythonNoneWithExhaustion() {
       var dict = new PyDict<>();
       dict.put(PyNone.INSTANCE, PyNone.INSTANCE);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertSame(PyNone.INSTANCE, iterator.next());
       assertNull(iterator.next());
@@ -177,7 +179,7 @@ public final class PyIteratorTest {
       dict.put("deleted", 2L);
       dict.put("last", 3L);
       dict.remove("deleted");
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertEquals("first", iterator.next());
       assertEquals("last", iterator.next());
@@ -189,7 +191,7 @@ public final class PyIteratorTest {
       var dict = new PyDict<String, Object>();
       dict.put("first", 1L);
       dict.put("second", 2L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertEquals("first", iterator.next());
 
@@ -204,7 +206,7 @@ public final class PyIteratorTest {
     @Test
     public void dictIteratorHandlesAnEmptyDictionary() {
       var dict = new PyDict<>();
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -214,7 +216,7 @@ public final class PyIteratorTest {
     public void dictIteratorFailsWhenTheDictionarySizeChanges() {
       var dict = new PyDict<String, Object>();
       dict.put("first", 1L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       dict.put("second", 2L);
 
@@ -227,7 +229,7 @@ public final class PyIteratorTest {
       var dict = new PyDict<String, Object>();
       dict.put("first", 1L);
       dict.put("second", 2L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertEquals("first", iterator.next());
 
@@ -247,7 +249,7 @@ public final class PyIteratorTest {
     public void dictIteratorKeepsThrowingSizeChangeErrorAfterFirstFailure() {
       var dict = new PyDict<String, Object>();
       dict.put("first", 1L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       dict.put("second", 2L);
 
@@ -268,7 +270,7 @@ public final class PyIteratorTest {
       var dict = new PyDict<String, Object>();
       dict.put("first", 1L);
       dict.put("second", 2L);
-      var iterator = new PyIterator.DictIterator(dict);
+      var iterator = new PyIterator.DictIterator(dict, null);
 
       assertEquals("first", iterator.next());
 
@@ -296,7 +298,7 @@ public final class PyIteratorTest {
     @Test
     public void smallRangeIteratorSupportsPositiveSteps() {
       var range = (PyRange.PyRangeSmall) PyRange.of(1, 8, 2);
-      var iterator = new PyIterator.SmallRangeIterator(range);
+      var iterator = new PyIterator.SmallRangeIterator(range, null);
 
       assertEquals(1L, iterator.next());
       assertEquals(3L, iterator.next());
@@ -308,7 +310,7 @@ public final class PyIteratorTest {
     @Test
     public void smallRangeIteratorSupportsNegativeSteps() {
       var range = (PyRange.PyRangeSmall) PyRange.of(10, 0, -3);
-      var iterator = new PyIterator.SmallRangeIterator( range);
+      var iterator = new PyIterator.SmallRangeIterator( range, null);
 
       assertEquals(10L, iterator.next());
       assertEquals(7L, iterator.next());
@@ -320,7 +322,7 @@ public final class PyIteratorTest {
     @Test
     public void smallRangeIteratorHandlesEmptyRanges() {
       var range = (PyRange.PyRangeSmall) PyRange.of(0, 10, -1);
-      var iterator = new PyIterator.SmallRangeIterator( range);
+      var iterator = new PyIterator.SmallRangeIterator( range, null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -329,7 +331,7 @@ public final class PyIteratorTest {
     @Test
     public void smallRangeIteratorHandlesLongBoundaryWithoutOverflowingAfterTheLastElement() {
       var range = (PyRange.PyRangeSmall) PyRange.of(Long.MAX_VALUE, 0, Long.MIN_VALUE);
-      var iterator = new PyIterator.SmallRangeIterator( range);
+      var iterator = new PyIterator.SmallRangeIterator( range, null);
 
       assertEquals(Long.MAX_VALUE, iterator.next());
       assertNull(iterator.next());
@@ -344,7 +346,7 @@ public final class PyIteratorTest {
     public void bigRangeIteratorSupportsLargeValuesAndPositiveSteps() {
       var start = BigInteger.ONE.shiftLeft(70);
       var range = (PyRange.PyRangeBig) PyRange.of(start, start.add(BigInteger.valueOf(7)), BigInteger.valueOf(3));
-      var iterator = new PyIterator.BigRangeIterator(range);
+      var iterator = new PyIterator.BigRangeIterator(range, null);
 
       assertEquals(start, iterator.next());
       assertEquals(start.add(BigInteger.valueOf(3)), iterator.next());
@@ -357,7 +359,7 @@ public final class PyIteratorTest {
     public void bigRangeIteratorNormalizesValuesThatFitInALong() {
       var start = BigInteger.valueOf(Long.MAX_VALUE);
       var range = (PyRange.PyRangeBig) PyRange.of(start, start.add(BigInteger.TWO), BigInteger.ONE);
-      var iterator = new PyIterator.BigRangeIterator( range);
+      var iterator = new PyIterator.BigRangeIterator( range, null);
 
       assertEquals(Long.MAX_VALUE, iterator.next());
       assertEquals(BigInteger.ONE.shiftLeft(63), iterator.next());
@@ -368,7 +370,7 @@ public final class PyIteratorTest {
     public void bigRangeIteratorSupportsNegativeSteps() {
       var start = BigInteger.ONE.shiftLeft(70);
       var range = (PyRange.PyRangeBig) PyRange.of(start, start.subtract(BigInteger.valueOf(5)), BigInteger.valueOf(-2));
-      var iterator = new PyIterator.BigRangeIterator(range);
+      var iterator = new PyIterator.BigRangeIterator(range, null);
 
       assertEquals(start, iterator.next());
       assertEquals(start.subtract(BigInteger.TWO), iterator.next());
@@ -380,7 +382,7 @@ public final class PyIteratorTest {
     public void bigRangeIteratorHandlesAnEmptyRange() {
       var start = BigInteger.ONE.shiftLeft(70);
       var range = (PyRange.PyRangeBig) PyRange.of(start, BigInteger.ZERO, BigInteger.ONE);
-      var iterator = new PyIterator.BigRangeIterator( range);
+      var iterator = new PyIterator.BigRangeIterator( range, null);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -392,7 +394,7 @@ public final class PyIteratorTest {
   public final class EnumerateIteration {
 
     private PyIterator iteratorOf(Object... elements) {
-      return new PyIterator.TupleIterator(new PyTuple.PyTupleN(elements));
+      return new PyIterator.TupleIterator(new PyTuple.PyTupleN(elements), null);
     }
 
     @Test
@@ -456,7 +458,7 @@ public final class PyIteratorTest {
     public void filterIteratorKeepsTheValuesThePredicateIsTruthyAbout() {
       var predicate = function("def gt_two(x):\n  return x > 2", "gt_two");
       var iterator = new PyIterator.FilterIterator(
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L, 4L})), predicate);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L, 4L}), null), predicate);
 
       assertEquals(3L, iterator.next());
       assertEquals(4L, iterator.next());
@@ -467,7 +469,7 @@ public final class PyIteratorTest {
     @Test
     public void filterIteratorWithPythonNoneTestsTheValueItself() {
       var iterator = new PyIterator.FilterIterator(
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{0L, "", "x", PyNone.INSTANCE})), PyNone.INSTANCE);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{0L, "", "x", PyNone.INSTANCE}), null), PyNone.INSTANCE);
 
       assertEquals("x", iterator.next());
       assertNull(iterator.next());
@@ -478,7 +480,7 @@ public final class PyIteratorTest {
     public void filterIteratorHandlesAnInputWhereEverythingIsFilteredOut() {
       var predicate = function("def always_false(x):\n  return False", "always_false");
       var iterator = new PyIterator.FilterIterator(
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})), predicate);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null), predicate);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -488,7 +490,7 @@ public final class PyIteratorTest {
     public void filterIteratorHandlesAnEmptyInput() {
       var predicate = function("def truthy(x):\n  return True", "truthy");
       var iterator = new PyIterator.FilterIterator(
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0])), predicate);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0]), null), predicate);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -497,7 +499,7 @@ public final class PyIteratorTest {
     @Test
     public void filterIteratorDoesNotConfusePythonNoneWithExhaustion() {
       var iterator = new PyIterator.FilterIterator(
-          new PyIterator.TupleIterator(new PyTuple.PyTuple1(PyNone.INSTANCE)), PyNone.INSTANCE);
+          new PyIterator.TupleIterator(new PyTuple.PyTuple1(PyNone.INSTANCE), null), PyNone.INSTANCE);
 
       assertNull(iterator.next());  // None is falsy, so it is filtered out
       assertNull(iterator.next());
@@ -518,7 +520,7 @@ public final class PyIteratorTest {
     public void mapIteratorAppliesTheFunctionToOneIterable() {
       var function = function("def double(x):\n  return x * 2", "double");
       var iterator = new PyIterator.MapIterator(
-          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})) }, false);
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L}), null) }, false);
 
       assertEquals(2L, iterator.next());
       assertEquals(4L, iterator.next());
@@ -531,8 +533,8 @@ public final class PyIteratorTest {
     public void mapIteratorPassesOneValuePerIterableAsPositionalArguments() {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L})) }, false);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L}), null) }, false);
 
       assertEquals(11L, iterator.next());
       assertEquals(22L, iterator.next());
@@ -544,8 +546,8 @@ public final class PyIteratorTest {
     public void mapIteratorStopsAtTheShortestIterable() {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) }, false);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L}), null) }, false);
 
       assertEquals(11L, iterator.next());
       assertNull(iterator.next());
@@ -561,8 +563,8 @@ public final class PyIteratorTest {
               return a + b
           """, "add_or_fail");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L})) }, false);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L}), null) }, false);
 
       assertEquals(11L, iterator.next());
       // the second source is exhausted: the function must not be called (a == 2 would raise)
@@ -574,7 +576,7 @@ public final class PyIteratorTest {
     public void mapIteratorHandlesAnEmptyInput() {
       var function = function("def identity(x):\n  return x", "identity");
       var iterator = new PyIterator.MapIterator(
-          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0])) }, false);
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[0]), null) }, false);
 
       assertNull(iterator.next());
       assertNull(iterator.next());
@@ -584,8 +586,8 @@ public final class PyIteratorTest {
     public void mapIteratorInStrictModeStopsCleanlyOnEqualLengths() {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})) }, true);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L}), null) }, true);
 
       assertEquals(11L, iterator.next());
       assertEquals(22L, iterator.next());
@@ -596,8 +598,8 @@ public final class PyIteratorTest {
     public void mapIteratorInStrictModeReportsALaterArgumentShorter() {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})) }, true);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L, 3L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L}), null) }, true);
 
       assertEquals(11L, iterator.next());
       assertEquals(22L, iterator.next());
@@ -610,8 +612,8 @@ public final class PyIteratorTest {
     public void mapIteratorInStrictModeReportsTheFirstArgumentShorter() {
       var function = function("def add(a, b):\n  return a + b", "add");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L})) }, true);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L, 30L}), null) }, true);
 
       assertEquals(11L, iterator.next());
       assertEquals(22L, iterator.next());
@@ -624,9 +626,9 @@ public final class PyIteratorTest {
     public void mapIteratorInStrictModeReportsEveryLongerArgumentWithARange() {
       var function = function("def add3(a, b, c):\n  return a + b", "add3");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L})) }, true);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L}), null) }, true);
 
       assertEquals(11L, iterator.next());
 
@@ -639,9 +641,9 @@ public final class PyIteratorTest {
       // the strict check stops at the first longer argument, like CPython
       var function = function("def add3(a, b, c):\n  return a + b", "add3");
       var iterator = new PyIterator.MapIterator(function, new PyIterator[]{
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L})),
-          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L, 200L})) }, true);
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{10L, 20L}), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{100L, 200L}), null) }, true);
 
       assertEquals(11L, iterator.next());
 
@@ -654,7 +656,7 @@ public final class PyIteratorTest {
       // with a single iterable nothing can be longer or shorter: strict mode must not raise
       var function = function("def double(x):\n  return x * 2", "double");
       var iterator = new PyIterator.MapIterator(
-          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L})) }, true);
+          function, new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTupleN(new Object[]{1L, 2L}), null) }, true);
 
       assertEquals(2L, iterator.next());
       assertEquals(4L, iterator.next());
@@ -667,7 +669,7 @@ public final class PyIteratorTest {
   public final class ZipIteration {
 
     private static PyIterator iteratorOf(Object... elements) {
-      return new PyIterator.TupleIterator(new PyTuple.PyTupleN(elements));
+      return new PyIterator.TupleIterator(new PyTuple.PyTupleN(elements), null);
     }
 
     @Test
@@ -1085,6 +1087,248 @@ public final class PyIteratorTest {
 
       var error = assertThrows(PyRuntimeError.class, iterator::next);
       assertEquals("dictionary keys changed during iteration", error.getMessage());
+    }
+  }
+
+
+  @Nested
+  public final class ThreadOwnership {
+    private static final String NOT_OWNER = "iterator is not owned by the current thread";
+
+    /// Runs `action` on a fresh thread and rethrows its failure in the test thread.
+    private static void inAnotherThread(Runnable action) throws InterruptedException {
+      var failure = new AtomicReference<Throwable>();
+      var thread = Thread.ofVirtual().start(() -> {
+        try {
+          action.run();
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      thread.join();
+      var thrown = failure.get();
+      if (thrown instanceof RuntimeException runtimeException) {
+        throw runtimeException;
+      }
+      if (thrown instanceof Error error) {
+        throw error;
+      }
+      if (thrown != null) {
+        throw new AssertionError(thrown);
+      }
+    }
+
+    /// Asserts that calling [IteratorIntrinsics#$next$] from any thread but the owner of the
+    /// iterator raises the ownership error; called twice, because the failure must be consistent.
+    private static void assertNextFromAnotherThreadFails(PyIterator iterator) throws InterruptedException {
+      var failure = new AtomicReference<Throwable>();
+      var thread = Thread.ofVirtual().start(() -> {
+        try {
+          IteratorIntrinsics.$next$(iterator);
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      thread.join();
+      var thrown = failure.get();
+      assertInstanceOf(PyRuntimeError.class, thrown);
+      assertEquals(NOT_OWNER, thrown.getMessage());
+    }
+
+    private static PyDict<String, Object> dictOf(String key) {
+      var dict = new PyDict<String, Object>();
+      dict.put(key, 1L);
+      return dict;
+    }
+
+
+    @Test
+    public void anIteratorCreatedByAThreadIsConsumableByThatThread() throws InterruptedException {
+      var holder = new Object[1];
+      inAnotherThread(() -> {
+        var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), Thread.currentThread());
+        holder[0] = iterator.next();
+        holder[0] = iterator.next();  // overwrites with the exhaustion sentinel
+      });
+      assertNull(holder[0], "the owner thread consumes its own iterator until exhaustion");
+    }
+
+    @Test
+    public void anOwnedIteratorRejectsAnotherThreadConsistently() throws InterruptedException {
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), Thread.currentThread());
+      assertEquals("value", iterator.next());  // the owner consumes it
+
+      assertNextFromAnotherThreadFails(iterator);
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void anExhaustedIteratorStillChecksOwnership() throws InterruptedException {
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), Thread.currentThread());
+      assertEquals("value", iterator.next());
+      assertNull(iterator.next());  // exhausted
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void anOwnerlessIteratorIsConsumableFromAnyThread() throws InterruptedException {
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), null);
+      var holder = new Object[1];
+      inAnotherThread(() -> holder[0] = iterator.next());
+      assertEquals("value", holder[0]);
+    }
+
+    @Test
+    public void tupleIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), Thread.currentThread());
+      assertEquals("value", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void listIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.ListIterator(new PyList<>("value"), Thread.currentThread());
+      assertEquals("value", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void setIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.SetIterator(PySet.of("value"), Thread.currentThread());
+      assertEquals("value", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void stringIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.StringIterator("value", Thread.currentThread());
+      assertEquals("v", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void dictIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.DictIterator(dictOf("key"), Thread.currentThread());
+      assertEquals("key", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void dictViewIteratorOwnership() throws InterruptedException {
+      var view = new PyDictView(dictOf("key"), PyDictView.Kind.KEYS);
+      var iterator = new PyIterator.DictViewIterator(view.dict(), view.kind(), Thread.currentThread());
+      assertEquals("key", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void smallRangeIteratorOwnership() throws InterruptedException {
+      var range = (PyRange.PyRangeSmall) PyRange.of(0, 1, 1);
+      var iterator = new PyIterator.SmallRangeIterator(range, Thread.currentThread());
+      assertEquals(0L, iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void bigRangeIteratorOwnership() throws InterruptedException {
+      var start = BigInteger.ONE.shiftLeft(70);
+      var range = (PyRange.PyRangeBig) PyRange.of(start, start.add(BigInteger.ONE), BigInteger.ONE);
+      var iterator = new PyIterator.BigRangeIterator(range, Thread.currentThread());
+      assertEquals(start, iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void enumerateIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.EnumerateIterator(
+          new PyIterator.TupleIterator(new PyTuple.PyTuple1("value"), null), 0L);
+      assertEquals(new PyTuple.PyTuple2(0L, "value"), iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void filterIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.FilterIterator(
+          new PyIterator.TupleIterator(new PyTuple.PyTuple1(1L), null), PyNone.INSTANCE);
+      assertEquals(1L, iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void mapIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.MapIterator(PyType.STR,
+          new PyIterator[]{ new PyIterator.TupleIterator(new PyTuple.PyTuple1(1L), null) }, false);
+      assertEquals("1", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void zipIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.ZipIterator(new PyIterator[]{
+          new PyIterator.TupleIterator(new PyTuple.PyTuple1(1L), null),
+          new PyIterator.TupleIterator(new PyTuple.PyTuple1("a"), null) }, false);
+      assertEquals(new PyTuple.PyTuple2(1L, "a"), iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void reversedTupleIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.ReversedTupleIterator(
+          new PyTuple.PyTuple2("first", "last"));
+      assertEquals("last", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void reversedListIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.ReversedListIterator(new PyList<>("first", "last"));
+      assertEquals("last", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void reversedStringIteratorOwnership() throws InterruptedException {
+      var iterator = new PyIterator.ReversedStringIterator("ab");
+      assertEquals("b", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void reversedDictIteratorOwnership() throws InterruptedException {
+      var dict = new PyDict<String, Object>();
+      dict.put("first", 1L);
+      dict.put("last", 2L);
+      var iterator = new PyIterator.ReversedDictIterator(dict);
+      assertEquals("last", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
+    }
+
+    @Test
+    public void reversedDictViewIteratorOwnership() throws InterruptedException {
+      var dict = new PyDict<String, Object>();
+      dict.put("first", 1L);
+      dict.put("last", 2L);
+      var iterator = new PyIterator.ReversedDictViewIterator(dict, PyDictView.Kind.KEYS);
+      assertEquals("last", iterator.next());
+
+      assertNextFromAnotherThreadFails(iterator);
     }
   }
 }

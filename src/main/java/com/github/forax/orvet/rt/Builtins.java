@@ -711,9 +711,9 @@ final class Builtins {
       throw new UnimplementedFeatureError("builtin 'iter' with a sentinel not yet implemented");
     }
     if (args[0] instanceof PyIterator iterator) {
-      return iterator;
+      return iterator;  // an iterator is its own iterator
     }
-    return IteratorIntrinsics.$iterator$(args[0]);
+    return IteratorIntrinsics.externalIterator(args[0]);
   }
 
   @SuppressWarnings("unused")
@@ -754,13 +754,13 @@ final class Builtins {
 
   @SuppressWarnings("unused")
   public static Object _enumerate_(Object iterable, Object start) {
-    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);
+    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);  // internal, no owner
     return new PyIterator.EnumerateIterator(iterator, normalizeInt(asIndex(start)));
   }
 
   @SuppressWarnings("unused")
   public static Object _filter_(Object function, Object iterable) {
-    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);
+    var iterator = (PyIterator) IteratorIntrinsics.$iterator$(iterable);  // internal, no owner
     return new PyIterator.FilterIterator(iterator, function);
   }
 
@@ -785,7 +785,7 @@ final class Builtins {
     }
     var iterators = new PyIterator[iterables.length];
     for (var i = 0; i < iterables.length; i++) {
-      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(iterables[i]);
+      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(iterables[i]);  // internal, no owner
     }
     return new PyIterator.MapIterator(mapper, iterators, strict);
   }
@@ -825,7 +825,7 @@ final class Builtins {
     }
     var iterators = new PyIterator[args.length];
     for (var i = 0; i < args.length; i++) {
-      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(args[i]);
+      iterators[i] = (PyIterator) IteratorIntrinsics.$iterator$(args[i]);  // internal, no owner
     }
     return new PyIterator.ZipIterator(iterators, strict);
   }

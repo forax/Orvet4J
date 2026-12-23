@@ -8,40 +8,73 @@ import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TruthinessIntrinsics;
 
 import java.math.BigInteger;
+import java.util.Objects;
 
-/// Internal iterators used by {@code for}; they are never visible to Python code.
+/// Iterators used by {@code for} and returned by the builtins {@code iter}, {@code enumerate},
+/// {@code filter}, {@code map}, {@code zip} and {@code reversed}.
+///
+/// An iterator that escapes to Python code is confined to the thread that created it: its
+/// {@code next()} raises a Python RuntimeError when called from another thread. The internal
+/// iterators of {@code for} loops, of unpacking and of the builtins that only consume an
+/// iterable ({@code list()}, {@code tuple()}, {@code sum()}, {@code all()}, ...) are created
+/// with a null owner and skip that check.
+///
+/// Each concrete iterator embeds its own ownership check: there is deliberately no common
+/// base class and no centralized check in {@code $next$}, so the JIT can inline {@code next()}
+/// and scalar-replace the iterators that do not escape.
 public sealed interface PyIterator {
 
   final class TupleIterator implements PyIterator {
     private final PyTuple tuple;
     private final long size;
+    private final Thread ownerThread;
     private long index;
 
-    public TupleIterator(PyTuple tuple) {
+    public TupleIterator(PyTuple tuple, Thread ownerThread) {
       this.tuple = tuple;
       this.size = TupleIntrinsics.$size$(tuple);
+      this.ownerThread = ownerThread;
+      super();
     }
 
     public Object next() {
+      checkOwner();
       return index < size ? TupleIntrinsics.$get$(tuple, index++) : null;
+    }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 
   /// Index-based iterator: reads the list's current size on every next() call.
   final class ListIterator implements PyIterator {
     private final PyList<?> list;
+    private final Thread ownerThread;
     private int index;
 
-    public ListIterator(PyList<?> list) {
+    public ListIterator(PyList<?> list, Thread ownerThread) {
       this.list = list;
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (index >= list.size()) {  // may change at runtime
         return null;
       }
       return list.get(index++);
+    }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 
@@ -51,15 +84,18 @@ public sealed interface PyIterator {
   final class SetIterator implements PyIterator {
     private final PySet<?> set;
     private final long version;
+    private final Thread ownerThread;
     private int index;
 
-    public SetIterator(PySet<?> set) {
+    public SetIterator(PySet<?> set, Thread ownerThread) {
       this.set = set;
       this.version = set.layoutVersion();  // do owner check
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (version != set.layoutVersion()) {
         throw new PyRuntimeError("Set changed size during iteration");
       }
@@ -71,18 +107,28 @@ public sealed interface PyIterator {
       }
       return null;
     }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
   }
 
   final class StringIterator implements PyIterator {
     private final String string;
+    private final Thread ownerThread;
     private int index;
 
-    public StringIterator(String string) {
+    public StringIterator(String string, Thread ownerThread) {
       this.string = string;
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (index >= string.length()) {
         return null;
       }
@@ -90,6 +136,13 @@ public sealed interface PyIterator {
       var item = string.substring(index, end);
       index = end;
       return item;
+    }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 
@@ -100,21 +153,24 @@ public sealed interface PyIterator {
     private final PyDict<?,?> dict;
     private final int expectedSize;
     private final long expectedLayoutVersion;
+    private final Thread ownerThread;
     private int position;
     private int remaining;
     private String failure;
     private boolean exhausted;
 
-    public DictIterator(PyDict<?,?> dict) {
+    public DictIterator(PyDict<?,?> dict, Thread ownerThread) {
       var expectedSize = dict.size();
       this.dict = dict;
       this.expectedLayoutVersion = dict.layoutVersion();
       this.expectedSize = expectedSize;
       this.remaining = expectedSize;
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (failure != null) {
         throw new PyRuntimeError(failure);
       }
@@ -144,6 +200,13 @@ public sealed interface PyIterator {
       return null;
     }
 
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
+
     private Object fail(String message) {
       failure = message;
       throw new PyRuntimeError(message);
@@ -156,22 +219,25 @@ public sealed interface PyIterator {
     private final PyDictView.Kind kind;
     private final int expectedSize;
     private final long expectedLayoutVersion;
+    private final Thread ownerThread;
     private int position;
     private int remaining;
     private String failure;
     private boolean exhausted;
 
-    public DictViewIterator(PyDict<?,?> dict, PyDictView.Kind kind) {
+    public DictViewIterator(PyDict<?,?> dict, PyDictView.Kind kind, Thread ownerThread) {
       this.dict = dict;
       this.kind = kind;
       this.expectedLayoutVersion = dict.layoutVersion();
       var expectedSize = dict.size();
       this.expectedSize = expectedSize;
       this.remaining = expectedSize;
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (failure != null) {
         throw new PyRuntimeError(failure);
       }
@@ -206,6 +272,13 @@ public sealed interface PyIterator {
       return null;
     }
 
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
+
     private Object fail(String message) {
       failure = message;
       throw new PyRuntimeError(message);
@@ -214,17 +287,20 @@ public sealed interface PyIterator {
 
   final class SmallRangeIterator implements PyIterator {
     private final long step;
+    private final Thread ownerThread;
     private long current;
     private long remaining;
 
-    public SmallRangeIterator(PyRange.PyRangeSmall range) {
+    public SmallRangeIterator(PyRange.PyRangeSmall range, Thread ownerThread) {
       this.step = range.step();
       this.current = range.start();
       this.remaining = range.length();
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (remaining == 0) {
         return null;
       }
@@ -234,21 +310,31 @@ public sealed interface PyIterator {
       }
       return value;
     }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
   }
 
   final class BigRangeIterator implements PyIterator {
     private final BigInteger step;
+    private final Thread ownerThread;
     private BigInteger current;
     private BigInteger remaining;
 
-    public BigRangeIterator(PyRange.PyRangeBig range) {
+    public BigRangeIterator(PyRange.PyRangeBig range, Thread ownerThread) {
       this.step = range.step();
       this.current = range.start();
       this.remaining = range.length();
+      this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (remaining.signum() == 0) {
         return null;
       }
@@ -257,19 +343,30 @@ public sealed interface PyIterator {
       current = current.add(step);
       return IntrinsicSupport.normalize(value);
     }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
   }
+
 
   final class EnumerateIterator implements PyIterator {
     private final PyIterator iterator;
+    private final Thread ownerThread;
     private Object counter;  // the next index to emit
 
     public EnumerateIterator(PyIterator iterator, Object start) {
       this.iterator = iterator;
       this.counter = start;
+      this.ownerThread = Thread.currentThread();  // an enumerate iterator is always external.
       super();
     }
 
     public Object next() {
+      checkOwner();
       var value = IteratorIntrinsics.$next$(iterator);
       if (value == null) {
         return null;
@@ -277,6 +374,12 @@ public sealed interface PyIterator {
       var index = counter;
       counter = increment(index);
       return new PyTuple.PyTuple2(index, value);
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
 
     private static Object increment(Object counter) {
@@ -293,15 +396,18 @@ public sealed interface PyIterator {
   final class FilterIterator implements PyIterator {
     private final PyIterator iterator;
     private final Object predicate;
+    private final Thread ownerThread;
     private PyFunction function;         // converted on the first step
 
     public FilterIterator(PyIterator iterator, Object predicate) {
       this.iterator = iterator;
       this.predicate = predicate;
+      this.ownerThread = Thread.currentThread();  // a filter iterator is always external.
       super();
     }
 
     public Object next() {
+      checkOwner();
       for(;;) {
         var value = IteratorIntrinsics.$next$(iterator);
         if (value == null) {
@@ -313,6 +419,12 @@ public sealed interface PyIterator {
         if (keep) {
           return value;
         }
+      }
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
       }
     }
 
@@ -332,16 +444,19 @@ public sealed interface PyIterator {
     private final PyIterator[] iterators;
     private final Object mapper;
     private final boolean strict;
+    private final Thread ownerThread;
     private PyFunction function;  // the function, converted on the first step
 
     public MapIterator(Object mapper, PyIterator[] iterators, boolean strict) {
       this.mapper = mapper;
       this.iterators = iterators;
       this.strict = strict;
+      this.ownerThread = Thread.currentThread();  // a map iterator is always external.
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (iterators.length == 0) {
         return null;
       }
@@ -357,6 +472,12 @@ public sealed interface PyIterator {
         values[i] = value;
       }
       return mapper().call(values);
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
 
     /// An earlier iterator is exhausted
@@ -392,13 +513,16 @@ public sealed interface PyIterator {
   final class ZipIterator implements PyIterator {
     private final PyIterator[] iterators;
     private final boolean strict;
+    private final Thread ownerThread;
 
     public ZipIterator(PyIterator[] iterators, boolean strict) {
       this.iterators = iterators;
       this.strict = strict;
+      this.ownerThread = Thread.currentThread();  // a zip iterator is always external.
     }
 
     public Object next() {
+      checkOwner();
       if (iterators.length == 0) {
         return null;
       }
@@ -414,6 +538,12 @@ public sealed interface PyIterator {
         values[i] = value;
       }
       return TupleIntrinsics.fromArray(values);
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
 
     /// An earlier iterator is exhausted
@@ -437,35 +567,53 @@ public sealed interface PyIterator {
   /// Reads tuple elements from the last index to the first.
   final class ReversedTupleIterator implements PyIterator {
     private final PyTuple tuple;
+    private final Thread ownerThread;
     private long index;  // the next index to read
 
     public ReversedTupleIterator(PyTuple tuple) {
       this.tuple = tuple;
       this.index = TupleIntrinsics.$size$(tuple) - 1;
+      this.ownerThread = Thread.currentThread();  // a reverse iterator is always external
       super();
     }
 
     public Object next() {
+      checkOwner();
       return index >= 0 ? TupleIntrinsics.$get$(tuple, index--) : null;
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 
 
   final class ReversedListIterator implements PyIterator {
     private final PyList<?> list;
+    private final Thread ownerThread;
     private int index;  // the next index to read
 
     public ReversedListIterator(PyList<?> list) {
       this.list = list;
       this.index = list.size() - 1;  // capture the initial size
+      this.ownerThread = Thread.currentThread();  // a reverse iterator is always external
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (index < 0 || index >= list.size()) {  // may change at runtime
         return null;
       }
       return list.get(index--);
+    }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 
@@ -473,14 +621,17 @@ public sealed interface PyIterator {
   /// UTF-16 code unit, so surrogate pairs stay one element.
   final class ReversedStringIterator implements PyIterator {
     private final String string;
+    private final Thread ownerThread;
     private int index;  // the UTF-16 offset just after the next code point to emit
 
     public ReversedStringIterator(String string) {
       this.string = string;
       this.index = string.length();
+      this.ownerThread = Thread.currentThread();  // a reverse iterator is always external
     }
 
     public Object next() {
+      checkOwner();
       var index = this.index;
       if (index <= 0) {
         return null;
@@ -490,6 +641,12 @@ public sealed interface PyIterator {
       this.index = start;
       return string.substring(start, start + Character.charCount(codePoint));
     }
+
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
   }
 
   /// Key iterator,  value replacement is allowed; size changes and detected key-set changes fail.
@@ -497,6 +654,7 @@ public sealed interface PyIterator {
     private final PyDict<?,?> dict;
     private final int expectedSize;
     private final long expectedLayoutVersion;
+    private final Thread ownerThread;
     private int position;  // the next entry position to read, from the end of the table
     private int remaining;
     private String failure;
@@ -509,10 +667,12 @@ public sealed interface PyIterator {
       this.expectedSize = expectedSize;
       this.remaining = expectedSize;
       this.position = dict.entryCount() - 1;
+      this.ownerThread = Thread.currentThread();  // a reverse iterator is always external
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (failure != null) {
         throw new PyRuntimeError(failure);
       }
@@ -542,6 +702,12 @@ public sealed interface PyIterator {
       return null;
     }
 
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
+
     private Object fail(String message) {
       failure = message;
       throw new PyRuntimeError(message);
@@ -555,6 +721,7 @@ public sealed interface PyIterator {
     private final PyDictView.Kind kind;
     private final int expectedSize;
     private final long expectedLayoutVersion;
+    private final Thread ownerThread;
     private int position;  // the next entry position to read, from the end of the table
     private int remaining;
     private String failure;
@@ -568,10 +735,12 @@ public sealed interface PyIterator {
       this.expectedSize = expectedSize;
       this.remaining = expectedSize;
       this.position = dict.entryCount() - 1;
+      this.ownerThread = Thread.currentThread();  // a reverse iterator is always external
       super();
     }
 
     public Object next() {
+      checkOwner();
       if (failure != null) {
         throw new PyRuntimeError(failure);
       }
@@ -606,6 +775,12 @@ public sealed interface PyIterator {
       return null;
     }
 
+    private void checkOwner() {
+      if (Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
+    }
+
     private Object fail(String message) {
       failure = message;
       throw new PyRuntimeError(message);
@@ -619,9 +794,11 @@ public sealed interface PyIterator {
   /// two remain distinguishable.
   final class ForeignIterator implements PyIterator {
     private final PyForeignObject iterator;  // the Python iterator object
+    private final Thread ownerThread;
 
-    ForeignIterator(PyForeignObject iterator) {
+    ForeignIterator(PyForeignObject iterator, Thread ownerThread) {
       this.iterator = iterator;
+      this.ownerThread = ownerThread;
       super();
     }
 
@@ -631,7 +808,15 @@ public sealed interface PyIterator {
     }
 
     public Object next() {
+      checkOwner();
       return ForeignIntrinsics.next(this);
+    }
+
+    private void checkOwner() {
+      var ownerThread = this.ownerThread;
+      if (ownerThread != null && Thread.currentThread() != ownerThread) {
+        throw new PyRuntimeError("iterator is not owned by the current thread");
+      }
     }
   }
 }

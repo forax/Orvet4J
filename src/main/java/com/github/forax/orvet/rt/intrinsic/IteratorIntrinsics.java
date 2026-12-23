@@ -43,16 +43,33 @@ public final class IteratorIntrinsics {
   @Intrinsic
   public static Object $iterator$(Object iterable) {
     switch (iterable) {
-      case PyTuple tuple -> { return new TupleIterator(tuple); }
-      case String string -> { return new StringIterator(string); }
-      case PyList<?> list -> { return new ListIterator(list); }
-      case PyDict<?,?> dict -> { return new DictIterator(dict); }
-      case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
-      case PySet<?> set -> { return new SetIterator(set); }
+      case PyTuple tuple -> { return new TupleIterator(tuple, null); }
+      case String string -> { return new StringIterator(string, null); }
+      case PyList<?> list -> { return new ListIterator(list, null); }
+      case PyDict<?,?> dict -> { return new DictIterator(dict, null); }
+      case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), null); }
+      case PySet<?> set -> { return new SetIterator(set, null); }
       case PyIterator iterator -> { return iterator; }
-      case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
-      case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
-      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
+      case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r, null); }
+      case PyRange.PyRangeBig r -> { return new BigRangeIterator(r, null); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign, null); }
+      default -> throw new PyTypeError("'" + typeName(iterable) + "' object is not iterable");
+    }
+  }
+
+  @Intrinsic
+  public static Object externalIterator(Object iterable) {
+    switch (iterable) {
+      case PyTuple tuple -> { return new TupleIterator(tuple, Thread.currentThread()); }
+      case String string -> { return new StringIterator(string, Thread.currentThread()); }
+      case PyList<?> list -> { return new ListIterator(list, Thread.currentThread()); }
+      case PyDict<?,?> dict -> { return new DictIterator(dict, Thread.currentThread()); }
+      case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), Thread.currentThread()); }
+      case PySet<?> set -> { return new SetIterator(set, Thread.currentThread()); }
+      case PyIterator iterator -> { return iterator; }
+      case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r, Thread.currentThread()); }
+      case PyRange.PyRangeBig r -> { return new BigRangeIterator(r, Thread.currentThread()); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign, Thread.currentThread()); }
       default -> throw new PyTypeError("'" + typeName(iterable) + "' object is not iterable");
     }
   }
@@ -63,16 +80,16 @@ public final class IteratorIntrinsics {
   @Intrinsic
   public static Object $unpackIterator$(Object sequence) {
     switch (sequence) {
-      case PyTuple tuple -> { return new TupleIterator(tuple); }
-      case String string -> { return new StringIterator(string); }
-      case PyList<?> list -> { return new ListIterator(list); }
-      case PyDict<?,?> dict -> { return new DictIterator(dict); }
-      case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind()); }
-      case PySet<?> set -> { return new SetIterator(set); }
-      case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r); }
-      case PyRange.PyRangeBig r -> { return new BigRangeIterator(r); }
+      case PyTuple tuple -> { return new TupleIterator(tuple, null); }
+      case String string -> { return new StringIterator(string, null); }
+      case PyList<?> list -> { return new ListIterator(list, null); }
+      case PyDict<?,?> dict -> { return new DictIterator(dict, null); }
+      case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), null); }
+      case PySet<?> set -> { return new SetIterator(set, null); }
+      case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r, null); }
+      case PyRange.PyRangeBig r -> { return new BigRangeIterator(r, null); }
       case PyIterator iterator -> { return iterator; }
-      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign); }
+      case PyForeignObject foreign -> { return ForeignIntrinsics.iterator(foreign, null); }
       default -> throw new PyTypeError("cannot unpack non-iterable " + IntrinsicSupport.typeName(sequence) + " object");
     }
   }
@@ -102,7 +119,8 @@ public final class IteratorIntrinsics {
     }
   }
 
-  /// `reversed(object)`: the reverse iterator of a supported reversible value.
+  /// `reversed(object)`: the reverse iterator of a supported reversible value, owned by
+  /// `ownerThread` because the result of `reversed()` always escapes to Python code.
   @Intrinsic
   public static Object $reversedIterator$(Object value) {
     switch (value) {
@@ -111,8 +129,8 @@ public final class IteratorIntrinsics {
       case String string -> { return new ReversedStringIterator(string); }
       case PyDict<?,?> dict -> { return new ReversedDictIterator(dict); }
       case PyDictView view -> { return new ReversedDictViewIterator(view.dict(), view.kind()); }
-      case PyRange.PyRangeSmall range -> { return $iterator$(RangeIntrinsics.reversedRange(range)); }
-      case PyRange.PyRangeBig range -> { return $iterator$(RangeIntrinsics.reversedRange(range)); }
+      case PyRange.PyRangeSmall range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
+      case PyRange.PyRangeBig range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
       default -> throw new PyTypeError("'" + typeName(value) + "' object is not reversible");
     }
   }

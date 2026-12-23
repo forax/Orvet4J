@@ -329,14 +329,13 @@ public final class ForeignIntrinsics {
   // iteration
 
   /// Creates the iterator of a foreign iterable with the Python `iter` builtin and wraps
-  /// it in a [PyIterator.ForeignIterator]; `iter()` itself raises the Python error when
-  /// the object is not iterable.
-  public static PyIterator iterator(PyForeignObject foreign) {
+  /// it in a [PyIterator.ForeignIterator] owned by `ownerThread`.
+  public static PyIterator iterator(PyForeignObject foreign, Thread ownerThread) {
     var result = invokeCallable1(foreign, ForeignPythonRuntime.CallableKind.ITER, foreign);
     if (!(result instanceof PyForeignObject iterator)) {
       throw new PyTypeError("'" + IntrinsicSupport.typeName(result) + "' object is not iterable");
     }
-    return new PyIterator.ForeignIterator(iterator);
+    return new PyIterator.ForeignIterator(iterator, ownerThread);
   }
 
   /// One step of a foreign iteration: the prelude helper `_orvet_next` returns the next

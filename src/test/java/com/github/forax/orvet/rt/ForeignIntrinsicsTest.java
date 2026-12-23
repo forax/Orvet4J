@@ -633,6 +633,51 @@ public final class ForeignIntrinsicsTest {
       });
     }
 
+    private static void assertNextFromAnotherThreadFails(PyIterator iterator) {
+      var failure = new AtomicReference<Throwable>();
+      var thread = new Thread(() -> {
+        try {
+          IteratorIntrinsics.$next$(iterator);
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      thread.start();
+      try {
+        thread.join();
+      } catch (InterruptedException e) {
+        throw new AssertionError("interrupted while waiting for the worker thread", e);
+      }
+      var thrown = failure.get();
+      assertInstanceOf(PyRuntimeError.class, thrown);
+      assertEquals("iterator is not owned by the current thread", thrown.getMessage());
+    }
+
+    @Test
+    public void foreignIteratorIsConfinedToItsCreatingThread() throws InterruptedException {
+      runInScope("import protocol\nprobe = protocol.Probe(21, [None, 1, 'two'])\n", context -> {
+        var probe = foreignOf(context, "probe");
+
+        // a Python-visible iterator is owned by the thread that created it
+        var owned = ForeignIntrinsics.iterator(probe, Thread.currentThread());
+        assertSame(PyNone.INSTANCE, IteratorIntrinsics.$next$(owned));  // the owner steps it
+
+        assertNextFromAnotherThreadFails(owned);  // another thread is rejected
+        assertNextFromAnotherThreadFails(owned);  // ... consistently
+
+        // consume until exhaustion; the ownership check also happens afterward
+        assertEquals(1L, IteratorIntrinsics.$next$(owned));
+        assertEquals("two", IteratorIntrinsics.$next$(owned));
+        assertNull(IteratorIntrinsics.$next$(owned), "the iterator is exhausted");
+        assertNextFromAnotherThreadFails(owned);
+
+        // an ownerless foreign iterator, created by the internal iteration protocol,
+        // stays consumable from any thread
+        var internal = ForeignIntrinsics.iterator(probe, null);
+        assertSame(PyNone.INSTANCE, IteratorIntrinsics.$next$(internal));
+      });
+    }
+
     @Test
     public void iteratorOnlyYieldingNoneThenStops() {
       runInScope("import protocol\niterator = protocol.none_iterator()\n", context -> {

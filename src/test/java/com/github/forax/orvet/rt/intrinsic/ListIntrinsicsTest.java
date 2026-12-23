@@ -131,7 +131,7 @@ public final class ListIntrinsicsTest {
     @Test
     public void listIteratorObservesRemovalBeforeItsCurrentPosition() {
       var list = new PyList<>("a", "b", "c", "d");
-      var iterator = new PyIterator.ListIterator(list);
+      var iterator = new PyIterator.ListIterator(list, null);
 
       assertEquals("a", iterator.next());
 

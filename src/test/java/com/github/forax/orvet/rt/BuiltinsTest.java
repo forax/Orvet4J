@@ -2,11 +2,13 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
+import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -14,8 +16,12 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public final class BuiltinsTest {
@@ -2123,6 +2129,241 @@ public final class BuiltinsTest {
           del l[-1]
           print(list(reversed(l)))
           """));
+    }
+
+
+    @Nested
+    private final class IteratorThreadOwnerShip {
+
+      /// The error message of a failed iterator ownership check.
+      private static final String NOT_OWNER = "iterator is not owned by the current thread";
+
+      /// Runs `action` on a fresh thread and returns its result, rethrowing its failure
+      /// in the test thread.
+      private static Object inAnotherThread(java.util.concurrent.Callable<?> action) throws InterruptedException {
+        var failure = new AtomicReference<Throwable>();
+        var result = new Object[1];
+        var thread = new Thread(() -> {
+          try {
+            result[0] = action.call();
+          } catch (Throwable t) {
+            failure.set(t);
+          }
+        });
+        thread.start();
+        thread.join();
+        var thrown = failure.get();
+        if (thrown instanceof RuntimeException runtimeException) {
+          throw runtimeException;
+        }
+        if (thrown instanceof Error error) {
+          throw error;
+        }
+        if (thrown != null) {
+          throw new AssertionError(thrown);
+        }
+        return result[0];
+      }
+
+      /// Asserts that stepping `iterator` from any thread but its owner raises the ownership
+      /// error; called twice, because the failure must be consistent.
+      private static void assertNextFromAnotherThreadFails(PyIterator iterator) throws InterruptedException {
+        for (var i = 0; i < 2; i++) {
+          var failure = inAnotherThread(() -> {
+            try {
+              IteratorIntrinsics.$next$(iterator);
+              return null;
+            } catch (Throwable t) {
+              return t;
+            }
+          });
+          assertInstanceOf(PyRuntimeError.class, failure);
+          assertEquals(NOT_OWNER, ((Throwable) failure).getMessage());
+        }
+      }
+
+      @Test
+      public void iterReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("it = iter([1, 2, 3])");
+        var iterator = (PyIterator) module.getGlobal("it");
+        assertEquals(1L, IteratorIntrinsics.$next$(iterator), "the creating thread consumes its iterator");
+
+        assertNextFromAnotherThreadFails(iterator);
+      }
+
+      @Test
+      public void enumerateReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("en = enumerate(['a', 'b'])");
+        var iterator = (PyIterator) module.getGlobal("en");
+        assertEquals(new PyTuple.PyTuple2(0L, "a"), IteratorIntrinsics.$next$(iterator));
+
+        assertNextFromAnotherThreadFails(iterator);
+      }
+
+      @Test
+      public void filterReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("f = filter(None, [0, 1])");
+        var iterator = (PyIterator) module.getGlobal("f");
+        assertEquals(1L, IteratorIntrinsics.$next$(iterator));
+
+        assertNextFromAnotherThreadFails(iterator);
+      }
+
+      @Test
+      public void mapReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("""
+            def double(x):
+                return x * 2
+            m = map(double, [1, 2])
+            """);
+        var iterator = (PyIterator) module.getGlobal("m");
+        assertEquals(2L, IteratorIntrinsics.$next$(iterator));
+
+        assertNextFromAnotherThreadFails(iterator);
+      }
+
+      @Test
+      public void zipReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("z = zip([1, 2], 'ab')");
+        var iterator = (PyIterator) module.getGlobal("z");
+        assertEquals(new PyTuple.PyTuple2(1L, "a"), IteratorIntrinsics.$next$(iterator));
+
+        assertNextFromAnotherThreadFails(iterator);
+      }
+
+      @Test
+      public void reversedReturnsAnIteratorConfinedToTheCreatingThread() throws InterruptedException {
+        var module = run("r = reversed([1, 2, 3])");
+        var iterator = (PyIterator) module.getGlobal("r");
+        assertEquals(3L, IteratorIntrinsics.$next$(iterator));
+
+        assertNextFromAnotherThreadFails(iterator);
+
+        // the range branches create a regular range iterator internally: it is owned too
+        var rangeModule = run("r = reversed(range(3))");
+        var rangeIterator = (PyIterator) rangeModule.getGlobal("r");
+        assertEquals(2L, IteratorIntrinsics.$next$(rangeIterator));
+
+        assertNextFromAnotherThreadFails(rangeIterator);
+      }
+
+      @Test
+      public void iterOfAnIteratorReturnsTheSameObjectWithoutChangingOwnership() throws InterruptedException {
+        var module = run("it = iter([1])");
+        var iterator = (PyIterator) module.getGlobal("it");
+
+        // iter() called from another thread must return the same iterator and must not
+        // transfer its ownership to the caller
+        var iter = (PyFunction) module.getGlobal("iter");
+        var same = (PyIterator) inAnotherThread(() -> iter.call(iterator));
+        assertSame(iterator, same, "iter() of an iterator is the same object");
+
+        assertNextFromAnotherThreadFails(iterator);
+        assertEquals(1L, IteratorIntrinsics.$next$(iterator));  // the creating thread keeps consuming it
+        assertNull(IteratorIntrinsics.$next$(iterator));        // ... until exhaustion
+      }
+
+      @Test
+      public void enumerateDoesNotChangeTheOwnershipOfItsUnderlyingIterator() throws InterruptedException {
+        var module = run("src = iter([1, 2, 3])");
+        var src = (PyIterator) module.getGlobal("src");
+        var enumerate = (PyFunction) module.getGlobal("enumerate");
+
+        // the builtin runs on another thread: its outer iterator is owned by that thread,
+        // while the underlying iterator stays owned by the thread that created it
+        var en = (PyIterator) inAnotherThread(() -> enumerate.call(src));
+        assertNextFromAnotherThreadFails(en);   // the outer iterator belongs to the calling thread
+        assertEquals(1L, IteratorIntrinsics.$next$(src));           // the creating thread still owns src
+        assertNextFromAnotherThreadFails(src);  // ... and only that thread
+      }
+
+      @Test
+      public void filterDoesNotChangeTheOwnershipOfItsUnderlyingIterator() throws InterruptedException {
+        var module = run("src = iter([0, 1, 2])");
+        var src = (PyIterator) module.getGlobal("src");
+        var filter = (PyFunction) module.getGlobal("filter");
+
+        var f = (PyIterator) inAnotherThread(() -> filter.call(PyNone.INSTANCE, src));
+        assertNextFromAnotherThreadFails(f);
+        assertEquals(0L, IteratorIntrinsics.$next$(src));
+        assertNextFromAnotherThreadFails(src);
+      }
+
+      @Test
+      public void mapDoesNotChangeTheOwnershipOfItsUnderlyingIterator() throws InterruptedException {
+        var module = run("""
+            def double(x):
+                return x * 2
+            src = iter([1, 2])
+            """);
+        var src = (PyIterator) module.getGlobal("src");
+        var map = (PyFunction) module.getGlobal("map");
+        var doubleFunction = module.getGlobal("double");
+
+        var m = (PyIterator) inAnotherThread(() -> map.call(doubleFunction, src));
+        assertNextFromAnotherThreadFails(m);
+        assertEquals(1L, IteratorIntrinsics.$next$(src));
+        assertNextFromAnotherThreadFails(src);
+      }
+
+      @Test
+      public void zipDoesNotChangeTheOwnershipOfItsUnderlyingIterator() throws InterruptedException {
+        var module = run("src = iter([1, 2])");
+        var src = (PyIterator) module.getGlobal("src");
+        var zip = (PyFunction) module.getGlobal("zip");
+
+        var z = (PyIterator) inAnotherThread(() -> zip.call(src));
+        assertNextFromAnotherThreadFails(z);
+        assertEquals(1L, IteratorIntrinsics.$next$(src));
+        assertNextFromAnotherThreadFails(src);
+      }
+
+      @Test
+      public void forLoopsAndUnpackingKeepWorking() throws IOException {
+        assertEquals("1\n2\n3\n", runCaptureOutput("""
+            for value in iter([1, 2, 3]):
+                print(value)
+            """));
+        assertEquals("1 2\n", runCaptureOutput("""
+            a, b = [1, 2]
+            print(a, b)
+            """));
+        assertEquals("1 2\n", runCaptureOutput("""
+            a, b = iter([1, 2])
+            print(a, b)
+            """));
+      }
+
+      @Test
+      public void mutationDuringIterationStillRaisesTheSameErrors() {
+        assertRaises(PyRuntimeError.class, """
+            d = {'a': 1}
+            for key in d:
+                d['b'] = 2
+            """);
+        assertRaises(PyRuntimeError.class, """
+            s = {1, 2, 3}
+            for value in s:
+                s.add(4)
+            """);
+      }
+
+      @Test
+      public void internalIterationStaysOwnerless() throws InterruptedException {
+        var module = run("values = range(1, 3)");
+        var values = module.getGlobal("values");
+
+        // the builtins that only consume an iterable use internal iterators without owner, so
+        // any thread may drive them; an immutable value like a range has no thread owner, unlike
+        // the mutable containers (list, dict, set) which check their own owner
+        var sum = (PyFunction) module.getGlobal("sum");
+        var all = (PyFunction) module.getGlobal("all");
+        var sorted = (PyFunction) module.getGlobal("sorted");
+        assertEquals(3L, inAnotherThread(() -> sum.call(values)));
+        assertEquals(Boolean.TRUE, inAnotherThread(() -> all.call(values)));
+        var sortedLength = inAnotherThread(() -> ((PyList<?>) sorted.call("cba")).size());
+        assertEquals(3, ((Number) sortedLength).intValue());
+      }
     }
   }
 }
