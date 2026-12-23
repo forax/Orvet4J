@@ -2,6 +2,8 @@ package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
 import com.github.forax.orvet.rt.ModuleContext;
+import com.github.forax.orvet.rt.error.PyNameError;
+import com.github.forax.orvet.rt.error.PyTypeError;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -304,8 +306,6 @@ public final class EngineTest {
         assert str(...) == "Ellipsis"
         assert repr(...) == "Ellipsis"
         assert type(Ellipsis) is type(...)
-        assert type(...) is ellipsis
-        assert ellipsis() is ...
         assert type(Ellipsis)() is ...
         assert hash(Ellipsis) == hash(...)
 
@@ -316,6 +316,26 @@ public final class EngineTest {
         Ellipsis = "shadowed"
         assert saved is ...
         assert Ellipsis == "shadowed"
+        """);
+  }
+
+  @Test
+  public void ellipsisIsNotOrderable() {
+    assertThrows(PyTypeError.class, () -> Engine.run(new ModuleContext(), "... < 1\n"));
+  }
+
+  @Test
+  public void ellipsisTypeNameIsNotABuiltin() {
+    assertThrows(PyNameError.class, () -> Engine.run(new ModuleContext(), "ellipsis\n"));
+  }
+
+  @Test
+  public void ellipsisAsStubContainmentAndSubscript() {
+    Engine.run(new ModuleContext(), """
+        def stub(): ...
+        assert stub() is None
+        assert ... not in range(3)
+        assert {(1, ...): "value"}[1, ...] == "value"
         """);
   }
 }

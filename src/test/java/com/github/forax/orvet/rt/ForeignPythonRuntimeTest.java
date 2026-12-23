@@ -106,6 +106,17 @@ public final class ForeignPythonRuntimeTest {
   }
 
   @Test
+  public void ellipsisCrossesTheBridgeInBothDirections() {
+    run("""
+        import ellipsis_probe
+        assert ellipsis_probe.get() is ...
+        assert ellipsis_probe.get() == ...
+        assert ellipsis_probe.is_ellipsis(...)
+        assert ellipsis_probe.is_ellipsis(ellipsis_probe.get())
+        """);
+  }
+
+  @Test
   public void scriptWithoutImportDoesNotRequireAnExplicitScope() {
     var moduleContext = new ModuleContext();
     var main = Engine.compile(moduleContext, ASTBuilder.createScript("""

@@ -304,7 +304,7 @@ The AST builder rejects unsupported syntax with source location. Current unsuppo
   a bare `except` that is not the last handler is a syntax error;
 - async/await/yield constructs;
 - attribute assignment and deletion (`obj.attr = value`, `del obj.attr`; attribute *reads* are supported, see §6.1);
-- `del name`, matrix multiplication, ellipsis, t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
+- `del name`, matrix multiplication, t-strings, bytes, imaginary literals, unsupported escapes and lone-surrogate escapes.
 
 Sequence-unpacking assignment and `for` targets (tuple-style, list-style, nested and starred) are supported. Fixed-size and starred unpacking have dedicated `UnpackIntrinsics`/`UnpackSupport` paths, with native tuple/list fast paths and iterator fallbacks. `*`/`**` call-site unpacking and starred tuple/list displays remain rejected by the AST builder.
 

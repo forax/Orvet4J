@@ -277,7 +277,7 @@ final class Builtins {
     var types = PyType.ALL;  // force initialization
     for(var type : types) {
       switch (type) {
-        case NONE_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD,
+        case NONE_TYPE, ELLIPSIS_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD,
              DICT_KEYS, DICT_VALUES, DICT_ITEMS -> { continue; }  // not exposed as builtins
       }
       builtins.put(type.function().name(), type);

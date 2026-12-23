@@ -248,6 +248,7 @@ final class ForeignPythonRuntime {
   private final EnumMap<CallableKind, PyCallable> callables;
   private final EnumMap<OpKind, PyCallable> operators ;
   private PyObject operatorModule;
+  private PyObject pyEllipsis;
 
   // Overridden module
   private PyForeignObject mathModule;
@@ -303,6 +304,8 @@ final class ForeignPythonRuntime {
               return result
           if result is None:
               return None
+          if result is Ellipsis:
+              return ('...',)
           if result is _ORVET_STOP:
               return ('x',)
           return _OrvetEnvelope(result)
@@ -320,6 +323,8 @@ final class ForeignPythonRuntime {
               return result
           if result is None:
               return None
+          if result is Ellipsis:
+              return ('...',)
           if result is _ORVET_STOP:
               return ('x',)
           return _OrvetEnvelope(result)
@@ -337,6 +342,8 @@ final class ForeignPythonRuntime {
               return result
           if result is None:
               return None
+          if result is Ellipsis:
+              return ('...',)
           if result is _ORVET_STOP:
               return ('x',)
           return _OrvetEnvelope(result)
@@ -354,6 +361,8 @@ final class ForeignPythonRuntime {
               return result
           if result is None:
               return None
+          if result is Ellipsis:
+              return ('...',)
           if result is _ORVET_STOP:
               return ('x',)
           return _OrvetEnvelope(result)
@@ -644,6 +653,19 @@ final class ForeignPythonRuntime {
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
+  }
+
+  /// Python's `Ellipsis` object, retrieved on first use and cached per runtime.
+  private PyObject pyEllipsis() {
+    checkOwnerThread();
+    if (pyEllipsis == null) {
+      try {
+        pyEllipsis = interpreter.getValue("Ellipsis", PyObject.class);
+      } catch (JepException e) {
+        throw ForeignSupport.translate(e);
+      }
+    }
+    return pyEllipsis;
   }
 
   /// The Python `operator` module, imported through the interpreter's own import machinery
@@ -976,7 +998,8 @@ final class ForeignPythonRuntime {
   /// never invokes Python again: the exact-type primitives arrive raw, converted by JEP
   /// per the requested Java type — an int arrives as a Long when it fits in a long and as
   /// a BigInteger otherwise; the private stop sentinel of `_orvet_next` arrives as a
-  /// tagged tuple, materialized by JEP as an unmodifiable list; an opaque result arrives
+  /// tagged tuple, materialized by JEP as an unmodifiable list, `Ellipsis` arrives the same
+  /// way with its own tag; an opaque result arrives
   /// inside an `_OrvetEnvelope`, whose `value` attribute is read back as a [PyObject] and
   /// wrapped, preserving the identity of the Python object.
   private static Object fromDispatched(ForeignPythonRuntime runtime, Object result) {
@@ -988,7 +1011,9 @@ final class ForeignPythonRuntime {
         case BigInteger big -> big;                  // int result too large for a long
         case Double d -> d;                          // float result
         case String s -> s;                          // str result (subclasses included)
-        case List<?> _ -> null;                      // _orvet_next sentinel
+        case List<?> tag ->                           // tagged tuple
+            tag.getFirst().equals("...") ? PyEllipsis.INSTANCE  // Python Ellipsis
+                : null;                              // _orvet_next sentinel
         case PyObject envelope ->
             // the envelope only holds opaque results: the original Python object is read
             // back as a PyObject, never materialized as a Java collection
@@ -1015,6 +1040,7 @@ final class ForeignPythonRuntime {
     Objects.requireNonNull(value);
     return switch (value) {
       case PyNone _ -> null;  // JEP converts Java null to Python None
+      case PyEllipsis _ -> runtime.pyEllipsis();
       case Boolean b -> b;
       case Long l -> l;
       case BigInteger big -> big;  // JEP converts BigInteger to a Python int

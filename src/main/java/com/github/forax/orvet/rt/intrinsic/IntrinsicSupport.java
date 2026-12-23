@@ -6,6 +6,7 @@ import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -76,7 +77,8 @@ public final class IntrinsicSupport {
   /// their Python error or a deliberate unsupported-feature error.
   public static boolean isCanonical(Object v) {
     return v instanceof Long || v instanceof BigInteger || v instanceof Boolean || v instanceof Double
-        || v instanceof String || v instanceof PyNone || v instanceof PyTuple || v instanceof PyList<?>
+        || v instanceof String || v instanceof PyNone || v instanceof PyEllipsis
+        || v instanceof PyTuple || v instanceof PyList<?>
         || v instanceof PyDict<?, ?> || v instanceof PyDictView || v instanceof PySet<?>
         || v instanceof PyFunction || v instanceof PyRange || v instanceof PySlice || v instanceof PyType
         || v instanceof PyForeignObject;
