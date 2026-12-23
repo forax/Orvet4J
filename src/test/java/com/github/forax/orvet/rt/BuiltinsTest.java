@@ -2133,7 +2133,7 @@ public final class BuiltinsTest {
 
 
     @Nested
-    private final class IteratorThreadOwnerShip {
+    public final class IteratorThreadOwnerShip {
 
       /// The error message of a failed iterator ownership check.
       private static final String NOT_OWNER = "iterator is not owned by the current thread";
