@@ -158,7 +158,7 @@ public final class IteratorIntrinsicTest {
   @Test
   public void nextRejectsNonIterators() {
     var error = assertThrows(PyTypeError.class, () -> IteratorIntrinsics.$next$(5L));
-    assertTrue(error.getMessage().endsWith(" object has no next"));
+    assertTrue(error.getMessage().endsWith(" object is not an iterator"));
   }
 
   @Test

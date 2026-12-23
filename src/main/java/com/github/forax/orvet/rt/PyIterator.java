@@ -1,6 +1,7 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.rt.error.PyRuntimeError;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
@@ -413,11 +414,20 @@ public sealed interface PyIterator {
         if (value == null) {
           return null;
         }
-        var keep = predicate == PyNone.INSTANCE ?
-            TruthinessIntrinsics.$truthy$(value) :
-            TruthinessIntrinsics.$truthy$(predicate().call(value));
-        if (keep) {
-          return value;
+        if (predicate == PyNone.INSTANCE) {
+          if (TruthinessIntrinsics.$truthy$(value)) {
+            return value;
+          }
+        } else {
+          Object result;
+          try {
+            result = predicate().call(value);
+          } catch (PyStopIteration _) {
+            return null;
+          }
+          if (TruthinessIntrinsics.$truthy$(result)) {
+            return value;
+          }
         }
       }
     }
@@ -471,7 +481,11 @@ public sealed interface PyIterator {
         }
         values[i] = value;
       }
-      return mapper().call(values);
+      try {
+        return mapper().call(values);
+      } catch (PyStopIteration _) {
+        return null;
+      }
     }
 
     private void checkOwner() {
