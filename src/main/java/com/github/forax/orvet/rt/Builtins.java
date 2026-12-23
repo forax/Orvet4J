@@ -158,7 +158,7 @@ final class Builtins {
           fixedWithDefaults("sum", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
           variadic("iter"),
           variadic("sorted"),
-          fixedWithDefaults("enumerate", CLINIC_FIXED, 1, 2, new Object[] { 0L }, "iterable", "start"),
+          fixedWithDefaults("enumerate", CLINIC_FIXED, 0, 2, new Object[] { 0L }, "iterable", "start"),
           fixed("filter", CLINIC_FIXED, "function", "iterable"),
           fixedWithDefaults("map", PyFunction.VARARGS, 1, 1, EMPTY, "function"),
           fixedWithDefaults("next", CLINIC_FIXED, 2, 2, new Object[] { MISSING }, "iterator", "default"),

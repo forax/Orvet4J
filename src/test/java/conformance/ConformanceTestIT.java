@@ -42,7 +42,7 @@ public final class ConformanceTestIT {
       "micropython/basics/errno1.py", "micropython/basics/int_bytes_intbig.py",
       "micropython/float/math_fun_int.py", "micropython/basics/exceptpoly2.py",
       "micropython/basics/dict_union.py", "micropython/basics/lexer.py",
-      "micropython/basics/builtin_sorted.py", "micropython/basics/builtin_enumerate.py"
+      "micropython/basics/builtin_sorted.py"
   );
 
   private static Path toGolden(Path pyFile) {
