@@ -215,7 +215,10 @@ Builtin keyword support is **per builtin**, not uniformly absent:
 - `dict` accepts zero or one positional source plus keyword entries (`dict(a=1, b=2)`).
 - `print` accepts `sep=`, `end=` and `flush=`. `file=None` is accepted; a non-`None` file object raises `UnimplementedFeatureError`.
 - Positional-only builtins such as `abs` and `len` reject named arguments with `PyTypeError`.
-- `str` has a default empty-string argument, so `str()` returns `""`; it accepts one object argument. The `list` and `tuple` constructors accept zero or one source argument; `dict` accepts zero or one source plus keyword entries. `range` accepts one to three arguments.
+- `str` has a default empty-string argument, so `str()` returns `""`; it accepts one object argument.
+- `list` and `tuple` constructors accept zero or one source argument.
+- `dict` accepts zero or one source plus keyword entries.
+- `range` accepts one to three arguments.
 - The `format` builtin accepts one or two positional arguments. This is separate from the `str.format` method, which accepts named replacement-field arguments.
 
 The generic function-call binder handles declared parameter names and keyword-rest metadata. `**` call-site unpacking remains unsupported.
