@@ -136,8 +136,8 @@ public final class PySet<E> {
     if (other == this) {
       return used == 0;
     }
-    PySet<?> probe = this;
-    PySet<?> iterate = other;
+    var probe = (PySet<?>) this;
+    var iterate = other;
     if (iterate.used > probe.used) {
       var tmp = probe;
       probe = iterate;
