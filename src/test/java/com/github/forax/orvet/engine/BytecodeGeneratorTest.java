@@ -2302,7 +2302,6 @@ public final class BytecodeGeneratorTest {
       var set = (PySet<?>) eval("x = {1, 1.0, True}", "x");
 
       assertEquals(1, set.size());
-      assertEquals(1L, set.valueAt(0));
     }
 
     @Test

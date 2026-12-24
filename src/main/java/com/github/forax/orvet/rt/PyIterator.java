@@ -78,8 +78,7 @@ public sealed interface PyIterator {
     }
   }
 
-  /// Set iteration: skips deleted positions in insertion order and raises a Python
-  /// RuntimeError when the set changes size during iteration, mirroring CPython's
+  /// Set iteration: scans the table slots in order.
   /// "Set changed size during iteration".
   final class SetIterator implements PyIterator {
     private final PySet<?> set;
@@ -104,7 +103,7 @@ public sealed interface PyIterator {
         exhausted = true;  // stay exhausted
         throw new PyRuntimeError("Set changed size during iteration");
       }
-      while (index < set.entryCount()) {
+      while (index < set.slotCount()) {
         var value = set.valueAt(index++);
         if (value != null) {
           return value;

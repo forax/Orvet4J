@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -21,9 +20,9 @@ import org.junit.jupiter.api.Test;
 
 public final class PySetTest {
 
-  private static <E> List<E> elementsInInsertionOrder(PySet<E> set) {
+  private static <E> List<E> elementsInSlotOrder(PySet<E> set) {
     var list = new ArrayList<E>(set.size());
-    for(var i = 0; i < set.entryCount(); i++) {
+    for(var i = 0; i < set.slotCount(); i++) {
       var value = set.valueAt(i);
       if (value == null) {
         continue;
@@ -33,10 +32,9 @@ public final class PySetTest {
     return list;
   }
 
-  /// The elements without any order: Orvet does not guarantee an iteration order for the result
-  /// of a binary operation (or, and, xor, sub), so those results are compared as sets.
+  /// The elements without any order.
   private static <E> Set<E> unorderedElements(PySet<E> set) {
-    return new HashSet<>(elementsInInsertionOrder(set));
+    return new HashSet<>(elementsInSlotOrder(set));
   }
 
   /// Runs the task on another thread and rethrows its failure (assertion errors included) in the
@@ -66,57 +64,44 @@ public final class PySetTest {
     return Array.getLength(field(set, fieldName));
   }
 
-  /// Checks the internal invariants of the storage (parallel arrays + probe table + pop finger).
-  /// It reads the private fields by reflection: update the names here if the fields are renamed.
+  /// Checks the internal invariants of the storage (a table of slots + pop finger), like
+  /// CPython's setobject.c. It reads the private fields by reflection: update the names here if
+  /// the fields are renamed.
   private static void assertInvariants(PySet<?> set) throws ReflectiveOperationException {
-    var values = (Object[]) field(set, "values");
     var hashes = (long[]) field(set, "hashes");
-    var table = (int[]) field(set, "table");
-    var size = (int) field(set, "size");
-    var entryCount = (int) field(set, "entryCount");
-    var usedSlots = (int) field(set, "usedSlots");
-    var popFinger = (int) field(set, "popFinger");
+    var keys = (Object[]) field(set, "keys");
+    var mask = (int) field(set, "mask");
+    var fill = (int) field(set, "fill");
+    var used = (int) field(set, "used");
+    var finger = (int) field(set, "finger");
 
-    assertEquals(values.length, hashes.length, "parallel arrays");
-    assertTrue(entryCount <= values.length, "entryCount");
+    assertEquals(keys.length, hashes.length, "parallel arrays");
+    assertEquals(mask, keys.length - 1, "mask");
+    assertEquals(1, Integer.bitCount(keys.length), "the table length is a power of two");
+    assertTrue(keys.length >= 8, "at least PySet_MINSIZE slots");
+    assertTrue(used <= fill, "used <= fill");
     var live = 0;
-    for (var i = 0; i < entryCount; i++) {
-      if (values[i] != null) {
+    var dummies = 0;
+    for (var slot = 0; slot < keys.length; slot++) {
+      if (keys[slot] != null) {
         live++;
+        assertNotEquals(-1L, hashes[slot], "a live slot stores a real hash at " + slot);
+      } else if (hashes[slot] == -1L) {
+        dummies++;  // a dummy left by a removal
+      } else {
+        assertEquals(0L, hashes[slot], "an empty slot has a zero hash at " + slot);
       }
     }
-    for (var i = entryCount; i < values.length; i++) {
-      assertNull(values[i], "garbage value after entryCount at " + i);
-      assertEquals(0L, hashes[i], "garbage hash after entryCount at " + i);
-    }
-    assertEquals(size, live, "size is the number of live entries");
-
-    assertEquals(1, Integer.bitCount(table.length), "the table length is a power of two");
-    var occupied = 0;
-    var liveSlots = 0;
-    var referenced = new boolean[entryCount];
-    for (var slot = 0; slot < table.length; slot++) {
-      var raw = table[slot];
-      if (raw != 0) {
-        occupied++;
-      }
-      if (raw > 0) {
-        liveSlots++;
-        var entryIndex = raw - 1;
-        assertTrue(entryIndex < entryCount && values[entryIndex] != null, "slot " + slot + " points to a dead entry");
-        assertFalse(referenced[entryIndex], "entry " + entryIndex + " is referenced twice");
-        referenced[entryIndex] = true;
-        assertTrue(slot >= popFinger, "live slot " + slot + " below popFinger " + popFinger);
-      }
-    }
-    assertEquals(usedSlots, occupied, "usedSlots is the number of live slots and tombstones");
-    assertEquals(size, liveSlots, "one live slot per live entry");
-    assertTrue(occupied < table.length, "there is always an empty slot, so a probe terminates");
+    assertEquals(used, live, "used is the number of live slots");
+    assertEquals(fill, live + dummies, "fill is the number of live and dummy slots");
+    assertTrue((long) fill * 5 < (long) mask * 3,
+        "the table is rebuilt before live and dummy slots reach 60% of the table");
+    assertTrue(finger >= 0, "the finger is a slot index or just past the end");
   }
 
   /// A fresh set {1, 2, 3, 4} for each way of building a set (constructor, binary operations, copies).
-  /// All the elements are lower than the smallest table length (16) and a Long hashes to itself,
-  /// so every element sits in its own table slot, the one with the same number.
+  /// All the elements are lower than 8 and a Long hashes to itself, so every element sits in its
+  /// own table slot, the one with the same number.
   private static List<PySet<Long>> setsOfOneTwoThreeFour() {
     return List.of(
         PySet.of(1L, 2L, 3L, 4L),
@@ -134,7 +119,7 @@ public final class PySetTest {
   public final class Basic {
 
     @Test
-    public void addAndContainsPreserveInsertionOrderAndRejectDuplicates() {
+    public void addAndContainsRejectDuplicates() {
       var set = new PySet<String>();
 
       assertEquals(0, set.size());
@@ -154,14 +139,15 @@ public final class PySetTest {
     }
 
     @Test
-    public void addResizesEntryArraysAndTableCleanly() {
+    public void addResizesTheTableCleanly() throws ReflectiveOperationException {
       var set = new PySet<Long>();
 
-      // Crosses initial entry capacity (8) and table capacity (16)
+      // Crosses several table sizes
       for (var i = 0L; i < 64L; i++) {
         assertTrue(set.add(i));
       }
       assertEquals(64, set.size());
+      assertInvariants(set);
 
       for (var i = 0L; i < 64L; i++) {
         assertTrue(set.contains(i), "Missing element " + i);
@@ -184,7 +170,7 @@ public final class PySetTest {
         assertEquals(i % 2L == 1L, set.contains(i << 20), "element " + i);
       }
 
-      // adding the removed ones back never creates a duplicate of a survivor behind a tombstone
+      // adding the removed ones back never creates a duplicate of a survivor behind a dummy
       for (var i = 0L; i < 50L; i++) {
         assertEquals(i % 2L == 0L, set.add(i << 20), "element " + i);
       }
@@ -228,16 +214,16 @@ public final class PySetTest {
   public final class Factories {
 
     @Test
-    public void ofDeduplicatesAndKeepsTheOrderOfTheFirstOccurrences() {
+    public void ofDeduplicates() {
       var set = PySet.of("b", "a", "b", "c", "a");
 
       assertEquals(3, set.size());
-      assertEquals(List.of("b", "a", "c"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(set));
     }
 
     @Test
     public void setsCreatedByOfGrowPastTheirInitialCapacity() {
-      // 8 and 16 are exact capacities: the very first add must grow the set
+      // 8 is the exact initial capacity: the very first adds must grow the set
       for (var n : new int[] {0, 1, 7, 8, 9, 11, 16, 17, 100}) {
         var elements = new Long[n];
         for (var i = 0; i < n; i++) {
@@ -301,51 +287,47 @@ public final class PySetTest {
       var set = PySet.of("a", "b", "c");
 
       set.remove("b");
-      assertEquals(List.of("a", "c"), elementsInInsertionOrder(set));
+      assertEquals(2, set.size());
       assertFalse(set.contains("b"));
       assertThrows(PyKeyError.class, () -> set.remove("b"));  // already gone
 
       assertTrue(set.discard("a"));
       assertFalse(set.discard("a"));       // discard never raises, it reports
       assertFalse(set.discard("missing"));
-      assertEquals(List.of("c"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("c"), unorderedElements(set));
       assertEquals(1, set.size());
     }
 
     @Test
-    public void removalIsLazyAndKeepsInsertionOrder() {
+    public void removalLeavesADummyThatTheNextAddReuses() throws ReflectiveOperationException {
       var set = new PySet<Long>();
       for (var i = 0L; i < 5L; i++) {
         set.add(i);
       }
-      // removing an element leaves a null hole in the entry arrays
+      // the 5th insertion rebuilds the table (fill*5 >= mask*3) to 32 slots: i sits at slot i
+      assertEquals(32, set.slotCount());
+
+      // removing an element turns its slot into a dummy, with no resize
       assertTrue(set.discard(0L));
       assertEquals(4, set.size());
       assertNull(set.valueAt(0));
-      assertNotNull(set.valueAt(1));
-      assertEquals(5, set.entryCount());
+      assertEquals(5, (int) field(set, "fill"));
+      assertEquals(4, (int) field(set, "used"));
 
-      // survivors keep their position, a re-added element is appended at the end
+      // re-adding the element reuses the dummy: the element is back at the same slot
       assertTrue(set.add(0L));
-      assertEquals(
-          List.of(1L, 2L, 3L, 4L, 0L),
-          elementsInInsertionOrder(set));
-      assertEquals(6, set.entryCount());
-
-      // filling the entry arrays triggers a rebuild that compacts the holes away
-      for (var i = 5L; i < 12L; i++) {
-        set.add(i);
+      assertEquals(0L, set.valueAt(0));
+      assertEquals(5, set.size());
+      assertEquals(5, (int) field(set, "fill"));
+      assertEquals(5, (int) field(set, "used"));
+      assertInvariants(set);
+      for (var i = 0L; i < 5L; i++) {
+        assertTrue(set.contains(i), "element " + i);
       }
-      assertEquals(12, set.size());
-      assertEquals(12, set.entryCount());
-      assertNotNull(set.valueAt(0));
-      assertEquals(
-          List.of(1L, 2L, 3L, 4L, 0L, 5L, 6L, 7L, 8L, 9L, 10L, 11L),
-          elementsInInsertionOrder(set));
     }
 
     @Test
-    public void removingAllElementsThenReusingWorks() {
+    public void removingAllElementsThenReusingWorks() throws ReflectiveOperationException {
       var set = new PySet<Long>();
       for (var i = 0L; i < 1_000L; i++) {
         set.add(i);
@@ -355,9 +337,10 @@ public final class PySetTest {
       }
       assertEquals(0, set.size());
       assertTrue(set.add(1_000L));
-      assertEquals(List.of(1_000L), elementsInInsertionOrder(set));
+      assertEquals(1, set.size());
       assertFalse(set.contains(999L));
       assertTrue(set.contains(1_000L));
+      assertInvariants(set);
     }
   }
 
@@ -386,6 +369,7 @@ public final class PySetTest {
     }
   }
 
+
   @Nested
   public final class Iterators {
 
@@ -393,38 +377,44 @@ public final class PySetTest {
     public void pythonIteratorRaisesRuntimeErrorOnMutationDuringIteration() {
       var set = PySet.of("a", "b", "c");
       var iterator = new PyIterator.SetIterator(set, null);
-      assertEquals("a", iterator.next());
+      assertNotNull(iterator.next());
       set.add("d");
       var thrown = assertThrows(PyRuntimeError.class, iterator::next);
       assertEquals("Set changed size during iteration", thrown.getMessage());
     }
 
     @Test
-    public void pythonIteratorSkipsDeletedPositions() {
+    public void pythonIteratorSkipsDeletedSlots() {
       var set = PySet.of("a", "b", "c");
       set.discard("a");
       var iterator = new PyIterator.SetIterator(set, null);
-      assertEquals("b", iterator.next());
-      assertEquals("c", iterator.next());
-      assertNull(iterator.next());
-    }
-
-    @Test
-    public void pythonIteratorCompletesTheLoopWhenADiscardedElementIsAddedBack() {
-      // discarding then adding an element keeps the live count unchanged, so the
-      // iteration continues
-      var set = PySet.of("a", "b", "c");
-      var iterator = new PyIterator.SetIterator(set, null);
-      assertEquals("a", iterator.next());
-      set.discard("c");
-      set.add("c");
 
       var visited = new ArrayList<String>();
       String value;
       while ((value = (String) iterator.next()) != null) {
         visited.add(value);
       }
-      assertEquals(List.of("b", "c"), visited);
+      assertEquals(Set.of("b", "c"), new HashSet<>(visited));
+    }
+
+    @Test
+    public void pythonIteratorCompletesTheLoopWhenADiscardedElementIsAddedBack() {
+      // discarding then adding an element keeps the live count unchanged
+      var set = PySet.of("a", "b", "c");
+      var iterator = new PyIterator.SetIterator(set, null);
+      var first = (String) iterator.next();
+      var other = first.equals("c") ? "b" : "c";
+      set.discard(other);
+      set.add(other);
+
+      var visited = new ArrayList<String>();
+      String value;
+      while ((value = (String) iterator.next()) != null) {
+        visited.add(value);
+      }
+      assertEquals(2, visited.size());
+      assertFalse(visited.contains(first));
+      assertTrue(visited.contains(other));
     }
 
     @Test
@@ -432,9 +422,13 @@ public final class PySetTest {
       // once ended, a set iterator never comes back to life
       var set = PySet.of("a", "b");
       var iterator = new PyIterator.SetIterator(set, null);
-      assertEquals("a", iterator.next());
-      assertEquals("b", iterator.next());
-      assertNull(iterator.next());
+
+      var visited = new ArrayList<String>();
+      String value;
+      while ((value = (String) iterator.next()) != null) {
+        visited.add(value);
+      }
+      assertEquals(2, visited.size());
 
       set.add("c");
       assertNull(iterator.next());
@@ -469,18 +463,18 @@ public final class PySetTest {
   public final class Churn {
 
     @Test
-    public void addDiscardOfDistinctElementsDoesNotGrowTheEntries() {
+    public void addDiscardOfDistinctElementsDoesNotGrowTheTable() {
       var set = new PySet<Long>();
       for (var i = 0L; i < 1_000_000L; i++) {
         set.add(i);
         set.discard(i);
       }
       assertEquals(0, set.size());
-      assertTrue(set.entryCount() <= 16, "entryCount = " + set.entryCount());
+      assertEquals(8, set.slotCount());
     }
 
     @Test
-    public void slidingWindowKeepsTheEntriesProportionalToTheLiveSize() {
+    public void slidingWindowKeepsTheTableProportionalToTheLiveSize() {
       var set = new PySet<Long>();
       for (var i = 0L; i < 1_000_000L; i++) {
         set.add(i);
@@ -489,7 +483,7 @@ public final class PySetTest {
         }
       }
       assertEquals(10, set.size());
-      assertTrue(set.entryCount() <= 32, "entryCount = " + set.entryCount());
+      assertEquals(64, set.slotCount());  // 10 live elements: CPython sizes the table to used*4
       for (var i = 999_990L; i < 1_000_000L; i++) {
         assertTrue(set.contains(i));
       }
@@ -498,45 +492,41 @@ public final class PySetTest {
 
     @Test
     public void addPopChurnTerminatesAndStaysSmall() {
-      // pop() leaves tombstones in the table; they must be cleaned up before the table is full
+      // pop() leaves dummies in the table; they must be reused before the table is full
       var set = new PySet<Long>();
       for (var i = 0L; i < 1_000_000L; i++) {
         set.add(i);
         assertEquals(i, set.pop());
       }
       assertEquals(0, set.size());
-      assertTrue(set.entryCount() <= 16, "entryCount = " + set.entryCount());
+      assertEquals(8, set.slotCount());
     }
 
     @Test
-    public void rebuildKeepsInsertionOrderAndMembership() {
+    public void resizesKeepMembershipAcrossGrowthsAndShrinks() throws ReflectiveOperationException {
       var set = new PySet<Long>();
-      var expected = new ArrayList<Long>();
       for (var i = 0L; i < 100L; i++) {
         set.add(i);
-        expected.add(i);
       }
       for (var i = 0L; i < 100L; i += 2L) {
         set.discard(i);
-        expected.remove(i);
       }
-      for (var i = 100L; i < 400L; i++) {  // forces several rebuilds over a holey array
+      for (var i = 100L; i < 400L; i++) {  // forces several resizes over a table with dummies
         set.add(i);
-        expected.add(i);
       }
-      assertEquals(expected, elementsInInsertionOrder(set));
-      assertEquals(expected.size(), set.size());
+      assertEquals(350, set.size());  // the 50 survivors, then the 300 new elements
       for (var i = 0L; i < 400L; i++) {
-        assertEquals(expected.contains(i), set.contains(i), "element " + i);
+        assertEquals(i % 2L == 1L || i >= 100L, set.contains(i), "element " + i);
       }
+      assertInvariants(set);
     }
 
     @Test
     public void popReturnsTheElementsInTableSlotOrderAfterIand() {
       var set = PySet.of(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
       set.iand(PySet.of(1L, 3L, 5L));
-      assertEquals(List.of(1L, 3L, 5L), elementsInInsertionOrder(set));
-      // pop() removes the entry stored at the lowest probe-table slot, like CPython;
+      assertEquals(List.of(1L, 3L, 5L), elementsInSlotOrder(set));
+      // pop() starts at the finger and scans the table in slot order, like CPython's set_pop;
       // the surviving elements 1, 3, 5 are stored at their own slots in increasing order
       assertEquals(1L, set.pop());
       assertEquals(3L, set.pop());
@@ -546,9 +536,9 @@ public final class PySetTest {
 
     @Test
     public void popWorksWhenElementsCollideInTheTable() {
-      // multiples of 16 share their low bits, hence their first probe slot; pop() removes the
-      // entry at the lowest probe-table slot, so the removal order interleaves the colliding
-      // elements exactly like CPython's set_pop does
+      // multiples of 16 share their low bits, hence their first probe slot; pop() scans the
+      // slots in table order, so the removal order interleaves the colliding elements exactly
+      // like CPython's set_pop does
       var set = new PySet<Long>();
       for (var i = 0L; i < 12L; i++) {
         set.add(i * 16);
@@ -561,7 +551,7 @@ public final class PySetTest {
     }
 
     @Test
-    public void inPlaceAndPureOperationsAgreeAcrossRebuilds() {
+    public void inPlaceAndPureOperationsAgreeAcrossResizes() {
       var a = new PySet<Long>();
       var b = new PySet<Long>();
       for (var i = 0L; i < 200L; i++) {
@@ -587,6 +577,7 @@ public final class PySetTest {
     }
   }
 
+
   @Nested
   public final class Pop {
 
@@ -594,7 +585,7 @@ public final class PySetTest {
     public void drainingALargeSetIsLinear() {
       // The set is created inside the lambda: assertTimeoutPreemptively runs it on another
       // thread and a mutable set is confined to the thread that created it.
-      // Scanning the table from slot 0 at each pop makes this quadratic (minutes, not milliseconds).
+      // Rescanning the table from slot 0 at each pop makes this quadratic (minutes, not milliseconds).
       assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
         var set = new PySet<Long>();
         for (var i = 0L; i < 300_000L; i++) {
@@ -610,17 +601,19 @@ public final class PySetTest {
     }
 
     @Test
-    public void popReturnsTheLowestSlotAfterAddingBelowThePreviousPop() {
+    public void popContinuesForwardFromTheFingerAndWrapsAround() {
+      // like CPython set_pop_impl: the finger is just after the popped slot, an insertion below
+      // it does not rewind the scan, and the scan wraps around the end of the table
       var set = PySet.of(5L, 6L, 7L);
       assertEquals(5L, set.pop());
 
-      set.add(2L);                  // slot 2 is below the slot where the last pop stopped
-      assertEquals(2L, set.pop());
-      assertEquals(6L, set.pop());
-
-      set.add(5L);                  // reuses the tombstone left by the first pop
-      assertEquals(5L, set.pop());
+      set.add(2L);                  // slot 2, below the finger
+      assertEquals(6L, set.pop());  // the scan continues forward from the finger
       assertEquals(7L, set.pop());
+
+      set.add(5L);                  // reuses the dummy left by the first pop
+      assertEquals(2L, set.pop());  // the scan wrapped around the end of the table
+      assertEquals(5L, set.pop());  // the last element, found after wrapping to slot 5
       assertEquals(0, set.size());
     }
 
@@ -666,6 +659,7 @@ public final class PySetTest {
     }
   }
 
+
   @Nested
   public final class Clear {
 
@@ -678,7 +672,7 @@ public final class PySetTest {
       assertEquals(0, set.size());
       assertFalse(set.contains("a"));
       assertTrue(set.add("c"));
-      assertEquals(List.of("c"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("c"), unorderedElements(set));
     }
 
     @Test
@@ -687,15 +681,15 @@ public final class PySetTest {
       for (var i = 0L; i < 10_000L; i++) {
         set.add(i);
       }
-      assertTrue(arrayLength(set, "values") > 8);  // sanity check of the reflection helper
+      assertTrue(arrayLength(set, "keys") > 8);  // sanity check of the reflection helper
 
       set.clear();
 
-      assertEquals(8, arrayLength(set, "values"));
+      assertEquals(8, arrayLength(set, "keys"));
       assertEquals(8, arrayLength(set, "hashes"));
-      assertEquals(16, arrayLength(set, "table"));
+      assertEquals(7, (int) field(set, "mask"));
       assertEquals(0, set.size());
-      assertEquals(0, set.entryCount());
+      assertEquals(0, (int) field(set, "fill"));
       assertInvariants(set);
 
       for (var i = 0L; i < 100L; i++) {  // and the set is fully usable afterward
@@ -712,10 +706,9 @@ public final class PySetTest {
       set.clear();
 
       assertEquals(0, set.size());
-      assertEquals(0, set.entryCount());
       assertFalse(set.contains(1L));
       assertTrue(set.add(2L));
-      assertEquals(List.of(2L), elementsInInsertionOrder(set));
+      assertEquals(Set.of(2L), unorderedElements(set));
     }
 
     @Test
@@ -733,11 +726,12 @@ public final class PySetTest {
     }
   }
 
+
   @Nested
   public final class Copies {
 
     @Test
-    public void copiesDropTheHolesOfTheirSource() {
+    public void copiesDropTheDummiesOfTheirSource() throws ReflectiveOperationException {
       var set = new PySet<Long>();
       for (var i = 0L; i < 10L; i++) {
         set.add(i);
@@ -745,13 +739,15 @@ public final class PySetTest {
       set.discard(1L);
       set.discard(4L);
       set.discard(5L);
-      assertEquals(10, set.entryCount());  // the source still holds its holes
+      assertEquals(10, (int) field(set, "fill"));  // the source still holds its dummies
+      assertEquals(7, set.size());
 
       var expected = List.of(0L, 2L, 3L, 6L, 7L, 8L, 9L);
       for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
-        assertEquals(expected, elementsInInsertionOrder(copy));
+        assertEquals(expected, elementsInSlotOrder(copy));
         assertEquals(7, copy.size());
-        assertEquals(7, copy.entryCount());
+        assertEquals(16, copy.slotCount());  // CPython sizes the copy to used*2: a 16 slots table
+        assertEquals(7, (int) field(copy, "fill"));  // no dummy in the copy
         for (var i = 0L; i < 10L; i++) {
           assertEquals(expected.contains(i), copy.contains(i), "element " + i);
         }
@@ -759,18 +755,18 @@ public final class PySetTest {
     }
 
     @Test
-    public void copyDropsTheHolesEvenWhenARemovedSlotWasReused() {
-      // 17 and 1 share the home slot 1 in a 16 slots table: after the discard of 1, adding 17 reuses
-      // the tombstone, so the table has no tombstone left but the entry arrays still have a hole
+    public void copyOfASetWhoseRemovedSlotWasReusedByAnotherElement() {
+      // 17 and 1 share the home slot 1 in an 8 slots table: after the discard of 1, adding 17
+      // reuses the dummy, so the table holds no dummy anymore
       var set = PySet.of(0L, 1L, 2L);
       set.discard(1L);
       set.add(17L);
       assertEquals(3, set.size());
-      assertTrue(set.entryCount() > set.size());
+      assertEquals(17L, set.valueAt(1));  // 17 landed in the slot of the discarded 1
 
       for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
-        assertEquals(List.of(0L, 2L, 17L), elementsInInsertionOrder(copy));
-        assertEquals(3, copy.entryCount());
+        assertEquals(17L, copy.valueAt(1));  // a compact source is copied slot for slot
+        assertEquals(3, copy.size());
         assertTrue(copy.contains(17L));
         assertFalse(copy.contains(1L));
       }
@@ -787,7 +783,7 @@ public final class PySetTest {
       copy.discard(1L);
       set.add(500L);
 
-      assertEquals(List.of(1L, 2L, 3L, 500L), elementsInInsertionOrder(set));
+      assertEquals(List.of(1L, 2L, 3L, 500L), elementsInSlotOrder(set));
       assertEquals(98, copy.size());
       assertFalse(copy.contains(1L));
       assertFalse(copy.contains(500L));
@@ -795,18 +791,18 @@ public final class PySetTest {
     }
 
     @Test
-    public void copyDropsTheTombstoneLeftByAPopOfTheLastEntry() throws ReflectiveOperationException {
-      // The entries are [5, 3] and pop() removes 3, the lowest slot: it is the last entry, so the
-      // entry arrays are trimmed and no hole is left, but the table still holds a tombstone.
+    public void copyDropsTheDummyLeftByAPopOfTheLastEntry() throws ReflectiveOperationException {
+      // PySet.of(5, 3) stores 5 at slot 5 and 3 at slot 3; pop() removes 3 and leaves a dummy
       var set = PySet.of(5L, 3L);
       assertEquals(3L, set.pop());
-      assertEquals(set.size(), set.entryCount());
-      assertTrue((int) field((PySet<?>) set, "usedSlots") > set.size());  // the tombstone is there
+      assertEquals(2, (int) field(set, "fill"));  // one live slot and one dummy
+      assertEquals(1, set.size());
 
       for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
-        assertEquals(List.of(5L), elementsInInsertionOrder(copy));
-        assertEquals(1, (int) field((PySet<?>) copy, "usedSlots"));
-        assertInvariants(copy);
+        assertEquals(1, (int) field(copy, "fill"));  // the dummy is not copied
+        assertEquals(List.of(5L), elementsInSlotOrder(copy));
+        assertTrue(copy.contains(5L));
+        assertFalse(copy.contains(3L));
       }
     }
 
@@ -818,7 +814,7 @@ public final class PySetTest {
       }
       var popped = new ArrayList<Long>();
       for (var i = 0; i < 3; i++) {
-        popped.add(set.pop());  // leaves tombstones in the table, the tail entries are reclaimed
+        popped.add(set.pop());  // leaves dummies in the table
       }
 
       for (var copy : List.of(set.copy(), set.mutableCopy(), set.freeze())) {
@@ -852,17 +848,17 @@ public final class PySetTest {
     }
 
     @Test
-    public void copyIsIndependentAndPreservesInsertionOrder() {
+    public void copyIsIndependentOfItsSource() {
       var original = PySet.of("a", "b", "c");
       original.discard("b");
       var copy = original.copy();
 
       assertNotSame(original, copy);
-      assertEquals(List.of("a", "c"), elementsInInsertionOrder(copy));
+      assertEquals(Set.of("a", "c"), unorderedElements(copy));
       copy.add("d");
       original.add("e");
-      assertEquals(List.of("a", "c", "e"), elementsInInsertionOrder(original));
-      assertEquals(List.of("a", "c", "d"), elementsInInsertionOrder(copy));
+      assertEquals(Set.of("a", "c", "e"), unorderedElements(original));
+      assertEquals(Set.of("a", "c", "d"), unorderedElements(copy));
     }
   }
 
@@ -950,8 +946,8 @@ public final class PySetTest {
       left.xor(right);
       left.sub(right);
 
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
-      assertEquals(List.of("b", "c", "d"), elementsInInsertionOrder(right));
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(left));
+      assertEquals(Set.of("b", "c", "d"), unorderedElements(right));
     }
 
     @Test
@@ -960,20 +956,19 @@ public final class PySetTest {
 
       set.ixor(PySet.of("b", "d", "e"));
 
-      // in-place operators keep the insertion order: the survivors, then the new ones in the order of the argument
-      assertEquals(List.of("a", "c", "d", "e"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("a", "c", "d", "e"), unorderedElements(set));
     }
 
     @Test
-    public void ixorIorIandAndIsubAcrossSeveralRebuildsKeepTheInsertionOrder() {
+    public void ixorIorIandAndIsubAcrossSeveralResizesKeepTheMembership() {
       var set = new PySet<Long>();
-      var model = new LinkedHashSet<Long>();
+      var model = new HashSet<Long>();
       for (var i = 0L; i < 300L; i += 2L) {
         set.add(i);
         model.add(i);
       }
       var other = new PySet<Long>();
-      var otherModel = new LinkedHashSet<Long>();
+      var otherModel = new HashSet<Long>();
       for (var i = 0L; i < 300L; i += 3L) {
         other.add(i);
         otherModel.add(i);
@@ -985,26 +980,26 @@ public final class PySetTest {
           model.add(element);
         }
       }
-      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+      assertEquals(model, unorderedElements(set));
 
       set.ior(other);
       model.addAll(otherModel);
-      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+      assertEquals(model, unorderedElements(set));
 
       set.isub(PySet.of(0L, 2L, 3L, 150L));
       model.removeAll(Set.of(0L, 2L, 3L, 150L));
-      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+      assertEquals(model, unorderedElements(set));
 
       set.iand(other);
       model.retainAll(otherModel);
-      assertEquals(new ArrayList<>(model), elementsInInsertionOrder(set));
+      assertEquals(model, unorderedElements(set));
     }
 
     @Test
     public void iorWithItselfDoesNothing() {
       var set = PySet.of("a", "b", "c");
       assertSame(set, set.ior(set));
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(set));
     }
 
     @Test
@@ -1013,18 +1008,18 @@ public final class PySetTest {
       assertSame(set, set.iand(new PySet<>()));
       assertEquals(0, set.size());
       assertTrue(set.add("d"));
-      assertEquals(List.of("d"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("d"), unorderedElements(set));
     }
 
     @Test
-    public void resultsOfOperationsOnSetsWithHolesAreCorrect() {
+    public void resultsOfOperationsOnSetsWithDummiesAreCorrect() {
       var left = new PySet<Long>();
       var right = new PySet<Long>();
       for (var i = 0L; i < 50L; i++) {
         left.add(i);
         right.add(i + 25L);
       }
-      for (var i = 0L; i < 50L; i += 2L) {  // holes and tombstones in both operands
+      for (var i = 0L; i < 50L; i += 2L) {  // dummies in both operands
         left.discard(i);
         right.discard(i + 25L);
       }
@@ -1107,8 +1102,8 @@ public final class PySetTest {
 
       assertEquals(Set.of("a", "b", "c", "d", "e", "f"), unorderedElements(result));
       assertEquals(6, result.size());
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(left));
-      assertEquals(List.of("d", "e", "f"), elementsInInsertionOrder(right));
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(left));
+      assertEquals(Set.of("d", "e", "f"), unorderedElements(right));
     }
 
     @Test
@@ -1119,7 +1114,7 @@ public final class PySetTest {
       var result = left.xor(right);
 
       assertEquals(0, result.size());
-      assertTrue(elementsInInsertionOrder(result).isEmpty());
+      assertTrue(elementsInSlotOrder(result).isEmpty());
     }
 
     @Test
@@ -1152,7 +1147,7 @@ public final class PySetTest {
 
       assertEquals(Set.of("a", "b", "c"), unorderedElements(result));
       assertEquals(3, result.size());
-      assertEquals(List.of("d", "e"), elementsInInsertionOrder(right));
+      assertEquals(Set.of("d", "e"), unorderedElements(right));
     }
 
     @Test
@@ -1163,7 +1158,7 @@ public final class PySetTest {
       PySet<String> result = left.sub(right);
 
       assertEquals(0, result.size());
-      assertTrue(elementsInInsertionOrder(result).isEmpty());
+      assertTrue(elementsInSlotOrder(result).isEmpty());
     }
 
     @Test
@@ -1191,11 +1186,11 @@ public final class PySetTest {
     public void inPlaceOperationsReturnTheReceiverAndHandleSelfOperands() {
       var union = PySet.of("a", "b");
       assertSame(union, union.ior(PySet.of("b", "c")));
-      assertEquals(List.of("a", "b", "c"), elementsInInsertionOrder(union));
+      assertEquals(Set.of("a", "b", "c"), unorderedElements(union));
 
       var intersection = PySet.of("a", "b");
       assertSame(intersection, intersection.iand(PySet.of("b", "c")));
-      assertEquals(List.of("b"), elementsInInsertionOrder(intersection));
+      assertEquals(Set.of("b"), unorderedElements(intersection));
       assertSame(intersection, intersection.iand(intersection));
 
       var symmetricDifference = PySet.of("a", "b");
@@ -1241,11 +1236,13 @@ public final class PySetTest {
     }
 
     @Test
-    public void frozenSetJavaViewPreservesOrderAndIsReadOnly() {
+    public void frozenSetJavaViewIsReadOnly() {
       var frozen = PySet.frozen("a", "b");
       var view = frozen.asJavaSet();
 
-      assertEquals(List.of("a", "b"), new ArrayList<>(view));
+      assertEquals(2, view.size());
+      assertTrue(view.contains("a"));
+      assertTrue(view.contains("b"));
       assertThrows(UnsupportedOperationException.class, () -> view.add("c"));
     }
 
@@ -1282,8 +1279,8 @@ public final class PySetTest {
 
       set.add("c");
       set.discard("a");
-      assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
-      assertEquals(List.of("b", "c"), elementsInInsertionOrder(set));
+      assertEquals(Set.of("a", "b"), unorderedElements(frozen));
+      assertEquals(Set.of("b", "c"), unorderedElements(set));
     }
 
     @Test
@@ -1310,11 +1307,11 @@ public final class PySetTest {
         assertEquals(2, frozen.size());
         assertTrue(frozen.contains("a"));
         assertFalse(frozen.contains("c"));
-        assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
+        assertEquals(Set.of("a", "b"), unorderedElements(frozen));
         assertEquals(PySet.of("b", "a").hashCode(), frozen.hashCode());
         assertEquals(frozen, PySet.frozen("b", "a"));
         assertTrue(frozen.asJavaSet().contains("a"));
-        assertEquals(List.of("a", "b"), new ArrayList<>(frozen.asJavaSet()));
+        assertEquals(Set.of("a", "b"), new HashSet<>(frozen.asJavaSet()));
         // a frozen set read from another thread keeps its frozen status in the results
         var union = frozen.or(PySet.of("c"));
         assertTrue(union.isFrozen());
@@ -1345,9 +1342,8 @@ public final class PySetTest {
         assertThrows(PyRuntimeError.class, local::copy);
         assertThrows(PyRuntimeError.class, local::mutableCopy);
         assertThrows(PyRuntimeError.class, local::freeze);
-        assertThrows(PyRuntimeError.class, local::entryCount);
+        assertThrows(PyRuntimeError.class, local::slotCount);
         assertThrows(PyRuntimeError.class, () -> local.valueAt(0));
-        assertThrows(PyRuntimeError.class, local::layoutVersion);
         assertThrows(PyRuntimeError.class, () -> local.isdisjoint(new PySet<>()));
         assertThrows(PyRuntimeError.class, () -> local.issubset(new PySet<>()));
         assertThrows(PyRuntimeError.class, () -> local.issuperset(new PySet<>()));
@@ -1357,7 +1353,7 @@ public final class PySetTest {
         assertThrows(PyRuntimeError.class, () -> local.isub(new PySet<>()));
       });
       // the failed calls from the other thread changed nothing
-      assertEquals(List.of("a", "b"), elementsInInsertionOrder(local));
+      assertEquals(Set.of("a", "b"), unorderedElements(local));
     }
 
     @Test
@@ -1369,8 +1365,8 @@ public final class PySetTest {
       assertTrue(frozen.isFrozen());
       assertTrue(refrozen.isFrozen());
       assertEquals(frozen, refrozen);
-      assertEquals(List.of("a", "b"), elementsInInsertionOrder(frozen));
-      assertEquals(List.of("a", "b"), elementsInInsertionOrder(refrozen));
+      assertEquals(Set.of("a", "b"), unorderedElements(frozen));
+      assertEquals(Set.of("a", "b"), unorderedElements(refrozen));
     }
 
     @Test
@@ -1388,7 +1384,7 @@ public final class PySetTest {
     }
 
     @Test
-    public void frozenCopyOfAChurnedSetHasNoHolesAndStaysFrozen() {
+    public void frozenCopyOfAChurnedSetHasNoDummiesAndStaysFrozen() throws ReflectiveOperationException {
       var set = new PySet<Long>();
       for (var i = 0L; i < 100L; i++) {
         set.add(i);
@@ -1399,7 +1395,7 @@ public final class PySetTest {
       var frozen = set.freeze();
 
       assertEquals(50, frozen.size());
-      assertEquals(50, frozen.entryCount());
+      assertEquals(50, (int) field(frozen, "fill"));  // no dummy in the frozen copy
       assertThrows(PyRuntimeError.class, () -> frozen.add(1_000L));
       for (var i = 0L; i < 100L; i++) {
         assertEquals(i % 2L == 1L, frozen.contains(i), "element " + i);
@@ -1446,7 +1442,7 @@ public final class PySetTest {
     }
 
     @Test
-    public void hashDoesNotDependOnTheInsertionOrderOrOnTheHoles() {
+    public void equalityDoesNotDependOnTheTableLayout() {
       var churned = new PySet<String>();
       for (var i = 0; i < 100; i++) {
         churned.add("element " + i);
@@ -1470,7 +1466,9 @@ public final class PySetTest {
     @Test
     public void toStringFollowsHouseStyle() {
       assertEquals("PySet{}", new PySet<String>().toString());
-      assertEquals("PySet{a, b}", PySet.of("a", "b").toString());
+      // the elements are printed in table order, which Python does not specify
+      var repr = PySet.of("a", "b").toString();
+      assertTrue(repr.equals("PySet{a, b}") || repr.equals("PySet{b, a}"), repr);
     }
 
     @Test
@@ -1496,7 +1494,7 @@ public final class PySetTest {
       var view = set.asJavaSet();
       var iterator = view.iterator();
       assertTrue(iterator.hasNext());
-      assertEquals("a", iterator.next());
+      assertNotNull(iterator.next());
       set.add("d");
       assertThrows(ConcurrentModificationException.class, iterator::next);
     }
@@ -1535,6 +1533,7 @@ public final class PySetTest {
       assertEquals(3, view.size());
       assertFalse(view.contains(2L));
       assertTrue(view.contains(4L));
+      // 1, 2 and 3 sit at their own slots, 4 is added at slot 4: the table order is 1, 3, 4
       assertEquals(List.of(1L, 3L, 4L), new ArrayList<>(view));
     }
   }

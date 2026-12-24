@@ -87,23 +87,25 @@ public final class IteratorIntrinsicTest {
   }
 
   @Test
-  public void setIteratorPreservesInsertionOrder() {
+  public void setIteratorScansTheTableSlotsInOrder() {
     var iterator = $iterator$(PySet.of(3L, 1L, 2L));
 
-    assertEquals(3L, IteratorIntrinsics.$next$(iterator));
+    // 1, 2 and 3 are stored at their own slots (a Long hashes to itself): the iteration
+    // follows the table order, like CPython's set iterator
     assertEquals(1L, IteratorIntrinsics.$next$(iterator));
     assertEquals(2L, IteratorIntrinsics.$next$(iterator));
+    assertEquals(3L, IteratorIntrinsics.$next$(iterator));
     assertNull(IteratorIntrinsics.$next$(iterator));
   }
 
   @Test
-  public void frozenSetIteratorPreservesInsertionOrder() {
+  public void frozenSetIteratorScansTheTableSlotsInOrder() {
     var frozen = PySet.frozen(3L, 1L, 2L);
     var iterator = $iterator$(frozen);
 
-    assertEquals(3L, IteratorIntrinsics.$next$(iterator));
     assertEquals(1L, IteratorIntrinsics.$next$(iterator));
     assertEquals(2L, IteratorIntrinsics.$next$(iterator));
+    assertEquals(3L, IteratorIntrinsics.$next$(iterator));
     assertNull(IteratorIntrinsics.$next$(iterator));
   }
 

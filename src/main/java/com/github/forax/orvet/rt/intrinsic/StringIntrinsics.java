@@ -518,7 +518,7 @@ public final class StringIntrinsics {
       var builder = new StringBuilder();
       builder.append('{');
       var first = true;
-      for(var i = 0; i < set.entryCount(); i++) {
+      for(var i = 0; i < set.slotCount(); i++) {
         var value = set.valueAt(i);
         if (value == null) {
           continue;
@@ -545,7 +545,7 @@ public final class StringIntrinsics {
       }
       var builder = new StringBuilder("frozenset({");
       var first = true;
-      for(var i = 0; i < set.entryCount(); i++) {
+      for(var i = 0; i < set.slotCount(); i++) {
         var value = set.valueAt(i);
         if (value == null) {
           continue;
