@@ -408,6 +408,38 @@ public final class PySetTest {
       assertEquals("c", iterator.next());
       assertNull(iterator.next());
     }
+
+    @Test
+    public void pythonIteratorCompletesTheLoopWhenADiscardedElementIsAddedBack() {
+      // discarding then adding an element keeps the live count unchanged, so the
+      // iteration continues
+      var set = PySet.of("a", "b", "c");
+      var iterator = new PyIterator.SetIterator(set, null);
+      assertEquals("a", iterator.next());
+      set.discard("c");
+      set.add("c");
+
+      var visited = new ArrayList<String>();
+      String value;
+      while ((value = (String) iterator.next()) != null) {
+        visited.add(value);
+      }
+      assertEquals(List.of("b", "c"), visited);
+    }
+
+    @Test
+    public void pythonIteratorStaysExhaustedAfterTheSetIsModified() {
+      // once ended, a set iterator never comes back to life
+      var set = PySet.of("a", "b");
+      var iterator = new PyIterator.SetIterator(set, null);
+      assertEquals("a", iterator.next());
+      assertEquals("b", iterator.next());
+      assertNull(iterator.next());
+
+      set.add("c");
+      assertNull(iterator.next());
+      assertNull(iterator.next());
+    }
   }
 
 

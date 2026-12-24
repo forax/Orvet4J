@@ -60,7 +60,11 @@ public sealed interface PyIterator {
 
     public Object next() {
       checkOwner();
+      if (index < 0) {  // permanently exhausted
+        return null;
+      }
       if (index >= list.size()) {  // may change at runtime
+        index = -1;  // stay exhausted even if the list grows back
         return null;
       }
       return list.get(index++);
@@ -79,20 +83,25 @@ public sealed interface PyIterator {
   /// "Set changed size during iteration".
   final class SetIterator implements PyIterator {
     private final PySet<?> set;
-    private final long version;
+    private final int size;
     private final Thread ownerThread;
     private int index;
+    private boolean exhausted;
 
     public SetIterator(PySet<?> set, Thread ownerThread) {
       this.set = set;
-      this.version = set.layoutVersion();  // do owner check
+      this.size = set.size();  // do owner check
       this.ownerThread = ownerThread;
       super();
     }
 
     public Object next() {
       checkOwner();
-      if (version != set.layoutVersion()) {
+      if (exhausted) {
+        return null;
+      }
+      if (size != set.size()) {
+        exhausted = true;  // stay exhausted
         throw new PyRuntimeError("Set changed size during iteration");
       }
       while (index < set.entryCount()) {
@@ -101,6 +110,7 @@ public sealed interface PyIterator {
           return value;
         }
       }
+      exhausted = true;
       return null;
     }
 
@@ -546,7 +556,11 @@ public sealed interface PyIterator {
 
     public Object next() {
       checkOwner();
-      if (index < 0 || index >= list.size()) {  // may change at runtime
+      if (index < 0) {  // permanently exhausted
+        return null;
+      }
+      if (index >= list.size()) {  // may change at runtime
+        index = -1;  // stay exhausted even if the list grows back, like CPython
         return null;
       }
       return list.get(index--);

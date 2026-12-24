@@ -89,12 +89,15 @@ public final class PyIteratorTest {
       list.set(1, "updated");
       assertEquals("updated", iterator.next());
 
-      assertNull(iterator.next());
-
-      // ListIterator does not become permanently exhausted: it checks the current size
-      // every time next() is called.
+      // appends are observed while the iterator is still active, like CPython
       list.append("appended");
       assertEquals("appended", iterator.next());
+
+      // ListIterator stays exhausted once it has ended,
+      // even if the list is appended to again.
+      assertNull(iterator.next());
+      list.append("appended again");
+      assertNull(iterator.next());
       assertNull(iterator.next());
     }
 
@@ -694,23 +697,22 @@ public final class PyIteratorTest {
     }
 
     @Test
-    public void reversedListIteratorSuspendsWhenTheListShrinksAndResumesWhenItGrowsBack() {
+    public void reversedListIteratorStaysExhaustedWhenTheListShrinksBelowTheNextIndex() {
       var list = new PyList<>("first", "second", "third");
       var iterator = new PyIterator.ReversedListIterator(list);
 
       assertEquals("third", iterator.next());
 
-      // the list shrinks below the next index: iteration suspends instead of failing
+      // the list shrinks below the next index: the iterator is exhausted
       list.remove(1);
-      list.remove(1);  // now ["first"]
+      list.remove(1);
 
       assertNull(iterator.next());
 
-      // the list grows back: iteration resumes at the next index
+      // the list grows back: the iterator stays exhausted
       list.append("appended");
 
-      assertEquals("appended", iterator.next());
-      assertEquals("first", iterator.next());
+      assertNull(iterator.next());
       assertNull(iterator.next());
     }
 
