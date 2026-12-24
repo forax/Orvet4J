@@ -128,7 +128,7 @@ public final class IteratorIntrinsics {
       case PyDict<?,?> dict -> { return new ReversedDictViewIterator(dict, PyDictView.Kind.KEYS); }
       case PyDictView view -> { return new ReversedDictViewIterator(view.dict(), view.kind()); }
       case PyRange.PyRangeSmall range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
-      case PyRange.PyRangeBig range -> { return externalIterator(RangeIntrinsics.reversedRange(range)); }
+      case PyRange.PyRangeBig range -> { return externalIterator(RangeIntrinsics.genericReversedRange(range)); }
       default -> throw new PyTypeError("'" + typeName(value) + "' object is not reversible");
     }
   }

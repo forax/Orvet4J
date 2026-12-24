@@ -25,6 +25,10 @@ public final class RangeIntrinsicsTest {
     return RangeIntrinsics.newRange(start, stop, step);
   }
 
+  private static PyRangeSmall smallRange(long start, long stop, long step) {
+    return (PyRangeSmall) range(start, stop, step);
+  }
+
   @Test
   public void theShapeDependsOnTheSpan() {
     assertInstanceOf(PyRangeSmall.class, range(0, 10, 3));
@@ -147,26 +151,36 @@ public final class RangeIntrinsicsTest {
 
   @Test
   public void reversedRangeWalksTheElementsInReverseOrder() {
-    assertEquals("4 2 0 ", elements(RangeIntrinsics.reversedRange(range(0, 5, 2))));
-    assertEquals("1 2 3 4 ", elements(RangeIntrinsics.reversedRange(range(4, 0, -1))));
-    assertEquals("42 ", elements(RangeIntrinsics.reversedRange(range(42, 43, 1))));
-    assertEquals("", elements(RangeIntrinsics.reversedRange(range(0, 0, 1))));
-    assertEquals("", elements(RangeIntrinsics.reversedRange(range(5, 2, 1))));
-    assertEquals("", elements(RangeIntrinsics.reversedRange(range(0, 10, -1))));
+    assertEquals("4 2 0 ", elements(RangeIntrinsics.reversedRange(smallRange(0, 5, 2))));
+    assertEquals("1 2 3 4 ", elements(RangeIntrinsics.reversedRange(smallRange(4, 0, -1))));
+    assertEquals("42 ", elements(RangeIntrinsics.reversedRange(smallRange(42, 43, 1))));
+    assertEquals("", elements(RangeIntrinsics.reversedRange(smallRange(0, 0, 1))));
+    assertEquals("", elements(RangeIntrinsics.reversedRange(smallRange(5, 2, 1))));
+    assertEquals("", elements(RangeIntrinsics.reversedRange(smallRange(0, 10, -1))));
+  }
+
+  @Test
+  public void genericReversedRangeWalksTheElementsInReverseOrder() {
+    assertEquals("4 2 0 ", elements(RangeIntrinsics.genericReversedRange(range(0, 5, 2))));
+    assertEquals("1 2 3 4 ", elements(RangeIntrinsics.genericReversedRange(range(4, 0, -1))));
+    assertEquals("42 ", elements(RangeIntrinsics.genericReversedRange(range(42, 43, 1))));
+    assertEquals("", elements(RangeIntrinsics.genericReversedRange(range(0, 0, 1))));
+    assertEquals("", elements(RangeIntrinsics.genericReversedRange(range(5, 2, 1))));
+    assertEquals("", elements(RangeIntrinsics.genericReversedRange(range(0, 10, -1))));
   }
 
   @Test
   public void reversedRangeKeepsTheReversedShapeSmallWhenPossible() {
-    assertInstanceOf(PyRangeSmall.class, RangeIntrinsics.reversedRange(range(0, 10, 3)));
+    assertInstanceOf(PyRangeSmall.class, RangeIntrinsics.reversedRange(smallRange(0, 10, 3)));
     assertInstanceOf(PyRangeBig.class,
-        RangeIntrinsics.reversedRange(range(Long.MIN_VALUE, Long.MAX_VALUE, 1)));
+        RangeIntrinsics.genericReversedRange(range(Long.MIN_VALUE, Long.MAX_VALUE, 1)));
   }
 
   @Test
   public void reversedRangeHandlesValuesBeyondTheLongLimits() {
     // range(Long.MIN_VALUE, Long.MAX_VALUE, 1) has 2**64 - 1 elements; the reversed range
     // starts at Long.MAX_VALUE - 1, steps by -1 and ends at Long.MIN_VALUE
-    var reversed = RangeIntrinsics.reversedRange(range(Long.MIN_VALUE, Long.MAX_VALUE, 1));
+    var reversed = RangeIntrinsics.genericReversedRange(range(Long.MIN_VALUE, Long.MAX_VALUE, 1));
     assertEquals(Long.MAX_VALUE - 1, RangeIntrinsics.$getItem$(reversed, 0L));
     assertEquals(Long.MIN_VALUE, RangeIntrinsics.$getItem$(reversed, -1L));
   }

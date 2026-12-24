@@ -1,6 +1,5 @@
 package com.github.forax.orvet.rt.intrinsic;
 
-import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PyRange.PyRangeBig;
@@ -142,7 +141,20 @@ public final class RangeIntrinsics {
   }
 
   /// The range that `reversed()` iterates: the same elements in reverse order.
-  public static PyRange reversedRange(PyRange range) {   // FIXME
+  public static PyRange reversedRange(PyRangeSmall range) {
+    try {
+      var step = Math.negateExact(range.step());
+      if (range.length() == 0) {
+        return PyRange.of(range.start(), range.start(), step);  // empty stays empty
+      }
+      var last = range.start() + (range.length() - 1) * range.step();   // fits: see PyRange
+      return PyRange.of(last, Math.subtractExact(range.start(), range.step()), step);
+    } catch (ArithmeticException e) {
+      return genericReversedRange(range);
+    }
+  }
+
+  public static PyRange genericReversedRange(PyRange range) {
     var start = bigStart(range);
     var step = bigStep(range);
     var length = bigLength(range);
