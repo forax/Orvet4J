@@ -524,7 +524,7 @@ public final class ASTBuilderTest {
     assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
     assertUnsupported("await x\n", "await", 1, 0);
-    assertUnsupported("x = yield\n", "yield", 1, 4);
+    assertUnsupported("x = yield\n", "yield expression", 1, 4);
   }
 
   @Test
@@ -664,7 +664,6 @@ public final class ASTBuilderTest {
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);
     assertUnsupported("match x:\n    case 1:\n        pass\n", "match", 1, 0);
     assertUnsupported("type X = int\n", "type alias", 1, 0);
-    assertUnsupported("yield x\n", "yield", 1, 0);
     assertUnsupported("async for x in y:\n    pass\n", "async for", 1, 0);
   }
 
@@ -926,7 +925,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false, false, false);
+      return new Script(block(1, 1, stmts), false, false, false, false, -1, -1);
     }
 
     private static Expr.Name name(String id) {
@@ -1102,7 +1101,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false, false, false);
+          1, 1)), 1, 1), false, false, false, false, -1, -1);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1990,6 +1989,148 @@ public final class ASTBuilderTest {
     public void aLambdaInsideAComprehensionIterableFlagsTheScript() {
       var script = ASTBuilder.createScript("v = [x for x in (lambda: xs)()]\n");
       assertTrue(script.hasLambdaInComprehension());
+    }
+  }
+
+  @Nested
+  public final class Yields {
+    private static Stmt.FunctionDef functionNamed(Script script, String name) {
+      for (var stmt : script.body().stmts()) {
+        if (stmt instanceof Stmt.FunctionDef def && def.name().equals(name)) {
+          return def;
+        }
+      }
+      throw new AssertionError("no function named '" + name + "'");
+    }
+
+    @Test
+    public void yieldWithValue() {
+      assertAst("""
+        def gen():
+            yield 42
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (yield 42))))""");
+    }
+
+    @Test
+    public void bareYieldYieldsNone() {
+      assertAst("""
+        def gen():
+            yield
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (yield None))))""");
+    }
+
+    @Test
+    public void multipleYieldsContinueTheControlFlow() {
+      assertAst("""
+        def gen():
+            yield 1
+            yield 2
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (yield 1) (yield 2))))""");
+    }
+
+    @Test
+    public void yieldOfATuple() {
+      assertAst("""
+        def gen():
+            yield 1, 2
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (yield (tuple 1 2)))))""");
+    }
+
+    @Test
+    public void yieldPositions() {
+      assertAstAt("""
+        def gen():
+            yield 42
+        """, """
+        (block@1:0 (def@1:0 gen [] rest=- kwrest=- (block@2:4 (yield@2:4 42@2:10))))""");
+    }
+
+    @Test
+    public void yieldOutsideAFunctionIsASyntaxError() {
+      assertSyntaxError("yield 1", 1, 0);
+    }
+
+    @Test
+    public void yieldFromIsUnsupported() {
+      assertUnsupported("""
+        def gen():
+            yield from xs
+        """, "yield from", 2, 10);
+    }
+
+    @Test
+    public void yieldExpressionIsUnsupported() {
+      assertUnsupported("""
+        def gen():
+            x = yield 42
+        """, "yield expression", 2, 8);
+    }
+
+    @Test
+    public void yieldExpressionInParenthesesIsUnsupported() {
+      assertUnsupported("""
+        def gen():
+            x = (yield 42)
+        """, "yield expression", 2, 9);
+    }
+
+    @Test
+    public void aScriptWithAYieldFlagsTheScript() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            yield 1
+        """);
+      assertTrue(script.hasYield());
+      assertEquals(2, script.firstYieldLine());
+      assertEquals(4, script.firstYieldColumn());
+    }
+
+    @Test
+    public void aScriptWithoutYieldDoesNotFlagTheScript() {
+      var script = ASTBuilder.createScript("""
+        def f():
+            return 1
+        """);
+      assertFalse(script.hasYield());
+      assertEquals(-1, script.firstYieldLine());
+    }
+
+    @Test
+    public void theFirstYieldOfTheScriptWins() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            yield 1
+            def nested():
+                yield 2
+            yield 3
+        """);
+      assertEquals(2, script.firstYieldLine());
+    }
+
+    @Test
+    public void aYieldInANestedFunctionFlagsTheNestedFunctionOnly() {
+      var script = ASTBuilder.createScript("""
+        def outer():
+            def inner():
+                yield 1
+        """);
+      var outer = functionNamed(script, "outer");
+      var inner = (Stmt.FunctionDef) outer.body().stmts().getFirst();
+      assertFalse(outer.hasYield());
+      assertTrue(inner.hasYield());
+    }
+
+    @Test
+    public void aGeneratorFunctionFlagsItself() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            yield 1
+        """);
+      assertTrue(functionNamed(script, "gen").hasYield());
     }
   }
 }

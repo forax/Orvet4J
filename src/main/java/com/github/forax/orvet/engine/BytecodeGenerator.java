@@ -50,6 +50,7 @@ public final class BytecodeGenerator {
   private static final String GEN_PACKAGE = "com/github/forax/orvet/gen/";
   private static final String RT = "com/github/forax/orvet/rt/RT";
   private static final String PY_NONE = "com/github/forax/orvet/rt/PyNone";
+  private static final String PY_GENERATOR = "com/github/forax/orvet/rt/PyGenerator";
   private static final String PY_ELLIPSIS = "com/github/forax/orvet/rt/PyEllipsis";
   private static final String PY_DICT = "com/github/forax/orvet/rt/PyDict";
   private static final String PY_TUPLE = "com/github/forax/orvet/rt/PyTuple";
@@ -619,6 +620,10 @@ public final class BytecodeGenerator {
             mv.visitVarInsn(ALOAD, result);
           }
           mv.visitInsn(ARETURN);
+        }
+        case Stmt.Yield s -> {
+          expr(s.value());
+          mv.visitMethodInsn(INVOKESTATIC, PY_GENERATOR, "yieldValue", "(" + O + ")V", false);
         }
         case Stmt.Break _ -> {
           emitFinalizers(breakFinallyDepth);

@@ -16,7 +16,13 @@ import java.math.BigInteger;
 /// Iterators used by `for` or tuple extraction are *internal* because they can not escape
 /// to Python. The oethers are *external* and because they are mutable, they need to check
 /// the thread ownership.
-public sealed interface PyIterator {
+public sealed interface PyIterator permits
+    PyIterator.TupleIterator, PyIterator.ListIterator, PyIterator.SetIterator,
+    PyIterator.StringIterator, PyIterator.DictViewIterator, PyIterator.SmallRangeIterator,
+    PyIterator.BigRangeIterator, PyIterator.EnumerateIterator, PyIterator.FilterIterator,
+    PyIterator.MapIterator, PyIterator.ZipIterator, PyIterator.ReversedTupleIterator,
+    PyIterator.ReversedListIterator, PyIterator.ReversedStringIterator,
+    PyIterator.ReversedDictViewIterator, PyIterator.ForeignIterator, PyGenerator {
   // Each concrete iterator embeds its own ownership check so the JIT can inline `next()`
   // and scalar-replace the iterators that do not escape.
 

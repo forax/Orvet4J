@@ -72,6 +72,7 @@ final class ASTPrinter {
       case Stmt.AugAssign s -> node("augassign", l, c, s.op().symbol(), target(s.target()), expr(s.value()));
       case Stmt.Del s -> node("del", l, c, s.targets().stream().map(this::target).toList());
       case Stmt.Return s -> node("return", l, c, expr(s.value()));
+      case Stmt.Yield s -> node("yield", l, c, expr(s.value()));
       case Stmt.Break _ -> node("break", l, c);
       case Stmt.Continue _ -> node("continue", l, c);
       case Stmt.Raise s -> node("raise", l, c, expr(s.exception()));

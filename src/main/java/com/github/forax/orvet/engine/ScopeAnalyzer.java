@@ -294,7 +294,7 @@ public final class ScopeAnalyzer {
         }
         case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Collect _,
              Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.FunctionDef _, Stmt.Import _,
-             Stmt.Raise _, Stmt.Return _ -> { }
+             Stmt.Raise _, Stmt.Return _, Stmt.Yield _ -> { }
       }
     }
   }
@@ -372,6 +372,7 @@ public final class ScopeAnalyzer {
         rejectTransferInFinally("'return'", finallyDepth, stmt);
         collectExprBindings(value, scope, inLoop);
       }
+      case Stmt.Yield(var value, _, _) -> collectExprBindings(value, scope, inLoop);
       case Stmt.Break _ -> rejectTransferInFinally("'break'", finallyDepth, stmt);
       case Stmt.Continue _ -> rejectTransferInFinally("'continue'", finallyDepth, stmt);
       case Stmt.If(var test, var body, var orElse, _, _) -> {
@@ -662,6 +663,7 @@ public final class ScopeAnalyzer {
         }
       }
       case Stmt.Return(var value, _, _) -> resolveExpr(value, scope, comprehensionBindings);
+      case Stmt.Yield(var value, _, _) -> resolveExpr(value, scope, comprehensionBindings);
       case Stmt.Break _, Stmt.Continue _ -> { }
       case Stmt.If(var test, var body, var orElse, _, _) -> {
         resolveExpr(test, scope, comprehensionBindings);
@@ -1046,6 +1048,11 @@ public final class ScopeAnalyzer {
       case Stmt.Return(var value, _, _) -> {
         checkExpr(value, scope, assigned, Set.of());
         return Optional.empty();
+      }
+      case Stmt.Yield(var value, _, _) -> {
+        // a yield suspends the generator, it does not terminate the control flow
+        checkExpr(value, scope, assigned, Set.of());
+        return Optional.of(assigned);
       }
       case Stmt.Break(_, _) -> {
         if (loop == null) {

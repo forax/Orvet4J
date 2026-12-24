@@ -67,6 +67,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `Ellipsis`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries, sets and ranges |
+| Generators | Generator functions (`yield value`, bare `yield`), lazy iteration with `for` loops<br/>and the iterator builtins, `next()` with an optional default value |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 | Exceptions | `raise expr`, `assert`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |
 
@@ -84,6 +85,8 @@ Some implementation details are worth noting:
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
+- Generator functions run on the OpenJDK Continuation API (`jdk.internal.vm`).
+  A script containing `yield` requires the JVM option `--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED`.
 - The runtime is designed for concurrency (no GIL); mutable objects are confined to their owner thread,
   and global bindings have volatile semantics.
 
@@ -94,7 +97,8 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- Generator expressions and lazy sequences.
+- Generator expressions, `yield from`, `send()`, `throw()` and `close()` on generators, and
+  exposing the return value of a generator through `StopIteration`.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.
@@ -164,6 +168,14 @@ After building the project, run a Python script with:
 
 ```bash
 java -jar target/orvet4j-0.1.jar hello.py
+```
+
+A script containing `yield` additionally requires the OpenJDK Continuation API to be accessible,
+so start the JVM with the module opening below (compilation fails with a message naming the option
+when it is missing, and scripts without generator do not need it):
+
+```bash
+java --add-opens=java.base/jdk.internal.vm=ALL-UNNAMED -jar target/orvet4j-0.1.jar generator.py
 ```
 
 The launcher accepts the following options:

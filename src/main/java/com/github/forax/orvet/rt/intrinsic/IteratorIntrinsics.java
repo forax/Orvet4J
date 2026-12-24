@@ -5,6 +5,7 @@ import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
 import com.github.forax.orvet.rt.PyIterator.DictViewIterator;
@@ -111,6 +112,7 @@ public final class IteratorIntrinsics {
       case ReversedTupleIterator it -> { return it.next(); }
       case ReversedListIterator it -> { return it.next(); }
       case ReversedDictViewIterator it -> { return it.next(); }
+      case PyGenerator it -> { return it.next(); }
       default -> throw new PyTypeError("'" + typeName(iterator) + "' object is not an iterator");
     }
   }

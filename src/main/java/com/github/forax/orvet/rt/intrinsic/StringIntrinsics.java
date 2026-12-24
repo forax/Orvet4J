@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
@@ -241,6 +242,7 @@ public final class StringIntrinsics {
       case PyRange r -> { return rangeRepr(r); }
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
+      case PyGenerator g -> { return g.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.str(foreign); }
       case PyBaseException exception -> { return exceptionMessage(exception); }
       default -> throw unconvertible("str", value);
@@ -266,6 +268,7 @@ public final class StringIntrinsics {
       case PyRange r -> { return rangeRepr(r); }
       case PySlice s -> { return s.toString(); }
       case PyType t -> { return t.toString(); }
+      case PyGenerator g -> { return g.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.repr(foreign); }
       case PyBaseException exception -> {
         return exceptionClassName(exception) + '(' + quoteString(exceptionMessage(exception)) + ')';

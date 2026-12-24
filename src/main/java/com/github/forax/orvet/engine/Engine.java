@@ -8,6 +8,7 @@ import com.github.forax.orvet.ast.Target;
 import com.github.forax.orvet.rt.Dictionary;
 import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
+import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.RT;
 import com.github.forax.orvet.rt.error.PySystemExit;
 
@@ -29,6 +30,7 @@ public final class Engine {
 
   /// Compiles the script eagerly and returns its `__main__`; function bodies are compiled on their first call.
   public static MethodHandle compile(ModuleContext context, Script script) {
+    checkGeneratorSupport(script);
     var internalName = "com/github/forax/orvet/gen/Script";
     var dictionary = new Dictionary();
     if (script.hasLambdaInComprehension()) {
@@ -107,6 +109,7 @@ public final class Engine {
   public static void compileTheWorld(FunctionScopeContext context, Script script) {
     Objects.requireNonNull(context);
     Objects.requireNonNull(script);
+    checkGeneratorSupport(script);
 
     var internalName = "com/github/forax/orvet/gen/Script";
     var dictionary = new Dictionary();
@@ -116,6 +119,15 @@ public final class Engine {
     BytecodeGenerator.generateScript(context, dictionary, script, internalName);
 
     compileModuleStatements(context, script.body().stmts());
+  }
+
+  /// A script containing `yield` needs the OpenJDK Continuation API; the check is applied
+  /// at compile time, so a script without generator fails only if it is actually run with
+  /// the JVM option absent. Scripts without `yield` never require the option.
+  private static void checkGeneratorSupport(Script script) {
+    if (script.hasYield()) {
+      PyGenerator.checkSupported(script.firstYieldLine(), script.firstYieldColumn());
+    }
   }
 
   private static void compileModuleStatements(FunctionScopeContext scopeContext,
@@ -179,6 +191,7 @@ public final class Engine {
         }
         case Stmt.Break _, Stmt.Continue _, Stmt.Global _, Stmt.Import _,
              Stmt.Return _ -> {}
+        case Stmt.Yield _ -> { }  // unreachable: a yield is rejected outside a function
       }
     }
   }

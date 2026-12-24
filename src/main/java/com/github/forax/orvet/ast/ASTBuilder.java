@@ -180,6 +180,9 @@ public final class ASTBuilder {
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
   private boolean lambdaInComprehensionSeen;
+  private boolean yieldSeen;
+  private int firstYieldLine = -1;  // never reset, the position of the first yield parsed
+  private int firstYieldColumn = -1;
 
   private record ComprehensionFrame(HashMap<String, NameContext> iterationTargets,
                                     HashSet<String> activeIterationNames) {}
@@ -210,8 +213,12 @@ public final class ASTBuilder {
     var tree = parser.file_input();
     var builder = new ASTBuilder(input);
     var body = builder.fileInput(tree);
+    // the script-level yield flag can not reuse yieldSeen: functionBody restores it to
+    // the value saved before a function body was parsed; the position of the first yield,
+    // written once and never reset, tracks a yield seen anywhere in the script
     return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen,
-        builder.lambdaInComprehensionSeen);
+        builder.lambdaInComprehensionSeen, builder.firstYieldLine != -1,
+        builder.firstYieldLine, builder.firstYieldColumn);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -349,7 +356,7 @@ public final class ASTBuilder {
       case Raise_stmtContext c -> out.add(raiseStmt(c));
       case Pass_stmtContext _ -> { }
       case Del_stmtContext c -> out.add(delStmt(c));
-      case Yield_stmtContext c -> throw unsupported("yield", c);
+      case Yield_stmtContext c -> out.add(yieldStmt(c));
       case Assert_stmtContext c -> out.add(assertStmt(c));
       case Break_stmtContext c -> {
         if (loopDepth == 0) {
@@ -378,6 +385,29 @@ public final class ASTBuilder {
         ? new Expr.NoneLiteral(line(ctx), column(ctx))
         : starExpressions(value);
     return new Stmt.Return(expr, line(ctx), column(ctx));
+  }
+
+  private Stmt yieldStmt(Yield_stmtContext ctx) {
+    if (!inFunction) {
+      throw syntaxError("'yield' outside function", ctx);
+    }
+    return yieldExpr(one(ctx, Yield_exprContext.class));
+  }
+
+  private Stmt yieldExpr(Yield_exprContext ctx) {
+    if (has(ctx, "from")) {
+      throw unsupported("yield from", terminal(ctx, "from"));
+    }
+    var expressions = one(ctx, Star_expressionsContext.class);
+    var value = expressions == null
+        ? new Expr.NoneLiteral(line(ctx), column(ctx))
+        : starExpressions(expressions);
+    if (firstYieldLine == -1) {
+      firstYieldLine = line(ctx);
+      firstYieldColumn = column(ctx);
+    }
+    yieldSeen = true;
+    return new Stmt.Yield(value, line(ctx), column(ctx));
   }
 
   private Stmt importStmt(Import_stmtContext ctx) {
@@ -485,7 +515,7 @@ public final class ASTBuilder {
 
   private Expr annotatedRhs(Annotated_rhsContext ctx) {
     return switch (ctx.getChild(0)) {
-      case Yield_exprContext y -> throw unsupported("yield", y);
+      case Yield_exprContext y -> throw unsupported("yield expression", y);
       case Star_expressionsContext s -> starExpressions(s);
       default -> throw new AssertionError(ctx.getText());
     };
@@ -722,7 +752,7 @@ public final class ASTBuilder {
     return new Stmt.FunctionDef(name, parameterList.parameters(), parameterList.positionalOnlyCount(),
         parameterList.keywordOnlyCount(),
         Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
-        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(),
+        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(), body.hasYield(),
         body.block(), line(ctx), column(ctx));
   }
 
@@ -747,7 +777,7 @@ public final class ASTBuilder {
     var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
         parameterList.keywordOnlyCount(),
         Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
-        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(),
+        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(), body.hasYield(),
         body.block(), line(ctx), column(ctx));
     return new Expr.Lambda(functionDef, line(ctx), column(ctx));
   }
@@ -837,7 +867,8 @@ public final class ASTBuilder {
       Block block,
       boolean hasNamedAssignment,
       boolean hasLambda,
-      boolean hasGlobalDeclaration
+      boolean hasGlobalDeclaration,
+      boolean hasYield
   ) {}
 
   /// Parses the body of a function definition/lambda.
@@ -848,20 +879,23 @@ public final class ASTBuilder {
     var savedGlobalDeclaration = globalDeclarationSeen;
     var savedLambdaSeen = lambdaSeen;
     var savedLambdaInComprehension = lambdaInComprehensionSeen;
+    var savedYieldSeen = yieldSeen;
     inFunction = true;
     loopDepth = 0;  // a function body resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
     globalDeclarationSeen = false;  // and the global declaration seen
     lambdaSeen = false;  // and the lambda seen
     lambdaInComprehensionSeen = false;  // and the comprehension lambda seen
+    yieldSeen = false;  // and the yield seen
     var block = body.get();
-    var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, globalDeclarationSeen);
+    var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, globalDeclarationSeen, yieldSeen);
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
     lambdaSeen = savedLambdaSeen;
     lambdaInComprehensionSeen = savedLambdaInComprehension;
+    yieldSeen = savedYieldSeen;
     return functionBody;
   }
 
@@ -1628,7 +1662,7 @@ public final class ASTBuilder {
 
   private Expr group(GroupContext ctx) {
     return switch (ctx.getChild(1)) {
-      case Yield_exprContext y -> throw unsupported("yield", y);
+      case Yield_exprContext y -> throw unsupported("yield expression", y);
       case Named_expressionContext n -> namedExpression(n);
       default -> throw new AssertionError(ctx.getText());
     };
