@@ -11,18 +11,18 @@ import com.github.forax.orvet.rt.PyTuple.PyTuple4;
 import com.github.forax.orvet.rt.PyTuple.PyTupleN;
 import com.github.forax.orvet.rt.error.PyValueError;
 
-/// Sequence unpacking, the runtime side of the assignment targets {@code a, b = value},
-/// {@code [a, b] = value} and {@code first, *rest, last = value}.
+/// Sequence unpacking, the runtime side of the assignment targets `a, b = value`,
+/// `[a, b] = value` and `first, *rest, last = value`.
 ///
 /// The bytecode never materializes the extracted values: every operation below either answers
 /// with one element at a time or with the starred result list, and the emitter stores each
 /// answer directly in a JVM local. The size and index arguments of the call sites are bootstrap
-/// arguments, folded as constants by RT.bsmUnpack, so they never travel on the operand stack.
+/// arguments, folded as constants by `RT.bsmUnpack`, so they never travel on the operand stack.
 ///
 /// Every receiver specialization is guarded by an exact concrete-class test (the inline caches of
 /// SpecializationSupport installed for the pattern switches below), so a subclass of a sequence
 /// type can never take a native fast path. The generic fallback uses the existing iteration
-/// protocol: {@code unpackIterator}, which wraps {@code $iterator$}, then {@code $next$}.
+/// protocol: `unpackIterator`, which wraps `$iterator$`, then `$next$`.
 public final class UnpackIntrinsics {
   private UnpackIntrinsics() {
     throw new AssertionError();
@@ -120,8 +120,9 @@ public final class UnpackIntrinsics {
   @Intrinsic
   public static void $unpackPostCheck$(Object unpacked, int expectedSize) {
     switch (unpacked) {
-      case PyTuple _, PyList<?> _, PyIterator.DictIterator _ -> { }  // size already checked by $unpack$
+      case PyTuple _, PyList<?> _ -> { }  // size already checked by $unpack$
       default -> {
+        // Here we still check PyDict iterator because it can be the result of a call to `iter()`
         if (IteratorIntrinsics.$next$(unpacked) != null) {
           throw tooManyValues(expectedSize);
         }

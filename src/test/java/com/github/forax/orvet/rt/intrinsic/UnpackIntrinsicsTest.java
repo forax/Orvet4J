@@ -89,7 +89,7 @@ public final class UnpackIntrinsicsTest {
 
     var unpacked = $unpack$(dict, 2);
 
-    assertInstanceOf(PyIterator.DictIterator.class, unpacked);
+    assertInstanceOf(PyIterator.DictViewIterator.class, unpacked);
     assertEquals("one", $unpackGet$(unpacked, 0, 2));
     assertEquals("two", $unpackGet$(unpacked, 1, 2));
     assertDoesNotThrow(() -> $unpackPostCheck$(unpacked, 2));

@@ -7,7 +7,6 @@ import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyIterator.BigRangeIterator;
-import com.github.forax.orvet.rt.PyIterator.DictIterator;
 import com.github.forax.orvet.rt.PyIterator.DictViewIterator;
 import com.github.forax.orvet.rt.PyIterator.EnumerateIterator;
 import com.github.forax.orvet.rt.PyIterator.FilterIterator;
@@ -45,7 +44,7 @@ public final class IteratorIntrinsics {
       case PyTuple tuple -> { return new TupleIterator(tuple, null); }
       case String string -> { return new StringIterator(string, null); }
       case PyList<?> list -> { return new ListIterator(list, null); }
-      case PyDict<?,?> dict -> { return new DictIterator(dict, null); }
+      case PyDict<?,?> dict -> { return new DictViewIterator(dict, PyDictView.Kind.KEYS, null); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), null); }
       case PySet<?> set -> { return new SetIterator(set, null); }
       case PyIterator iterator -> { return iterator; }
@@ -62,7 +61,7 @@ public final class IteratorIntrinsics {
       case PyTuple tuple -> { return new TupleIterator(tuple, Thread.currentThread()); }
       case String string -> { return new StringIterator(string, Thread.currentThread()); }
       case PyList<?> list -> { return new ListIterator(list, Thread.currentThread()); }
-      case PyDict<?,?> dict -> { return new DictIterator(dict, Thread.currentThread()); }
+      case PyDict<?,?> dict -> { return new DictViewIterator(dict, PyDictView.Kind.KEYS, Thread.currentThread()); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), Thread.currentThread()); }
       case PySet<?> set -> { return new SetIterator(set, Thread.currentThread()); }
       case PyIterator iterator -> { return iterator; }
@@ -82,7 +81,7 @@ public final class IteratorIntrinsics {
       case PyTuple tuple -> { return new TupleIterator(tuple, null); }
       case String string -> { return new StringIterator(string, null); }
       case PyList<?> list -> { return new ListIterator(list, null); }
-      case PyDict<?,?> dict -> { return new DictIterator(dict, null); }
+      case PyDict<?,?> dict -> { return new DictViewIterator(dict, PyDictView.Kind.KEYS, null); }
       case PyDictView view -> { return new DictViewIterator(view.dict(), view.kind(), null); }
       case PySet<?> set -> { return new SetIterator(set, null); }
       case PyRange.PyRangeSmall r -> { return new SmallRangeIterator(r, null); }
@@ -99,7 +98,6 @@ public final class IteratorIntrinsics {
       case StringIterator it -> { return it.next(); }
       case TupleIterator it -> { return it.next(); }
       case ListIterator it -> { return it.next(); }
-      case DictIterator it -> { return it.next(); }
       case DictViewIterator it -> { return it.next(); }
       case SetIterator it -> { return it.next(); }
       case SmallRangeIterator it -> { return it.next(); }
