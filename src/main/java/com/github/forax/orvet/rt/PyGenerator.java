@@ -181,6 +181,7 @@ public final class PyGenerator implements PyIterator {
     }
     injected = exception;
     sent = PyNone.INSTANCE;
+    yielded = null;
     resumeBody();
     return yieldOrStopIteration();
   }

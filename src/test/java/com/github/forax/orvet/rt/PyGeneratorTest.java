@@ -442,6 +442,22 @@ public final class PyGeneratorTest {
     }
 
     @Test
+    public void throwRaisesStopIterationWhenTheBodyCompletesAfterCatching() throws Throwable {
+      var generator = generator(() -> {
+        try {
+          PyGenerator.yieldValue(1L);
+        } catch (PyValueError _) {
+          // swallowed, the body completes
+        }
+      });
+      assertEquals(1L, generator.next());
+      // the body catches the exception and completes without yielding again,
+      // so the throw() must stop the generator, not return a stale yielded value
+      assertThrows(PyStopIteration.class,
+          () -> generator.throwInto(new Object[] { new PyValueError("boom") }));
+    }
+
+    @Test
     public void throwWithAnExceptionClassInstantiatesIt() throws Throwable {
       var generator = generator(() -> {
         try {
