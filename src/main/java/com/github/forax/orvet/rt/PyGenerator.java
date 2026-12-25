@@ -34,6 +34,7 @@ public final class PyGenerator implements PyIterator {
     this.continuation = ContinuationSupport.newContinuation(() -> {
       try {
         run.invokeExact(args);
+        return;
       } catch (Throwable t) {
         throw ContinuationSupport.rethrow(t);
       }

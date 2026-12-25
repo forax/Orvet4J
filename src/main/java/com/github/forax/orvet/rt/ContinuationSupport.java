@@ -67,6 +67,7 @@ final class ContinuationSupport {
   static void resume(Object continuation) {
     try {
       RESUME.invokeExact(continuation);
+      return;
     } catch (Throwable t) {
       throw rethrow(t);
     }
@@ -119,6 +120,7 @@ final class ContinuationSupport {
       if (!(boolean) YIELD.invokeExact()) {
         throw new PyRuntimeError("the generator could not be suspended");
       }
+      return;
     } catch (Throwable t) {
       throw rethrow(t);
     }
