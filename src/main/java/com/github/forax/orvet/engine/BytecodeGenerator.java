@@ -1312,6 +1312,10 @@ public final class BytecodeGenerator {
           storeEnclosingName(a.name());
         }
         case Expr.Lambda l -> functionValue(l.function());
+        case Expr.Yield y -> {
+          expr(y.value());
+          mv.visitMethodInsn(INVOKESTATIC, PY_GENERATOR, "yieldValue", "(" + O + ")" + O, false);
+        }
         case Expr.Compare c -> compareValue(c);
         case Expr.Conditional c -> {
           var orElse = new Label();

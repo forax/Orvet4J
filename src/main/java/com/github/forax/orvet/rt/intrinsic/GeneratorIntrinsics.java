@@ -44,17 +44,20 @@ public final class GeneratorIntrinsics {
     return generator.nextOrThrow();
   }
 
-  /// Python `generator.close()`.
+  /// Resumes the generator by injecting a `GeneratorExit`,
+  /// allowing it to catch the exception and perform cleanup; see `PyGenerator.close()`.
   public static Object _close_(PyGenerator generator) {
     return generator.close();
   }
 
-  /// Python `generator.send(value)`: the value becomes the result of the suspended yield.
+  /// Resumes the generator, the sent value becomes the
+  /// result of the suspended `yield` expression; `send(None)` starts an unstarted generator.
   public static Object _send_(PyGenerator generator, Object value) {
     return generator.send(value);
   }
 
-  /// Python `generator.throw(exc)`, the only argument collected into `args`.
+  /// Raises `exc` at the point of the paused yield, the only
+  /// argument collected into `args`.
   public static Object _throw_(PyGenerator generator, Object[] args) {
     return generator.throwInto(args);
   }

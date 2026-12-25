@@ -495,6 +495,7 @@ public final class ScopeAnalyzer {
         }
         collectExprBindings(value, scope, inLoop);
       }
+      case Expr.Yield(var value, _, _) -> collectExprBindings(value, scope, inLoop);
       case Expr.Lambda(var function, _, _) -> {
         for (var parameter : function.parameters()) {
           var defaultExpr = parameter.defaultExpr();
@@ -813,6 +814,7 @@ public final class ScopeAnalyzer {
       }
       case Expr.NamedAssignment(_, var value, _, _) ->
           resolveExpr(value, scope, comprehensionBindings);
+      case Expr.Yield(var value, _, _) -> resolveExpr(value, scope, comprehensionBindings);
       case Expr.Lambda(var function, _, _) -> {
         // a default expression is evaluated when the function object is created, in the
         // environment enclosing the lambda
@@ -1328,6 +1330,10 @@ public final class ScopeAnalyzer {
       case Expr.NamedAssignment(var name, var value, _, _) -> {
         checkExpr(value, scope, assigned, bound);
         assigned.add(name);  // the binding is definite once the value is evaluated
+      }
+      case Expr.Yield(var value, _, _) -> {
+        // a yield suspends the generator, it does not terminate the control flow
+        checkExpr(value, scope, assigned, bound);
       }
       case Expr.Lambda(var function, _, _) -> {
         for (var parameter : function.parameters()) {

@@ -111,6 +111,12 @@ public sealed interface Expr {
     }
   }
 
+  record Yield(Expr value, int line, int column) implements Expr {
+    public Yield {
+      requireNonNull(value);
+    }
+  }
+
   /// A comparison chain `first ops[0] rest[0] ops[1] rest[1] ...`; a single comparison is a chain of one.
   record Compare(Expr first, List<CompareOperator> ops, List<Expr> rest, int line, int column)
       implements Expr {

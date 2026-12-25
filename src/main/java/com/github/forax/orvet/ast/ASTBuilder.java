@@ -388,13 +388,13 @@ public final class ASTBuilder {
   }
 
   private Stmt yieldStmt(Yield_stmtContext ctx) {
+    return new Stmt.Yield(yieldExpr(one(ctx, Yield_exprContext.class)).value(), line(ctx), column(ctx));
+  }
+
+  private Expr.Yield yieldExpr(Yield_exprContext ctx) {
     if (!inFunction) {
       throw syntaxError("'yield' outside function", ctx);
     }
-    return yieldExpr(one(ctx, Yield_exprContext.class));
-  }
-
-  private Stmt yieldExpr(Yield_exprContext ctx) {
     if (has(ctx, "from")) {
       throw unsupported("yield from", terminal(ctx, "from"));
     }
@@ -407,7 +407,7 @@ public final class ASTBuilder {
       firstYieldColumn = column(ctx);
     }
     yieldSeen = true;
-    return new Stmt.Yield(value, line(ctx), column(ctx));
+    return new Expr.Yield(value, line(ctx), column(ctx));
   }
 
   private Stmt importStmt(Import_stmtContext ctx) {
@@ -515,7 +515,7 @@ public final class ASTBuilder {
 
   private Expr annotatedRhs(Annotated_rhsContext ctx) {
     return switch (ctx.getChild(0)) {
-      case Yield_exprContext y -> throw unsupported("yield expression", y);
+      case Yield_exprContext y -> yieldExpr(y);
       case Star_expressionsContext s -> starExpressions(s);
       default -> throw new AssertionError(ctx.getText());
     };
@@ -1662,7 +1662,7 @@ public final class ASTBuilder {
 
   private Expr group(GroupContext ctx) {
     return switch (ctx.getChild(1)) {
-      case Yield_exprContext y -> throw unsupported("yield expression", y);
+      case Yield_exprContext y -> yieldExpr(y);
       case Named_expressionContext n -> namedExpression(n);
       default -> throw new AssertionError(ctx.getText());
     };

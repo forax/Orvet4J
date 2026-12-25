@@ -174,6 +174,7 @@ final class ASTPrinter {
       case Expr.And e -> node("and", l, c, expr(e.left()), expr(e.right()));
       case Expr.Or e -> node("or", l, c, expr(e.left()), expr(e.right()));
       case Expr.NamedAssignment e -> node(":=", l, c, leaf(e.name(), l, c), expr(e.value()));
+      case Expr.Yield e -> node("yield", l, c, expr(e.value()));
       case Expr.Lambda e -> node("lambda", l, c, list(
           parameters(e.function()),
           "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),

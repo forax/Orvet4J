@@ -216,6 +216,7 @@ public final class Engine {
         compileModuleExpressions(scopeContext, right);
       }
       case Expr.NamedAssignment(_, var value, _, _) -> compileModuleExpressions(scopeContext, value);
+      case Expr.Yield _ -> { }  // unreachable: a yield expression is rejected outside a function
       case Expr.Compare(var first, _, var rest, _, _) -> {
         compileModuleExpressions(scopeContext, first);
         for (var restItem : rest) {

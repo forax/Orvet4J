@@ -524,7 +524,6 @@ public final class ASTBuilderTest {
     assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
     assertUnsupported("await x\n", "await", 1, 0);
-    assertUnsupported("x = yield\n", "yield expression", 1, 4);
   }
 
   @Test
@@ -2063,19 +2062,82 @@ public final class ASTBuilderTest {
     }
 
     @Test
-    public void yieldExpressionIsUnsupported() {
-      assertUnsupported("""
+    public void yieldExpressionInAssignment() {
+      assertAst("""
         def gen():
             x = yield 42
-        """, "yield expression", 2, 8);
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (assign [x] (yield 42)))))""");
     }
 
     @Test
-    public void yieldExpressionInParenthesesIsUnsupported() {
-      assertUnsupported("""
+    public void yieldExpressionInParentheses() {
+      assertAst("""
         def gen():
             x = (yield 42)
-        """, "yield expression", 2, 9);
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (assign [x] (yield 42)))))""");
+    }
+
+    @Test
+    public void yieldExpressionInAnArithmeticExpression() {
+      assertAst("""
+        def gen():
+            x = (yield 42) + 1
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (assign [x] (+ (yield 42) 1)))))""");
+    }
+
+    @Test
+    public void yieldExpressionAsACallArgument() {
+      assertAst("""
+        def gen():
+            log((yield 42))
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (expr (call log (yield 42))))))""");
+    }
+
+    @Test
+    public void yieldExpressionAsAReturnValue() {
+      assertAst("""
+        def gen():
+            return (yield 42)
+        """, """
+        (block (def gen [] rest=- kwrest=- (block (return (yield 42)))))""");
+    }
+
+    @Test
+    public void yieldExpressionPositions() {
+      assertAstAt("""
+        def gen():
+            x = (yield 42)
+        """, """
+        (block@1:0 (def@1:0 gen [] rest=- kwrest=- (block@2:4 (assign@2:4 [x@2:4] (yield@2:9 42@2:15)))))""");
+    }
+
+    @Test
+    public void aYieldExpressionOutsideAFunctionIsASyntaxError() {
+      assertSyntaxError("x = yield 42", 1, 4);
+      assertSyntaxError("x = (yield 42)", 1, 5);
+    }
+
+    @Test
+    public void aYieldExpressionFlagsTheFunction() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            x = yield 1
+        """);
+      assertTrue(functionNamed(script, "gen").hasYield());
+    }
+
+    @Test
+    public void aYieldExpressionInALambdaFlagsTheLambda() {
+      var script = ASTBuilder.createScript("f = lambda: (yield 1)\n");
+      var lambda = (Expr.Lambda) ((Stmt.Assign) script.body().stmts().getFirst()).value();
+      assertTrue(lambda.function().hasYield());
+      assertTrue(script.hasYield());
+      assertEquals(1, script.firstYieldLine());
+      assertEquals(13, script.firstYieldColumn());
     }
 
     @Test
