@@ -5,7 +5,6 @@ import com.github.forax.orvet.rt.error.PyRuntimeError;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.UndeclaredThrowableException;
 
 /// The only class that accesses the OpenJDK internal Continuation API
 /// (`jdk.internal.vm.Continuation` / `jdk.internal.vm.ContinuationScope``).
@@ -56,7 +55,11 @@ final class ContinuationSupport {
 
   /// Creates a suspended continuation whose body is `target`, a `() -> void` method handle.
   static Object newContinuation(Runnable target) {
-    return invoke(NEW_CONTINUATION, target);
+    try {
+      return NEW_CONTINUATION.invokeExact((Object) target);
+    } catch (Throwable t) {
+      throw rethrow(t);
+    }
   }
 
   /// Resumes `continuation`: the frames frozen at the last yield run again, either until
@@ -64,10 +67,8 @@ final class ContinuationSupport {
   static void resume(Object continuation) {
     try {
       RESUME.invokeExact(continuation);
-    } catch (RuntimeException | Error e) {
-      throw e;
     } catch (Throwable t) {
-      throw new UndeclaredThrowableException(t);
+      throw rethrow(t);
     }
   }
 
@@ -76,10 +77,8 @@ final class ContinuationSupport {
   static boolean isDone(Object continuation) {
     try {
       return (boolean) IS_DONE.invokeExact(continuation);
-    } catch (RuntimeException | Error e) {
-      throw e;
     } catch (Throwable t) {
-      throw new UndeclaredThrowableException(t);
+      throw rethrow(t);
     }
   }
 
@@ -99,16 +98,18 @@ final class ContinuationSupport {
   private static Object currentContinuation() {
     try {
       return CURRENT.invokeExact();
-    } catch (RuntimeException | Error e) {
-      throw e;
     } catch (Throwable t) {
-      throw new UndeclaredThrowableException(t);
+      throw rethrow(t);
     }
   }
 
   /// The continuation `continuation` is nested in, or null.
   private static Object parent(Object continuation) {
-    return invoke(PARENT, continuation);
+    try {
+      return PARENT.invokeExact(continuation);
+    } catch (Throwable t) {
+      throw rethrow(t);
+    }
   }
 
   /// Suspends the currently running generator continuation, called with the yielded value
@@ -118,20 +119,13 @@ final class ContinuationSupport {
       if (!(boolean) YIELD.invokeExact()) {
         throw new PyRuntimeError("the generator could not be suspended");
       }
-    } catch (RuntimeException | Error e) {
-      throw e;
     } catch (Throwable t) {
-      throw new UndeclaredThrowableException(t);
+      throw rethrow(t);
     }
   }
 
-  private static Object invoke(MethodHandle handle, Object argument) {
-    try {
-      return handle.invokeExact(argument);
-    } catch (RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable t) {
-      throw new UndeclaredThrowableException(t);
-    }
+  @SuppressWarnings("unchecked")
+  static <E extends Throwable> RuntimeException rethrow(Throwable t) throws E {
+    throw (E) t;
   }
 }

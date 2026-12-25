@@ -6,7 +6,6 @@ import com.github.forax.orvet.rt.error.PyRuntimeError;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.UndeclaredThrowableException;
 import java.util.NoSuchElementException;
 
 /// A Python generator: the lazy iterator returned by calling a function containing `yield`.
@@ -35,10 +34,8 @@ public final class PyGenerator implements PyIterator {
     this.continuation = ContinuationSupport.newContinuation(() -> {
       try {
         run.invokeExact(args);
-      } catch (RuntimeException | Error e) {
-        throw e;  // also Python errors propagated to the caller of next()
       } catch (Throwable t) {
-        throw new UndeclaredThrowableException(t);
+        throw ContinuationSupport.rethrow(t);
       }
     });
     this.name = name;
