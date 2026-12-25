@@ -20,6 +20,8 @@ import java.lang.invoke.MethodType;
 final class ContinuationSupport {
   private ContinuationSupport() { throw new AssertionError(); }
 
+  private static final Object SCOPE;
+
   private static final MethodHandle NEW_CONTINUATION, RESUME, IS_DONE, CURRENT, PARENT, YIELD;
   static {
     var lookup = MethodHandles.lookup();
@@ -27,27 +29,24 @@ final class ContinuationSupport {
       var continuationClass = Class.forName("jdk.internal.vm.Continuation");
       var scopeClass = Class.forName("jdk.internal.vm.ContinuationScope");
       var newScope = lookup.findConstructor(scopeClass, MethodType.methodType(void.class, String.class));
-      var scope = newScope.invoke("generator");
+      SCOPE = newScope.invoke("generator");
 
-      NEW_CONTINUATION = MethodHandles.insertArguments(
-          lookup.findConstructor(continuationClass,
-              MethodType.methodType(void.class, scopeClass, Runnable.class)), 0, scope)
-          .asType(MethodType.methodType(Object.class, Runnable.class))    // (Runnable)Continuation
-          .asType(MethodType.methodType(Object.class, Object.class));
+      NEW_CONTINUATION = lookup.findConstructor(continuationClass,
+              MethodType.methodType(void.class, scopeClass, Runnable.class))
+          .asType(MethodType.methodType(Object.class, Object.class, Runnable.class));
       RESUME = lookup.findVirtual(continuationClass, "run", MethodType.methodType(void.class))
           .asType(MethodType.methodType(void.class, Object.class));
       IS_DONE = lookup.findVirtual(continuationClass, "isDone", MethodType.methodType(boolean.class))
           .asType(MethodType.methodType(boolean.class, Object.class));
-      CURRENT = MethodHandles.insertArguments(
-          lookup.findStatic(continuationClass, "getCurrentContinuation",
-              MethodType.methodType(continuationClass, scopeClass)), 0, scope)
-          .asType(MethodType.methodType(Object.class));                   // ()Continuation
+      CURRENT = lookup.findStatic(continuationClass, "getCurrentContinuation",
+              MethodType.methodType(continuationClass, scopeClass))
+          .asType(MethodType.methodType(Object.class, Object.class));
       PARENT = lookup.findVirtual(continuationClass, "getParent",
               MethodType.methodType(continuationClass))
           .asType(MethodType.methodType(Object.class, Object.class));
-      YIELD = MethodHandles.insertArguments(
-          lookup.findStatic(continuationClass, "yield",
-              MethodType.methodType(boolean.class, scopeClass)), 0, scope);
+      YIELD = lookup.findStatic(continuationClass, "yield",
+              MethodType.methodType(boolean.class, scopeClass))
+          .asType(MethodType.methodType(boolean.class, Object.class));
     } catch (Throwable e) {
       throw new IllegalStateException("the OpenJDK Continuation API is not accessible", e);
     }
@@ -56,7 +55,7 @@ final class ContinuationSupport {
   /// Creates a suspended continuation whose body is `target`, a `() -> void` method handle.
   static Object newContinuation(Runnable target) {
     try {
-      return NEW_CONTINUATION.invokeExact((Object) target);
+      return NEW_CONTINUATION.invokeExact(SCOPE, target);
     } catch (Throwable t) {
       throw rethrow(t);
     }
@@ -98,7 +97,7 @@ final class ContinuationSupport {
   /// The innermost continuation of the generator scope mounted on this thread, or null.
   private static Object currentContinuation() {
     try {
-      return CURRENT.invokeExact();
+      return CURRENT.invokeExact(SCOPE);
     } catch (Throwable t) {
       throw rethrow(t);
     }
@@ -117,7 +116,7 @@ final class ContinuationSupport {
   /// already stored by [PyGenerator#yieldValue]; execution continues here on resume.
   static void yield() {
     try {
-      if (!(boolean) YIELD.invokeExact()) {
+      if (!(boolean) YIELD.invokeExact(SCOPE)) {
         throw new PyRuntimeError("the generator could not be suspended");
       }
       return;
