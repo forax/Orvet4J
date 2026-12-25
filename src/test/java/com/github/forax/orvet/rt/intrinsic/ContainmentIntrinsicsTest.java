@@ -1,7 +1,10 @@
 package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyGenerator;
+import com.github.forax.orvet.rt.PyGeneratorTest;
 import com.github.forax.orvet.rt.PyList;
+import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import org.junit.jupiter.api.Nested;
@@ -9,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -143,6 +147,38 @@ public final class ContainmentIntrinsicsTest {
       var thrown = assertThrows(PyTypeError.class,
           () -> ContainmentIntrinsics.$in$(PySet.of(1L), set));
       assertEquals("unhashable type: 'set'", thrown.getMessage());
+    }
+  }
+
+
+  @Nested
+  public final class Generator {
+
+    @Test
+    public void aGeneratorIsOnlyEqualToItself() throws Throwable {
+      var first = PyGeneratorTest.generator(() -> PyGenerator.yieldValue(1L));
+      var second = PyGeneratorTest.generator(() -> PyGenerator.yieldValue(1L));
+      assertTrue(ComparisonIntrinsics.$eq$(first, first));
+      assertFalse(ComparisonIntrinsics.$eq$(first, second));
+      assertFalse(ComparisonIntrinsics.$eq$(first, PyNone.INSTANCE));
+      assertFalse(ComparisonIntrinsics.$ne$(first, first));
+      assertTrue(ComparisonIntrinsics.$ne$(first, second));
+    }
+
+    @Test
+    public void containmentIteratesAGenerator() throws Throwable {
+      var resumed = new int[1];
+      var generator = PyGeneratorTest.generator(() -> {
+        resumed[0]++;
+        PyGenerator.yieldValue("a");
+        resumed[0]++;
+        PyGenerator.yieldValue("b");
+      });
+      assertTrue(ContainmentIntrinsics.$in$("b", generator));
+      assertEquals(2, resumed[0]);  // the scan stopped as soon as the value matched
+      assertFalse(ContainmentIntrinsics.$in$("z", generator));
+      assertEquals(2, resumed[0]);  // the generator was exhausted, no value was consumed
+      assertNull(generator.next());
     }
   }
 }

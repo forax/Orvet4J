@@ -1,5 +1,7 @@
 package com.github.forax.orvet.rt.error;
 
+import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
+
 import java.io.Serial;
 
 /// Runtime representation of the Python StopIteration exception, raised by the
@@ -21,7 +23,7 @@ public final class PyStopIteration extends PyException {
   /// A StopIteration carrying a value, the Python `StopIteration(value)`: the raw value
   /// becomes the only element of `args`.
   public PyStopIteration(Object value) {
-    super(new Object[] { value }, String.valueOf(value));
+    super(new Object[] { value }, StringIntrinsics.$str$(value));
   }
 
   public PyStopIteration(String message) {

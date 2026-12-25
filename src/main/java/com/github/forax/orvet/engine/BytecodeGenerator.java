@@ -624,7 +624,8 @@ public final class BytecodeGenerator {
         }
         case Stmt.Yield s -> {
           expr(s.value());
-          mv.visitMethodInsn(INVOKESTATIC, PY_GENERATOR, "yieldValue", "(" + O + ")V", false);
+          mv.visitMethodInsn(INVOKESTATIC, PY_GENERATOR, "yieldValue", "(" + O + ")" + O, false);
+          mv.visitInsn(POP);
         }
         case Stmt.Break _ -> {
           emitFinalizers(breakFinallyDepth);

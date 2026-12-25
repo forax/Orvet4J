@@ -119,6 +119,7 @@ final class Builtins {
           fixed("NoneType", 0),
           fixed("ellipsis", 0),
           fixed("function", 0),
+          fixed("generator", 0),
           variadicAndKeywordRest("builtin_function_or_method"),
           specialized("type", 0, TypeIntrinsics.class, Object.class, "object")
       };
@@ -285,7 +286,7 @@ final class Builtins {
     var types = PyType.ALL;  // force initialization
     for(var type : types) {
       switch (type) {
-        case NONE_TYPE, ELLIPSIS_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD,
+        case NONE_TYPE, ELLIPSIS_TYPE, FUNCTION, BUILTIN_FUNCTION_OR_METHOD, GENERATOR,
              DICT_KEYS, DICT_VALUES, DICT_ITEMS -> { continue; }  // not exposed as builtins
       }
       builtins.put(type.function().name(), type);

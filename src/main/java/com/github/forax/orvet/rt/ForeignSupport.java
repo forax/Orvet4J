@@ -25,6 +25,7 @@ import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
+import com.github.forax.orvet.rt.intrinsic.GeneratorIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 
@@ -62,15 +63,29 @@ final class ForeignSupport {
   // attribute access
 
   /// Python attribute lookup for the `getAttribute` call sites.
-  /// The `args` attribute of an exception is supported natively; any other attribute read
-  /// on a non-foreign receiver has no generic support yet.
+  /// The `args` attribute of an exception is supported natively, along with the `value`
+  /// attribute of a [PyStopIteration]; the methods of a [PyGenerator] are returned as bound
+  /// callables. Any other attribute read on a non-foreign receiver has no generic support yet.
   static Object getAttribute(Object receiver, String name) {
+    //FIXME attributes should use a similar mechanism than methodMap (attributeMap?)
     if (receiver instanceof PyBaseException exception) {
       if (name.equals("args")) {
         return TupleIntrinsics.fromArray(exception.args());
       }
+      if (exception instanceof PyStopIteration && name.equals("value")) {
+        var args = exception.args();
+        return args.length == 0 ? PyNone.INSTANCE : args[0];
+      }
       throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver)
           + "' object has no attribute '" + name + "'");
+    }
+    if (receiver instanceof PyGenerator generator) {
+      var function = GeneratorIntrinsics.methodMap().get(name);
+      if (function == null) {
+        throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver)
+            + "' object has no attribute '" + name + "'");
+      }
+      return function.boundMethod(generator);
     }
     if (!(receiver instanceof PyForeignObject foreign)) {
       throw new UnimplementedFeatureError("'" + IntrinsicSupport.typeName(receiver)

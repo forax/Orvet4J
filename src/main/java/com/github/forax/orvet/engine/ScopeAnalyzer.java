@@ -700,6 +700,12 @@ public final class ScopeAnalyzer {
       case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
       case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope, comprehensionBindings);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
+        // finally inside a generator is not yet supported
+        if (finallyBody.isPresent() && scope.function != null && scope.function.hasYield()) {
+          var block = finallyBody.get();
+          throw new SemanticErrorException(
+              "finally clauses are not supported in generator functions", block.line(), block.column());
+        }
         // the exception type names are compiler metadata, they resolve no variable
         resolveStatements(body.stmts(), scope, comprehensionBindings);
         for (var handler : handlers) {

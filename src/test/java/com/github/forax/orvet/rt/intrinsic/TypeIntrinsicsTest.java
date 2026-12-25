@@ -3,6 +3,8 @@ package com.github.forax.orvet.rt.intrinsic;
 import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyGenerator;
+import com.github.forax.orvet.rt.PyGeneratorTest;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PyRange;
@@ -461,6 +463,17 @@ public final class TypeIntrinsicsTest {
       var list1 = new PyList<>(TypeIntrinsics.NaNGenerator.nextNaN());
       var list2 = new PyList<>(TypeIntrinsics.NaNGenerator.nextNaN());
       assertFalse(ComparisonIntrinsics.$eq$(list1, list2));
+    }
+  }
+
+  @Nested
+  public final class Generator {
+
+    @Test
+    public void theTypeOfAGeneratorIsTheGeneratorType() throws Throwable {
+      var generator = PyGeneratorTest.generator(() -> PyGenerator.yieldValue(1L));
+      assertSame(PyType.GENERATOR, TypeIntrinsics.$type$(generator));
+      assertEquals("<class 'generator'>", TypeIntrinsics.$type$(generator).toString());
     }
   }
 }

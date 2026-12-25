@@ -67,7 +67,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Sequences | Indexing, slicing, membership, concatenation and repetition where supported |
 | Other types | `None`, `Ellipsis`, `range` and `slice` |
 | Iteration | Iteration over strings, lists, tuples, dictionaries, sets and ranges |
-| Generators | Generator functions (`yield value`, bare `yield`), lazy iteration with `for` loops<br/>and the iterator builtins, `next()` with an optional default value |
+| Generators | Generator functions (`yield value`, bare `yield`), lazy iteration with `for` loops<br/>and the iterator builtins, `next()` with an optional default value, the protocol methods<br/>`send()`, `throw()` and `close()`, the return value exposed by `StopIteration.value`<br/>and `type()` reporting `&lt;class 'generator'&gt;` |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 | Exceptions | `raise expr`, `assert`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |
 
@@ -97,8 +97,7 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- Generator expressions, `yield from`, `send()`, `throw()` and `close()` on generators, and
-  exposing the return value of a generator through `StopIteration`.
+- Generator expressions and `yield from`.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.

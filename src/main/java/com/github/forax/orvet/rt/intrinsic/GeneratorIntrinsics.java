@@ -13,21 +13,23 @@ public final class GeneratorIntrinsics {
 
   private static final Object[] EMPTY = new Object[0];
 
-  static PyFunction method(String name) {
-    return RT.defineMethodFunction(GeneratorIntrinsics.class, PyGenerator.class, name, 0, EMPTY, 0, "self");
+  static PyFunction method(String name, String... parameterNames) {
+    return RT.defineMethodFunction(GeneratorIntrinsics.class, PyGenerator.class, name,
+        0, EMPTY, 0, parameterNames);
   }
 
-  static PyFunction variadicMethod(String name) {
+  static PyFunction variadicMethod(String name, String... parameterNames) {
     return RT.defineMethodFunction(GeneratorIntrinsics.class, PyGenerator.class, name,
-        PyFunction.VARARGS, EMPTY, 0, "self");
+        PyFunction.VARARGS, EMPTY, 0, parameterNames);
   }
 
   public static Map<String, PyFunction> methodMap() {
     return Map.ofEntries(
-        Map.entry("__iter__", method("__iter__")),
-        Map.entry("__next__", method("__next__")),
-        Map.entry("close", method("close")),
-        Map.entry("throw", variadicMethod("throw"))
+        Map.entry("__iter__", method("__iter__", "self")),
+        Map.entry("__next__", method("__next__", "self")),
+        Map.entry("close", method("close", "self")),
+        Map.entry("send", method("send", "self", "value")),
+        Map.entry("throw", variadicMethod("throw", "self"))
     );
   }
 
@@ -47,7 +49,12 @@ public final class GeneratorIntrinsics {
     return generator.close();
   }
 
-  /// Python `generator.throw(exc[, value[, tb]])`, the extra arguments collected into `args`.
+  /// Python `generator.send(value)`: the value becomes the result of the suspended yield.
+  public static Object _send_(PyGenerator generator, Object value) {
+    return generator.send(value);
+  }
+
+  /// Python `generator.throw(exc)`, the only argument collected into `args`.
   public static Object _throw_(PyGenerator generator, Object[] args) {
     return generator.throwInto(args);
   }

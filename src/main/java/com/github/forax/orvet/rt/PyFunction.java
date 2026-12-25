@@ -16,6 +16,8 @@ import java.util.Objects;
 
 /// A Python function (or a native/builtin one, see [Code#isBuiltin()]).
 public final class PyFunction {
+  private static final Object[] EMPTY = new Object[0];
+
   /// Common context interface between specializable builtin and Python function
   sealed interface CodeContext permits ModuleContext, SpecializationContext, MethodContext, ForeignContext { }
   record SpecializationContext(Class<?> intrinsicClass, Class<?> returnType) implements CodeContext { }
@@ -29,7 +31,7 @@ public final class PyFunction {
   static final class Code {
     private final String name;  //FIXME use real Python qualified name
     private final List<String> parameters;
-    private final int flags;  // 0 | VARARGS | KWARGS
+    private final int flags;  // 0 | VARARGS | KWARGS | CLINIC_FIXED
     private final int captureCount;
     private final int positionalOnlyCount;  // number of leading parameters that can only be passed by position ('/' marker or receiver)
     private final int keywordOnlyStart;  // index of the first parameter that can only be passed by keyword (bare '*' or '*rest')
@@ -176,6 +178,28 @@ public final class PyFunction {
   @Override
   public String toString() {
     return "<function " + code.name + ">";
+  }
+
+  /// The native method `function` (its first declared parameter is the receiver) adapted into a
+  /// bound method of `receiver`: a new `PyFunction` whose compiled entry pre-binds the receiver,
+  /// so a call only requires the arguments after the receiver.
+  public PyFunction boundMethod(Object receiver) {
+    if (code.captureCount() != 0 || defaults.length != 0 || code.parameters().isEmpty()) {
+      throw new AssertionError("'" + code.name() + "' is not a native method without default");
+    }
+    // the unbound entry: (PyFunction, <receiver>, <declared parameters> [, rest]) -> Object
+    var entry = FunctionSupport.FunctionCallSite.getCompiledEntry(code);
+    // pre-bind the receiver, then drop it from the declared parameters of the new code
+    var bound = MethodHandles.insertArguments(entry, 1, receiver);
+    var parameters = code.parameters();
+    var boundCode = PyFunction.Code.builtin(code.name(), parameters.subList(1, parameters.size()),
+        code.flags,
+        0,
+        Math.max(0, code.positionalOnlyCount() - 1),
+        Math.max(0, code.keywordOnlyStart() - 1),
+        code.context());
+    boundCode.compiledEntry = bound;
+    return new PyFunction(boundCode, EMPTY, EMPTY);
   }
 
   /// Invokes this function with the given positional arguments.

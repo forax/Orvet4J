@@ -2862,5 +2862,100 @@ public final class ScopeAnalyzerTest {
           """, "assigned inside a loop");
     }
   }
+
+
+  @Nested
+  public final class FinallyNotSupportedInsideGeneratorFunction {
+    private static final String MESSAGE = "finally clauses are not supported in generator functions";
+
+    @Test
+    public void tryFinallyInAGeneratorBeforeItsFirstYieldIsRejected() {
+      assertRejected("""
+          def gen():
+              try:
+                  x = 1
+              finally:
+                  x = 2
+              yield x
+          """, MESSAGE);
+    }
+
+    @Test
+    public void tryFinallyInAGeneratorAfterAYieldIsRejected() {
+      assertRejected("""
+          def gen():
+              yield 1
+              try:
+                  x = 1
+              finally:
+                  x = 2
+          """, MESSAGE);
+    }
+
+    @Test
+    public void tryFinallyNestedInABlockOfAGeneratorIsRejected() {
+      assertRejected("""
+          def gen():
+              if True:
+                  try:
+                      x = 1
+                  finally:
+                      x = 2
+              yield 1
+          """, MESSAGE);
+    }
+
+    @Test
+    public void aFinallyInANestedOrdinaryFunctionOfAGeneratorIsAccepted() {
+      assertAccepts("""
+          def gen():
+              def helper():
+                  try:
+                      x = 1
+                  finally:
+                      x = 2
+                  return x
+              yield helper()
+          """);
+    }
+
+    @Test
+    public void aFinallyInANestedGeneratorIsRejected() {
+      assertRejected("""
+          def gen():
+              def inner():
+                  try:
+                      x = 1
+                  finally:
+                      x = 2
+                  yield x
+              yield inner()
+          """, MESSAGE);
+    }
+
+    @Test
+    public void aModuleLevelTryFinallyContainingAGeneratorIsAccepted() {
+      assertAccepts("""
+          try:
+              def gen():
+                  yield 1
+          finally:
+              x = 2
+          """);
+    }
+
+    @Test
+    public void theDiagnosticPointsToTheFinallyBlock() {
+      var exception = assertThrows(SemanticErrorException.class, () -> analyze("""
+          def gen():
+              try:
+                  yield 1
+              finally:
+                  x = 2
+          """));
+      assertEquals(5, exception.line());  // the `finally` block, not the `try` statement
+      assertTrue(exception.getMessage().contains("at line 5:"), exception.getMessage());
+    }
+  }
 }
 }

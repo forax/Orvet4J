@@ -4,6 +4,7 @@ import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
+import com.github.forax.orvet.rt.PyIterator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyRange;
 import com.github.forax.orvet.rt.PySet;
@@ -32,8 +33,19 @@ public final class ContainmentIntrinsics {
       case PyDictView view -> { return DictIntrinsics.$in$(view, item); }
       case PySet<?> set -> { return SetIntrinsics.$in$(set, item); }
       case PyRange range -> { return RangeIntrinsics.$in$(range, item); }
+      case PyIterator iterator -> { return iteratorContains(iterator, item); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.contains(foreign, item); }
       default -> throw new PyTypeError("argument of type '" + typeName(container) + "' is not iterable");
     }
+  }
+
+  private static boolean iteratorContains(PyIterator iterator, Object item) {
+    Object value;
+    while ((value = IteratorIntrinsics.$next$(iterator)) != null) {
+      if (ComparisonIntrinsics.$sameOrEq$(value, item)) {
+        return true;
+      }
+    }
+    return false;
   }
 }

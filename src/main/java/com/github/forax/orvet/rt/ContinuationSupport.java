@@ -22,7 +22,7 @@ final class ContinuationSupport {
 
   private static final Object SCOPE;
 
-  private static final MethodHandle NEW_CONTINUATION, RESUME, IS_DONE, CURRENT, PARENT, YIELD;
+  private static final MethodHandle NEW_CONTINUATION, RESUME, IS_DONE, YIELD;
   static {
     var lookup = MethodHandles.lookup();
     try {
@@ -38,12 +38,6 @@ final class ContinuationSupport {
           .asType(MethodType.methodType(void.class, Object.class));
       IS_DONE = lookup.findVirtual(continuationClass, "isDone", MethodType.methodType(boolean.class))
           .asType(MethodType.methodType(boolean.class, Object.class));
-      CURRENT = lookup.findStatic(continuationClass, "getCurrentContinuation",
-              MethodType.methodType(continuationClass, scopeClass))
-          .asType(MethodType.methodType(Object.class, Object.class));
-      PARENT = lookup.findVirtual(continuationClass, "getParent",
-              MethodType.methodType(continuationClass))
-          .asType(MethodType.methodType(Object.class, Object.class));
       YIELD = lookup.findStatic(continuationClass, "yield",
               MethodType.methodType(boolean.class, scopeClass))
           .asType(MethodType.methodType(boolean.class, Object.class));
@@ -77,36 +71,6 @@ final class ContinuationSupport {
   static boolean isDone(Object continuation) {
     try {
       return (boolean) IS_DONE.invokeExact(continuation);
-    } catch (Throwable t) {
-      throw rethrow(t);
-    }
-  }
-
-  /// `true` if `continuation` is currently mounted on this thread, i.e. its frames are on
-  /// the stack: it is being executed, possibly nested inside another generator. Resuming a
-  /// mounted continuation again would corrupt its frames, so the caller rejects that.
-  static boolean isMounted(Object continuation) {
-    for (var current = currentContinuation(); current != null; current = parent(current)) {
-      if (current == continuation) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// The innermost continuation of the generator scope mounted on this thread, or null.
-  private static Object currentContinuation() {
-    try {
-      return CURRENT.invokeExact(SCOPE);
-    } catch (Throwable t) {
-      throw rethrow(t);
-    }
-  }
-
-  /// The continuation `continuation` is nested in, or null.
-  private static Object parent(Object continuation) {
-    try {
-      return PARENT.invokeExact(continuation);
     } catch (Throwable t) {
       throw rethrow(t);
     }

@@ -315,6 +315,370 @@ public final class GeneratorTest {
     assertEquals(List.of(3L, 7L), list(ctx, "res"));
   }
 
+  // -------------------------------------------------------------------
+  // generator protocol: type, equality and containment
+  // -------------------------------------------------------------------
+
+  @Test
+  public void typeOfAGeneratorIsTheGeneratorType() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        res = str(type(gen()))
+        """);
+    assertEquals("<class 'generator'>", ctx.getGlobal("res"));
+  }
+
+  @Test
+  public void generatorEqualityIsIdentity() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        a = gen()
+        b = gen()
+        res = [a == a, a == b]
+        """);
+    assertEquals(List.of(true, false), list(ctx, "res"));
+  }
+
+  @Test
+  public void containmentOverAGenerator() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        trace = []
+        def gen():
+            trace.append('a')
+            yield 'a'
+            trace.append('b')
+            yield 'b'
+        found = 'b' in gen()
+        exhausted = 'z' in gen()
+        """);
+    assertEquals(true, ctx.getGlobal("found"));
+    assertEquals(false, ctx.getGlobal("exhausted"));
+    // each generator was consumed only as far as the containment needed
+    assertEquals(List.of("a", "b", "a", "b"), list(ctx, "trace"));
+  }
+
+  // -------------------------------------------------------------------
+  // generator protocol: StopIteration value and message
+  // -------------------------------------------------------------------
+
+  @Test
+  public void stopIterationCarriesTheReturnValue() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+            return 42
+        g = gen()
+        got = []
+        value = None
+        try:
+            while True:
+                got.append(next(g))
+        except StopIteration as e:
+            value = e.value
+        """);
+    assertEquals(List.of(1L), list(ctx, "got"));
+    assertEquals(42L, ctx.getGlobal("value"));
+  }
+
+  @Test
+  public void anImplicitReturnHasAValueOfNone() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        g = gen()
+        next(g)
+        value = 'unset'
+        try:
+            next(g)
+        except StopIteration as e:
+            value = e.value
+        res = value
+        """);
+    assertEquals(PyNone.INSTANCE, ctx.getGlobal("res"));
+  }
+
+  @Test
+  public void theStopIterationMessageUsesThePythonSpelling() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+            return True
+        g = gen()
+        next(g)
+        message = 'unset'
+        try:
+            next(g)
+        except StopIteration as e:
+            message = str(e)
+        res = message
+        """);
+    assertEquals("True", ctx.getGlobal("res"));
+  }
+
+  @Test
+  public void stopIterationEscapingTheBodyBecomesARuntimeError() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+            raise StopIteration(42)
+        g = gen()
+        next(g)
+        message = 'unset'
+        try:
+            next(g)
+        except RuntimeError as e:
+            message = str(e)
+        res = message
+        """);
+    assertEquals("generator raised StopIteration", ctx.getGlobal("res"));
+  }
+
+  // -------------------------------------------------------------------
+  // generator protocol: send()
+  // -------------------------------------------------------------------
+
+  @Test
+  public void sendResumesTheGeneratorAndRaisesTheCompletionValue() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+            yield 2
+            return 'done'
+        g = gen()
+        first = g.send(None)
+        second = g.send('ignored')
+        value = None
+        try:
+            g.send('also ignored')
+        except StopIteration as e:
+            value = e.value
+        res = [first, second, value]
+        """);
+    assertEquals(List.of(1L, 2L, "done"), list(ctx, "res"));
+  }
+
+  @Test
+  public void sendingANonNoneValueToAJustStartedGeneratorRaisesTypeError() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        g = gen()
+        rejected = False
+        try:
+            g.send(10)
+        except TypeError:
+            rejected = True
+        res = rejected
+        """);
+    assertEquals(true, ctx.getGlobal("res"));
+  }
+
+  // -------------------------------------------------------------------
+  // generator protocol: throw()
+  // -------------------------------------------------------------------
+
+  @Test
+  public void throwRaisesTheExceptionAtThePausedYield() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            try:
+                yield 1
+            except ValueError as e:
+                yield str(e)
+        g = gen()
+        first = next(g)
+        second = g.throw(ValueError('boom'))
+        res = [first, second]
+        """);
+    assertEquals(List.of(1L, "boom"), list(ctx, "res"));
+  }
+
+  @Test
+  public void throwingIntoAnUnstartedGeneratorClosesIt() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        trace = []
+        def gen():
+            trace.append('started')
+            yield 1
+        g = gen()
+        raised = False
+        try:
+            g.throw(ValueError('too soon'))
+        except ValueError:
+            raised = True
+        exhausted = next(g, 'exhausted')
+        """);
+    assertEquals(true, ctx.getGlobal("raised"));
+    assertEquals(List.of(), list(ctx, "trace"));  // the body never runs
+    assertEquals("exhausted", ctx.getGlobal("exhausted"));
+  }
+
+  @Test
+  public void throwingOnAnExhaustedGeneratorRaisesIt() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        g = gen()
+        next(g)
+        raised = False
+        try:
+            g.throw(ValueError('late'))
+        except ValueError:
+            raised = True
+        res = raised
+        """);
+    assertEquals(true, ctx.getGlobal("res"));
+  }
+
+  @Test
+  public void throwOnlyAcceptsOneArgument() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        g = gen()
+        next(g)
+        raised = False
+        try:
+            g.throw(ValueError('boom'), 'extra')
+        except TypeError:
+            raised = True
+        res = raised
+        """);
+    assertEquals(true, ctx.getGlobal("res"));
+  }
+
+  // -------------------------------------------------------------------
+  // generator protocol: close()
+  // -------------------------------------------------------------------
+
+  @Test
+  public void closeOfAnUnstartedGeneratorDoesNotRunItsBody() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        trace = []
+        def gen():
+            trace.append('ran')
+            yield 1
+        g = gen()
+        result = g.close()
+        """);
+    assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+    assertEquals(List.of(), list(ctx, "trace"));  // the body never runs
+  }
+
+  @Test
+  public void closeReturnsTheValueReturnedAfterCatchingGeneratorExit() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            try:
+                yield 1
+            except GeneratorExit:
+                return 7
+        g = gen()
+        next(g)
+        res = g.close()
+        """);
+    assertEquals(7L, ctx.getGlobal("res"));
+  }
+
+  @Test
+  public void aGeneratorThatYieldsDuringCloseRaisesRuntimeError() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            try:
+                yield 1
+            except GeneratorExit:
+                yield 2
+        g = gen()
+        next(g)
+        failed = False
+        try:
+            g.close()
+        except RuntimeError:
+            failed = True
+        res = failed
+        """);
+    assertEquals(true, ctx.getGlobal("res"));
+  }
+
+  // -------------------------------------------------------------------
+  // generator protocol: attribute lookup
+  // -------------------------------------------------------------------
+
+  @Test
+  public void generatorMethodAttributesAreBoundCallables() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+            yield 2
+        g = gen()
+        it = g.__iter__
+        nxt = g.__next__
+        same = it() == g
+        first = nxt()
+        second = nxt()
+        closer = g.close
+        closer()
+        exhausted = next(g, 'exhausted')
+        res = [same, first, second, exhausted]
+        """);
+    assertEquals(List.of(true, 1L, 2L, "exhausted"), list(ctx, "res"));
+  }
+
+  @Test
+  public void sendAndThrowAreAlsoCallableAttributes() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            try:
+                yield 1
+            except ValueError as e:
+                yield str(e)
+        g = gen()
+        sender = g.send
+        thrower = g.throw
+        first = sender(None)
+        second = thrower(ValueError('boom'))
+        res = [first, second]
+        """);
+    assertEquals(List.of(1L, "boom"), list(ctx, "res"));
+  }
+
+  @Test
+  public void anUnknownGeneratorAttributeRaisesAttributeError() {
+    var ctx = new ModuleContext();
+    runIn(ctx, """
+        def gen():
+            yield 1
+        g = gen()
+        raised = False
+        try:
+            g.no_such_method
+        except AttributeError:
+            raised = True
+        res = raised
+        """);
+    assertEquals(true, ctx.getGlobal("res"));
+  }
+
   @Test
   public void compileTheWorldCompilesGeneratorBodies() {
     var context = FunctionScopeContext.create();

@@ -22,6 +22,7 @@ public enum PyType {
   SLICE("slice"),
   FUNCTION("function"),
   BUILTIN_FUNCTION_OR_METHOD("builtin_function_or_method"),
+  GENERATOR("generator"),
   TYPE("type"),
   STOP_ITERATION("StopIteration"),
   GENERATOR_EXIT("GeneratorExit")

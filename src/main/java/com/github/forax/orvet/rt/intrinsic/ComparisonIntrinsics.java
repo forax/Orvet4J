@@ -5,6 +5,7 @@ import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
+import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyEllipsis;
 import com.github.forax.orvet.rt.PyNone;
@@ -119,6 +120,7 @@ public final class ComparisonIntrinsics {
         }
       }
       case PyFunction l -> { return right == l; }
+      case PyGenerator g -> { return right == g; }
       case PyType t -> { return right == t; }
       default -> { return equalsGeneric(left, right); }
     }
