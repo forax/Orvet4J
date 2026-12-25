@@ -649,7 +649,7 @@ final class FunctionSupport {
           compiledEntry = SpeculativeCallSite.wrap(compiledEntry, code);
         }
         if (code.functionDef().hasYield()) {
-          compiledEntry = generatorFactory(compiledEntry, code);
+          compiledEntry = generatorFactory(compiledEntry, code.name());
         }
         code.compiledEntry = compiledEntry;  // volatile write
         return compiledEntry;
@@ -661,12 +661,12 @@ final class FunctionSupport {
     /// into a factory with the same signature returning a [PyGenerator]: every parameter is
     /// packed into one `Object[]` handed to the generator together with the body handle
     /// adapted to `(Object[]) -> void`.
-    private static MethodHandle generatorFactory(MethodHandle compiledEntry, PyFunction.Code code) {
+    private static MethodHandle generatorFactory(MethodHandle compiledEntry, String functionName) {
       var parameterCount = compiledEntry.type().parameterCount();
       var run = compiledEntry
           .asSpreader(0, Object[].class, parameterCount)
           .asType(methodType(void.class, Object[].class));
-      return PyGenerator.factory(run, code.name())
+      return PyGenerator.factory(run, functionName)
           .asCollector(0, Object[].class, parameterCount);
     }
 
