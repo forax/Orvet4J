@@ -14,4 +14,8 @@ public final class PyNameError extends PyException {
   public PyNameError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyNameError(Object[] args, String message) {
+    super(args, message);
+  }
 }

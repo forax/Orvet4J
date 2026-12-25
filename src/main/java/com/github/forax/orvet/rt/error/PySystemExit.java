@@ -14,4 +14,8 @@ public final class PySystemExit extends PyBaseException {
   public PySystemExit(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PySystemExit(Object[] args, String message) {
+    super(args, message);
+  }
 }

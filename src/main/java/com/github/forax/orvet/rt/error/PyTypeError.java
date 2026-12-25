@@ -14,4 +14,8 @@ public sealed class PyTypeError extends PyException permits PyUnconvertibleError
   public PyTypeError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyTypeError(Object[] args, String message) {
+    super(args, message);
+  }
 }

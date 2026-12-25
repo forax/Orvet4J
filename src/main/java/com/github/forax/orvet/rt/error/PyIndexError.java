@@ -14,4 +14,8 @@ public final class PyIndexError extends PyLookupError {
   public PyIndexError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyIndexError(Object[] args, String message) {
+    super(args, message);
+  }
 }

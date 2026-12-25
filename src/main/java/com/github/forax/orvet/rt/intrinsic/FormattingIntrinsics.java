@@ -885,7 +885,7 @@ public final class FormattingIntrinsics {
         // Named field: resolve from **kwargs.
         var value = kwargs.get(name);
         if (value == null) {
-          throw new PyKeyError(StringIntrinsics.$repr$(name));
+          throw new PyKeyError(new Object[] { name }, StringIntrinsics.$repr$(name));
         }
         return value;
       }

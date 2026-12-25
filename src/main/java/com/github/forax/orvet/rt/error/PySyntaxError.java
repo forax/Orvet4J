@@ -14,4 +14,8 @@ public sealed class PySyntaxError extends PyException permits PyIndentationError
   public PySyntaxError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PySyntaxError(Object[] args, String message) {
+    super(args, message);
+  }
 }

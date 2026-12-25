@@ -14,4 +14,8 @@ public final class PyZeroDivisionError extends PyArithmeticError {
   public PyZeroDivisionError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyZeroDivisionError(Object[] args, String message) {
+    super(args, message);
+  }
 }

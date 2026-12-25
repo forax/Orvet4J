@@ -14,4 +14,8 @@ public final class PyModuleNotFoundError extends PyImportError {
   public PyModuleNotFoundError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyModuleNotFoundError(Object[] args, String message) {
+    super(args, message);
+  }
 }

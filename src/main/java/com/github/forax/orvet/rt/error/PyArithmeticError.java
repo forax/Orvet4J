@@ -14,4 +14,8 @@ public sealed class PyArithmeticError extends PyException permits PyOverflowErro
   public PyArithmeticError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyArithmeticError(Object[] args, String message) {
+    super(args, message);
+  }
 }

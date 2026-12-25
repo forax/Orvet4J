@@ -14,4 +14,8 @@ public final class PyNotImplementedError extends PyRuntimeError {
   public PyNotImplementedError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyNotImplementedError(Object[] args, String message) {
+    super(args, message);
+  }
 }

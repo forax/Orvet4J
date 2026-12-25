@@ -252,6 +252,14 @@ final class ForeignPythonRuntime {
 
   // Overridden module
   private PyForeignObject mathModule;
+  private PyForeignObject sysModule;
+
+  /// A native replacement for the foreign `sys.exit` callable: raising a Python SystemExit
+  /// from the embedded interpreter makes the embedding terminate the whole JVM, so the
+  /// attribute is resolved to a builtin function raising a [com.github.forax.orvet.rt.error.PySystemExit].
+  private static final PyFunction SYS_EXIT_FUNCTION = new PyFunction(
+      PyFunction.Code.builtin("exit", List.of(), PyFunction.VARARGS, 0, 0, 0, null),
+      new Object[0], new Object[0]);
 
   /// Deferred reference management: the weak references whose [PyForeignObject] wrapper has
   /// become unreachable are drained (and their Python reference closed) during owner-thread
@@ -618,6 +626,9 @@ final class ForeignPythonRuntime {
     if (moduleName.equals("math") && mathModule != null) {
       return mathModule;
     }
+    if (moduleName.equals("sys") && sysModule != null) {
+      return sysModule;
+    }
 
     final PyObject module;
     try {
@@ -629,6 +640,9 @@ final class ForeignPythonRuntime {
     var foreign = wrap(module);
     if (moduleName.equals("math")) {
       mathModule = foreign;
+    }
+    if (moduleName.equals("sys")) {
+      sysModule = foreign;
     }
     return foreign;
   }
@@ -874,6 +888,12 @@ final class ForeignPythonRuntime {
       if (attribute != null) {
         return attribute;
       }
+    }
+
+    // `sys.exit` is a native shim: a foreign sys.exit raises SystemExit inside the embedded
+    // interpreter, and the embedding terminates the whole JVM instead of propagating it.
+    if (receiver == sysModule && name.equals("exit")) {
+      return SYS_EXIT_FUNCTION;
     }
 
     drainReferences();

@@ -14,4 +14,8 @@ public non-sealed class PyImportError extends PyException {
   public PyImportError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyImportError(Object[] args, String message) {
+    super(args, message);
+  }
 }

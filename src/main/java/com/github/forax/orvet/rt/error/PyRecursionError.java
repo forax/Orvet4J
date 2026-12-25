@@ -14,4 +14,8 @@ public final class PyRecursionError extends PyRuntimeError {
   public PyRecursionError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyRecursionError(Object[] args, String message) {
+    super(args, message);
+  }
 }

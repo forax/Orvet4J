@@ -14,4 +14,8 @@ public final class PyEOFError extends PyException {
   public PyEOFError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyEOFError(Object[] args, String message) {
+    super(args, message);
+  }
 }

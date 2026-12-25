@@ -22,7 +22,9 @@ public enum PyType {
   SLICE("slice"),
   FUNCTION("function"),
   BUILTIN_FUNCTION_OR_METHOD("builtin_function_or_method"),
-  TYPE("type")
+  TYPE("type"),
+  STOP_ITERATION("StopIteration"),
+  GENERATOR_EXIT("GeneratorExit")
   ;
 
   public static final List<PyType> ALL = List.of(values());

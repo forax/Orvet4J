@@ -182,7 +182,7 @@ public final class PySet<E> {
     Objects.requireNonNull(element);
     checkMutable();
     if (!discardEntry(element, HashingIntrinsics.$hash$(element))) {
-      throw new PyKeyError(StringIntrinsics.$repr$(element));
+      throw new PyKeyError(new Object[] { element }, StringIntrinsics.$repr$(element));
     }
   }
 

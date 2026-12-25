@@ -14,4 +14,8 @@ public final class PyAttributeError extends PyException {
   public PyAttributeError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyAttributeError(Object[] args, String message) {
+    super(args, message);
+  }
 }

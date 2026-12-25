@@ -14,4 +14,8 @@ public sealed class PyLookupError extends PyException permits PyIndexError, PyKe
   public PyLookupError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyLookupError(Object[] args, String message) {
+    super(args, message);
+  }
 }

@@ -2,6 +2,7 @@ package com.github.forax.orvet.rt.intrinsic;
 
 import com.github.forax.orvet.rt.ForeignIntrinsics;
 import com.github.forax.orvet.rt.PyDict;
+
 import com.github.forax.orvet.rt.PyDictView;
 import com.github.forax.orvet.rt.PyForeignObject;
 import com.github.forax.orvet.rt.PyFunction;
@@ -13,7 +14,9 @@ import com.github.forax.orvet.rt.PySet;
 import com.github.forax.orvet.rt.PySlice;
 import com.github.forax.orvet.rt.PyTuple;
 import com.github.forax.orvet.rt.PyType;
+import com.github.forax.orvet.rt.error.PyGeneratorExit;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyUnconvertibleError;
 import com.github.forax.orvet.rt.error.PyValueError;
@@ -56,6 +59,8 @@ public final class TypeIntrinsics {
       case PySlice _ -> { return PyType.SLICE; }
       case PyType _ -> { return PyType.TYPE; }
       case PyFunction f -> { return f.isBuiltin() ? PyType.BUILTIN_FUNCTION_OR_METHOD : PyType.FUNCTION; }
+      case PyStopIteration _ -> { return PyType.STOP_ITERATION; }
+      case PyGeneratorExit _ -> { return PyType.GENERATOR_EXIT; }
       case PyForeignObject foreign -> { return ForeignIntrinsics.type(foreign); }
       default -> throw new PyUnconvertibleError("not canonical" + ": " + value.getClass().getName());
     }

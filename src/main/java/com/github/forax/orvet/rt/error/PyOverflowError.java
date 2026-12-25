@@ -14,4 +14,8 @@ public final class PyOverflowError extends PyArithmeticError {
   public PyOverflowError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyOverflowError(Object[] args, String message) {
+    super(args, message);
+  }
 }

@@ -14,4 +14,8 @@ public final class PyAssertionError extends PyException {
   public PyAssertionError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyAssertionError(Object[] args, String message) {
+    super(args, message);
+  }
 }

@@ -364,6 +364,6 @@ public final class DictIntrinsics {
   }
 
   private static PyKeyError missingKey(Object key) {
-    return new PyKeyError(StringIntrinsics.$repr$(key));
+    return new PyKeyError(new Object[] { key }, StringIntrinsics.$repr$(key));
   }
 }

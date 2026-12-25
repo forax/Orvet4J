@@ -26,6 +26,7 @@ import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
+import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -60,9 +61,17 @@ final class ForeignSupport {
   // ---------------------------------------------------------------------------------------------
   // attribute access
 
-  /// Python attribute lookup on a foreign receiver, for the `getAttribute` call sites.
-  /// A receiver that is not a foreign object has no generic attribute support yet.
+  /// Python attribute lookup for the `getAttribute` call sites.
+  /// The `args` attribute of an exception is supported natively; any other attribute read
+  /// on a non-foreign receiver has no generic support yet.
   static Object getAttribute(Object receiver, String name) {
+    if (receiver instanceof PyBaseException exception) {
+      if (name.equals("args")) {
+        return TupleIntrinsics.fromArray(exception.args());
+      }
+      throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver)
+          + "' object has no attribute '" + name + "'");
+    }
     if (!(receiver instanceof PyForeignObject foreign)) {
       throw new UnimplementedFeatureError("'" + IntrinsicSupport.typeName(receiver)
           + "' attribute '" + name + "' not yet implemented");

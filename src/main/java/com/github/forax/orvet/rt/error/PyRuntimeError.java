@@ -14,4 +14,8 @@ public sealed class PyRuntimeError extends PyException permits PyNotImplementedE
   public PyRuntimeError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyRuntimeError(Object[] args, String message) {
+    super(args, message);
+  }
 }

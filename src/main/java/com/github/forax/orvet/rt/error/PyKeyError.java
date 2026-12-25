@@ -14,4 +14,8 @@ public final class PyKeyError extends PyLookupError {
   public PyKeyError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyKeyError(Object[] args, String message) {
+    super(args, message);
+  }
 }

@@ -4,6 +4,7 @@ import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyException;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.intrinsic.DictIntrinsics;
+import com.github.forax.orvet.rt.intrinsic.GeneratorIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.IteratorIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.ListIntrinsics;
@@ -67,6 +68,9 @@ final class MethodSupport {
         }
         if (type == PySet.class) {
           return new MethodTable(SetIntrinsics.class, SetIntrinsics.methodMap(), SetIntrinsics.frozenMethodMap());
+        }
+        if (type == PyGenerator.class) {
+          return new MethodTable(GeneratorIntrinsics.class, GeneratorIntrinsics.methodMap(), null);
         }
         if (PyIterator.class.isAssignableFrom(type)) {
           return new MethodTable(IteratorIntrinsics.class, IteratorIntrinsics.methodMap(), null);

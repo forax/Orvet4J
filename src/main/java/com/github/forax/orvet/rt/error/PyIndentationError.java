@@ -14,4 +14,8 @@ public final class PyIndentationError extends PySyntaxError {
   public PyIndentationError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyIndentationError(Object[] args, String message) {
+    super(args, message);
+  }
 }

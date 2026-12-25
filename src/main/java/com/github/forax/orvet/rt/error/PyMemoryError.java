@@ -14,4 +14,8 @@ public final class PyMemoryError extends PyException {
   public PyMemoryError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyMemoryError(Object[] args, String message) {
+    super(args, message);
+  }
 }

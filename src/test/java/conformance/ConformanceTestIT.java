@@ -38,7 +38,7 @@ public final class ConformanceTestIT {
   private static final Set<String> WELL_KNOWN_FAILURES = Set.of(
       "micropython/basics/dict_update.py", "micropython/basics/dict_specialmeth.py",
       "micropython/float/float_format_ints_doubleprec.py",
-      "micropython/basics/exception1.py", "micropython/basics/sys_exit.py",
+      "micropython/basics/exception1.py",
       "micropython/basics/errno1.py", "micropython/basics/int_bytes_intbig.py",
       "micropython/float/math_fun_int.py", "micropython/basics/exceptpoly2.py",
       "micropython/basics/dict_union.py", "micropython/basics/lexer.py",

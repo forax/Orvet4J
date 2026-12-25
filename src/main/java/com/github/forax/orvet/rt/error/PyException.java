@@ -17,4 +17,8 @@ public sealed class PyException extends PyBaseException
   public PyException(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyException(Object[] args, String message) {
+    super(args, message);
+  }
 }

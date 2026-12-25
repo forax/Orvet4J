@@ -660,14 +660,20 @@ final class FunctionSupport {
     /// `(captures..., PyFunction self, parameters... [, rest] [, kwargs]) -> Object`
     /// into a factory with the same signature returning a [PyGenerator]: every parameter is
     /// packed into one `Object[]` handed to the generator together with the body handle
-    /// adapted to `(Object[]) -> void`.
+    /// adapted to `(Object[]) -> Object` (the return value of the body is the value of its
+    /// `return`).
+    ///
+    /// The factory keeps the natural parameter types of the body (the [PyTuple] rest and the
+    /// [PyDict] kwargs), so the adaptations of the arguments at a call site, the rest packing
+    /// and the keyword collection apply to it exactly like to an ordinary function entry.
     private static MethodHandle generatorFactory(MethodHandle compiledEntry, String functionName) {
       var parameterCount = compiledEntry.type().parameterCount();
       var run = compiledEntry
           .asSpreader(0, Object[].class, parameterCount)
-          .asType(methodType(void.class, Object[].class));
+          .asType(methodType(Object.class, Object[].class));
       return PyGenerator.factory(run, functionName)
-          .asCollector(0, Object[].class, parameterCount);
+          .asCollector(0, Object[].class, parameterCount)
+          .asType(compiledEntry.type().changeReturnType(PyGenerator.class));
     }
 
     private static boolean sameCallee(Object expected, Object callee) {

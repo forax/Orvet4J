@@ -119,6 +119,7 @@ public final class BytecodeGenerator {
       "BaseException",
       "EOFError",
       "Exception",
+      "GeneratorExit",
       "IndentationError",
       "IndexError",
       "ImportError",

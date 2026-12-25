@@ -14,4 +14,8 @@ public final class PyValueError extends PyException {
   public PyValueError(String message, Throwable cause) {
     super(message, cause);
   }
+
+  public PyValueError(Object[] args, String message) {
+    super(args, message);
+  }
 }
