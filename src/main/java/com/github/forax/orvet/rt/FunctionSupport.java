@@ -645,10 +645,11 @@ final class FunctionSupport {
           return compiledEntry;
         }
         compiledEntry = compileBody((ModuleContext) code.context(), code.functionDef());
+        if (code.canSpeculate()) {
+          compiledEntry = SpeculativeCallSite.wrap(compiledEntry, code);
+        }
         if (code.functionDef().hasYield()) {
           compiledEntry = generatorFactory(compiledEntry, code);
-        } else if (code.canSpeculate()) {
-          compiledEntry = SpeculativeCallSite.wrap(compiledEntry, code);
         }
         code.compiledEntry = compiledEntry;  // volatile write
         return compiledEntry;
@@ -659,13 +660,14 @@ final class FunctionSupport {
     /// `(captures..., PyFunction self, parameters... [, rest] [, kwargs]) -> Object`
     /// into a factory with the same signature returning a [PyGenerator]: every parameter is
     /// packed into one `Object[]` handed to the generator together with the body handle
-    /// adapted to `(Object[]) -> void`, so the body only runs when the generator is resumed.
+    /// adapted to `(Object[]) -> void`.
     private static MethodHandle generatorFactory(MethodHandle compiledEntry, PyFunction.Code code) {
       var parameterCount = compiledEntry.type().parameterCount();
       var run = compiledEntry
           .asSpreader(0, Object[].class, parameterCount)
-          .asType(methodType(void.class, Object[].class));  // the return value of a generator body is not exposed
-      return PyGenerator.factory(run, code.name()).asCollector(0, Object[].class, parameterCount);
+          .asType(methodType(void.class, Object[].class));
+      return PyGenerator.factory(run, code.name())
+          .asCollector(0, Object[].class, parameterCount);
     }
 
     private static boolean sameCallee(Object expected, Object callee) {

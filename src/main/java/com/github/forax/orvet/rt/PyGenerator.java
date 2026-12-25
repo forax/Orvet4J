@@ -14,14 +14,12 @@ public final class PyGenerator implements PyIterator {
   /// The generator currently being resumed on this thread, innermost first.
   private static final ScopedValue<PyGenerator> CURRENT = ScopedValue.newInstance();
 
-  /// The compiled body of the generator function, bound to its captures, self and arguments,
-  /// waiting to be spread on the whole `Object[]` of `all` (see [PyGenerator#make]).
-  private static final MethodHandle MAKE;
+  private static final MethodHandle CONSTRUCTOR;
   static {
     var lookup = MethodHandles.lookup();
     try {
-      MAKE = lookup.findStatic(PyGenerator.class, "make",
-          MethodType.methodType(PyGenerator.class, MethodHandle.class, String.class, Object[].class));
+      CONSTRUCTOR = lookup.findConstructor(PyGenerator.class,
+          MethodType.methodType(void.class, MethodHandle.class, String.class, Object[].class));
     } catch (NoSuchMethodException | IllegalAccessException e) {
       throw new AssertionError(e);
     }
@@ -33,13 +31,12 @@ public final class PyGenerator implements PyIterator {
   private final String name;
   private Object yielded;  // the value of the last yield, null at exhaustion
 
-  PyGenerator(MethodHandle run, String name, Object[] all) {
-    var bound = MethodHandles.insertArguments(run, 0, (Object) all);  // bind the array itself, not its elements
+  PyGenerator(MethodHandle run, String name, Object[] args) {
     this.continuation = ContinuationSupport.newContinuation(() -> {
       try {
-        bound.invokeExact();
+        run.invokeExact(args);
       } catch (RuntimeException | Error e) {
-        throw e;  // a Python error propagates to the caller of next()
+        throw e;  // also Python errors propagated to the caller of next()
       } catch (Throwable t) {
         throw new UndeclaredThrowableException(t);
       }
@@ -53,15 +50,11 @@ public final class PyGenerator implements PyIterator {
   /// the body (its return value is irrelevant). Created once per compiled function by
   /// [FunctionSupport], the returned handle is the factory the call sites invoke.
   static MethodHandle factory(MethodHandle run, String functionName) {
-    return MethodHandles.insertArguments(MAKE, 0, run, functionName);
-  }
-
-  static PyGenerator make(MethodHandle run, String name, Object[] all) {
-    return new PyGenerator(run, name, all);
+    return MethodHandles.insertArguments(CONSTRUCTOR, 0, run, functionName);
   }
 
   /// Resumes the generator: runs the body until the next yield (returning the yielded value)
-  /// or until it returns (returning Java null, the exhaustion sentinel).
+  /// or until it returns`null`.
   ///
   /// A generator that has raised or completed stays exhausted, so calling [PyGenerator#next]
   /// after the end of the iteration keeps returning null.

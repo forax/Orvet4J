@@ -28,7 +28,7 @@ final class ContinuationSupport {
       var continuationClass = Class.forName("jdk.internal.vm.Continuation");
       var scopeClass = Class.forName("jdk.internal.vm.ContinuationScope");
       var newScope = lookup.findConstructor(scopeClass, MethodType.methodType(void.class, String.class));
-      var scope = newScope.invoke("orvet4j-generator");
+      var scope = newScope.invoke("generator");
 
       NEW_CONTINUATION = MethodHandles.insertArguments(
           lookup.findConstructor(continuationClass,
