@@ -662,10 +662,6 @@ final class FunctionSupport {
     /// packed into one `Object[]` handed to the generator together with the body handle
     /// adapted to `(Object[]) -> Object` (the return value of the body is the value of its
     /// `return`).
-    ///
-    /// The factory keeps the natural parameter types of the body (the [PyTuple] rest and the
-    /// [PyDict] kwargs), so the adaptations of the arguments at a call site, the rest packing
-    /// and the keyword collection apply to it exactly like to an ordinary function entry.
     private static MethodHandle generatorFactory(MethodHandle compiledEntry, String functionName) {
       var parameterCount = compiledEntry.type().parameterCount();
       var run = compiledEntry
