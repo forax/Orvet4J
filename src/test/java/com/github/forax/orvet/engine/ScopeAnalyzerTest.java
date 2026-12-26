@@ -2865,36 +2865,46 @@ public final class ScopeAnalyzerTest {
 
 
   @Nested
-  public final class FinallyNotSupportedInsideGeneratorFunction {
-    private static final String MESSAGE = "finally clauses are not supported in generator functions";
+  public final class FinallyInsideGeneratorFunction {
 
     @Test
-    public void tryFinallyInAGeneratorBeforeItsFirstYieldIsRejected() {
-      assertRejected("""
+    public void tryFinallyInAGeneratorBeforeItsFirstYieldIsAccepted() {
+      assertAccepts("""
           def gen():
               try:
                   x = 1
               finally:
                   x = 2
               yield x
-          """, MESSAGE);
+          """);
     }
 
     @Test
-    public void tryFinallyInAGeneratorAfterAYieldIsRejected() {
-      assertRejected("""
+    public void tryFinallyInAGeneratorAfterAYieldIsAccepted() {
+      assertAccepts("""
           def gen():
               yield 1
               try:
                   x = 1
               finally:
                   x = 2
-          """, MESSAGE);
+          """);
     }
 
     @Test
-    public void tryFinallyNestedInABlockOfAGeneratorIsRejected() {
-      assertRejected("""
+    public void tryFinallyAroundAYieldIsAccepted() {
+      assertAccepts("""
+          def gen():
+              try:
+                  yield 1
+              finally:
+                  x = 2
+          """);
+    }
+
+    @Test
+    public void tryFinallyNestedInABlockOfAGeneratorIsAccepted() {
+      assertAccepts("""
           def gen():
               if True:
                   try:
@@ -2902,7 +2912,7 @@ public final class ScopeAnalyzerTest {
                   finally:
                       x = 2
               yield 1
-          """, MESSAGE);
+          """);
     }
 
     @Test
@@ -2920,8 +2930,8 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aFinallyInANestedGeneratorIsRejected() {
-      assertRejected("""
+    public void aFinallyInANestedGeneratorIsAccepted() {
+      assertAccepts("""
           def gen():
               def inner():
                   try:
@@ -2930,7 +2940,7 @@ public final class ScopeAnalyzerTest {
                       x = 2
                   yield x
               yield inner()
-          """, MESSAGE);
+          """);
     }
 
     @Test
@@ -2942,19 +2952,6 @@ public final class ScopeAnalyzerTest {
           finally:
               x = 2
           """);
-    }
-
-    @Test
-    public void theDiagnosticPointsToTheFinallyBlock() {
-      var exception = assertThrows(SemanticErrorException.class, () -> analyze("""
-          def gen():
-              try:
-                  yield 1
-              finally:
-                  x = 2
-          """));
-      assertEquals(5, exception.line());  // the `finally` block, not the `try` statement
-      assertTrue(exception.getMessage().contains("at line 5:"), exception.getMessage());
     }
   }
 }

@@ -87,6 +87,7 @@ Some implementation details are worth noting:
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
 - Generator functions run on the OpenJDK Continuation API (`jdk.internal.vm`).
   A script containing `yield` requires the JVM option `--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED`.
+- No garbage-collection-driven generator finalization, `close()` has to be called explicitly.
 - The runtime is designed for concurrency (no GIL); mutable objects are confined to their owner thread,
   and global bindings have volatile semantics.
 
@@ -97,7 +98,7 @@ The following Python features are currently outside the supported subset:
 
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
-- Finally in generator functions and `yield from`.
+- `yield from`.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.

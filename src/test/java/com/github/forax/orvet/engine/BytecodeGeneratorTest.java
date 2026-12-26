@@ -5,6 +5,7 @@ import com.github.forax.orvet.ast.SyntaxErrorException;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
 import com.github.forax.orvet.rt.PySet;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -5126,6 +5128,17 @@ public final class BytecodeGeneratorTest {
       return list.asJavaList();
     }
 
+    /// Calls Python `next()` on the generator bound to `name`, returning null once it is
+    /// exhausted (a PyStopIteration is raised by the generator protocol).
+    private static Object nextOrThrow(ModuleContext context, String name) {
+      var generator = (PyGenerator) context.getGlobal(name);
+      try {
+        return generator.nextOrThrow();
+      } catch (PyStopIteration _) {
+        return null;
+      }
+    }
+
     @SafeVarargs
     private static void assertTupleList(ModuleContext context, String name, List<Object>... expected) {
       @SuppressWarnings("unchecked")
@@ -5967,46 +5980,58 @@ public final class BytecodeGeneratorTest {
     }
 
     // -------------------------------------------------------------------
-    // generator classification: finally restriction
+    // generator finally
     // -------------------------------------------------------------------
 
     @Test
-    public void aFinallyBlockIsRejectedInAFunctionWithAYieldStatement() {
-      assertThrows(SemanticErrorException.class, () -> run("""
+    public void aFinallyBlockIsAcceptedInAFunctionWithAYieldStatement() {
+      var ctx = run("""
+        trace = []
         def gen():
             yield 1
             try:
                 pass
             finally:
-                pass
+                trace.append('cleanup')
         g = gen()
-        """));
+        next(g)
+        next(g, 'done')
+        """);
+      assertEquals(List.of("cleanup"), list(ctx, "trace"));
     }
 
     @Test
-    public void aFinallyBlockIsRejectedInAFunctionWithAYieldExpression() {
-      assertThrows(SemanticErrorException.class, () -> run("""
+    public void aFinallyBlockIsAcceptedInAFunctionWithAYieldExpression() {
+      var ctx = run("""
+        trace = []
         def gen():
             received = yield 1
             try:
                 pass
             finally:
-                pass
+                trace.append('cleanup')
         g = gen()
-        """));
+        next(g)
+        next(g, 'done')
+        """);
+      assertEquals(List.of("cleanup"), list(ctx, "trace"));
     }
 
     @Test
-    public void aFinallyBlockIsRejectedEvenWhenItPrecedesTheFirstYield() {
-      assertThrows(SemanticErrorException.class, () -> run("""
+    public void aFinallyBlockIsAcceptedEvenWhenItPrecedesTheFirstYield() {
+      var ctx = run("""
+        trace = []
         def gen():
             try:
                 pass
             finally:
-                pass
+                trace.append('before')
             received = yield 1
         g = gen()
-        """));
+        next(g)
+        next(g, 'done')
+        """);
+      assertEquals(List.of("before"), list(ctx, "trace"));
     }
 
     @Test
@@ -6050,6 +6075,451 @@ public final class BytecodeGeneratorTest {
       var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       assertEquals(1, process.waitFor(), output);
       assertTrue(output.contains("--add-opens=java.base/jdk.internal.vm=ALL-UNNAMED"), output);
+    }
+
+    // -------------------------------------------------------------------
+    // generator protocol: try/except inside a generator
+    // -------------------------------------------------------------------
+
+    @Test
+    public void aGeneratorCanCatchGeneratorExitExplicitly() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            except GeneratorExit:
+                trace.append('closing')
+            trace.append('after')
+        g = gen()
+        next(g)
+        result = g.close()
+        trace.append('closed')
+        """);
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      // the handler runs, then the normal execution continues and the generator completes
+      assertEquals(List.of("closing", "after", "closed"), list(ctx, "trace"));
+      assertNull(nextOrThrow(ctx, "g"));  // the generator is exhausted after the close
+    }
+
+    @Test
+    public void exceptBaseExceptionCatchesGeneratorExit() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            except BaseException:
+                trace.append('caught by BaseException')
+        g = gen()
+        next(g)
+        result = g.close()
+        """);
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      assertEquals(List.of("caught by BaseException"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void exceptExceptionDoesNotCatchGeneratorExit() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            except Exception:
+                trace.append('caught by Exception')
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        next(g)
+        closeFailed = False
+        try:
+            g.close()
+        except GeneratorExit:
+            closeFailed = True
+        trace.append('closed')
+        """);
+      // GeneratorExit derives from BaseException, so the handler does not run: the
+      // finalizer runs and the GeneratorExit propagates out of the body
+      assertEquals(false, ctx.getGlobal("closeFailed"));  // close() swallows the propagating GeneratorExit
+      assertEquals(List.of("cleanup", "closed"), list(ctx, "trace"));
+      assertNull(nextOrThrow(ctx, "g"));  // the generator is closed
+    }
+
+    @Test
+    public void anUnrelatedExceptionRaisedInsideAGeneratorRunsTheFinalizersAndPropagates() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                raise ValueError('boom')
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        next(g)
+        message = None
+        try:
+            next(g)
+        except ValueError as e:
+            message = str(e)
+        trace.append('propagated')
+        """);
+      assertEquals("boom", ctx.getGlobal("message"));
+      assertEquals(List.of("cleanup", "propagated"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void anExceptionRaisedWhileExecutingAFinalizerPropagatesToTheConsumer() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            finally:
+                trace.append('start-cleanup')
+                raise RuntimeError('cleanup boom')
+        g = gen()
+        next(g)
+        failed = False
+        try:
+            next(g)
+        except RuntimeError as e:
+            failed = str(e)
+        trace.append('propagated')
+        """);
+      assertEquals("cleanup boom", ctx.getGlobal("failed"));
+      assertEquals(List.of("start-cleanup", "propagated"), list(ctx, "trace"));
+    }
+
+    // -------------------------------------------------------------------
+    // generator protocol: try/finally inside a generator
+    // -------------------------------------------------------------------
+
+    @Test
+    public void finalizersRunExactlyOnceWhenAGeneratorIsExhaustedNormally() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        next(g)
+        next(g)
+        next(g, 'done')
+        """);
+      assertEquals(List.of("cleanup"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void finalizersRunOnExplicitCloseAfterAYield() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        next(g)
+        result = g.close()
+        """);
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      assertEquals(List.of("cleanup"), list(ctx, "trace"));
+      assertNull(nextOrThrow(ctx, "g"));  // the generator is closed
+    }
+
+    @Test
+    public void closeRunsAllFinalizersOfNestedTryBlocksInOrder() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                try:
+                    try:
+                        yield 1
+                    finally:
+                        trace.append('inner')
+                finally:
+                    trace.append('middle')
+            finally:
+                trace.append('outer')
+        g = gen()
+        next(g)
+        result = g.close()
+        """);
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      assertEquals(List.of("inner", "middle", "outer"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void nestedFinalizersRunInOrderOnNormalExhaustion() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                try:
+                    yield 1
+                finally:
+                    trace.append('inner')
+                yield 2
+            finally:
+                trace.append('outer')
+        g = gen()
+        next(g)
+        next(g)
+        next(g, 'done')
+        """);
+      assertEquals(List.of("inner", "outer"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void returnInsideAGeneratorRunsTheFinalizers() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                return 42
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        next(g)
+        value = None
+        try:
+            next(g)
+        except StopIteration as e:
+            value = e.value
+        """);
+      assertEquals(42L, ctx.getGlobal("value"));
+      assertEquals(List.of("cleanup"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void breakInsideAGeneratorRunsTheFinalizers() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            while True:
+                try:
+                    yield 1
+                    break
+                finally:
+                    trace.append('loop-cleanup')
+            yield 'after'
+        g = gen()
+        first = next(g)
+        second = next(g)
+        """);
+      assertEquals(1L, ctx.getGlobal("first"));
+      assertEquals("after", ctx.getGlobal("second"));
+      assertEquals(List.of("loop-cleanup"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void continueInsideAGeneratorRunsTheFinalizers() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            for i in range(3):
+                try:
+                    yield i
+                    if i < 2:
+                        continue
+                finally:
+                    trace.append(i)
+            yield 'end'
+        g = gen()
+        first = next(g)
+        second = next(g)
+        third = next(g)
+        fourth = next(g, 'done')
+        """);
+      assertEquals(List.of(0L, 1L, 2L), list(ctx, "trace"));  // one finalizer execution per loop iteration
+      assertEquals(0L, ctx.getGlobal("first"));
+      assertEquals(1L, ctx.getGlobal("second"));
+      assertEquals(2L, ctx.getGlobal("third"));
+      assertEquals("end", ctx.getGlobal("fourth"));
+    }
+
+    @Test
+    public void anExceptionEscapingNestedTryBlocksRunsEachFinalizerOnceAndRunsTheHandler() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                try:
+                    yield 1
+                    raise ValueError('boom')
+                finally:
+                    trace.append('inner')
+            except ValueError as e:
+                yield 'caught'
+            finally:
+                trace.append('outer')
+        g = gen()
+        first = next(g)
+        second = next(g)
+        third = next(g, 'done')
+        """);
+      assertEquals(1L, ctx.getGlobal("first"));
+      assertEquals("caught", ctx.getGlobal("second"));
+      assertEquals("done", ctx.getGlobal("third"));
+      assertEquals(List.of("inner", "outer"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void aGeneratorCanSuspendAndResumeInsideAFinallyClause() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            finally:
+                trace.append('before-suspend')
+                yield 2
+                trace.append('after-suspend')
+        g = gen()
+        first = next(g)
+        second = next(g)
+        third = next(g, 'done')
+        """);
+      assertEquals(1L, ctx.getGlobal("first"));
+      assertEquals(2L, ctx.getGlobal("second"));
+      assertEquals("done", ctx.getGlobal("third"));
+      assertEquals(List.of("before-suspend", "after-suspend"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void closeOfAGeneratorSuspendedInsideAFinalizerClosesIt() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            finally:
+                yield 2
+        g = gen()
+        next(g)
+        next(g)  # suspended inside the finalizer at `yield 2`
+        result = g.close()
+        """);
+      // the GeneratorExit is raised at the suspended yield of the finalizer; the finalizer
+      // is no longer protected by its own try, so it propagates and closes the generator
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      assertNull(nextOrThrow(ctx, "g"));
+    }
+
+    @Test
+    public void closeOfAGeneratorSuspendedInAFinalizerRunsTheEnclosingFinalizers() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                try:
+                    yield 1
+                finally:
+                    trace.append('inner')
+                    yield 2
+            finally:
+                trace.append('outer')
+        g = gen()
+        next(g)
+        next(g)  # suspended inside the inner finalizer at `yield 2`
+        result = g.close()
+        """);
+      // the GeneratorExit raised inside the inner finalizer propagates to the enclosing
+      // try, whose finalizer runs before the GeneratorExit reaches close()
+      assertEquals(PyNone.INSTANCE, ctx.getGlobal("result"));
+      assertEquals(List.of("inner", "outer"), list(ctx, "trace"));
+      assertNull(nextOrThrow(ctx, "g"));
+    }
+
+    @Test
+    public void aGeneratorYieldingInAFinalizerDuringCloseRaisesRuntimeError() {
+      var ctx = run("""
+        def gen():
+            try:
+                yield 1
+            finally:
+                yield 2
+        g = gen()
+        next(g)
+        failed = False
+        try:
+            g.close()
+        except RuntimeError:
+            failed = True
+        res = failed
+        """);
+      // closing resumes the body at `yield 1`, the finalizer starts and yields instead of
+      // finishing, so the generator ignored the GeneratorExit
+      assertEquals(true, ctx.getGlobal("res"));
+    }
+
+    // -------------------------------------------------------------------
+    // generator protocol: no implicit close on abandonment
+    // -------------------------------------------------------------------
+
+    @Test
+    public void abandoningAGeneratorDoesNotRunItsFinalizers() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+            finally:
+                trace.append('abandoned-cleanup')
+        g = gen()
+        next(g)
+        g = None  # the last reference is dropped, close() is never called
+        trace.append('abandoned')
+        """);
+      // no implicit close: the finalizer has not run when the script ends, whatever the
+      // garbage collector does later
+      assertEquals(List.of("abandoned"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void exitingAForLoopEarlyDoesNotCloseTheGenerator() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trace.append('cleanup')
+        for value in gen():
+            break
+        trace.append('loop-exited')
+        """);
+      assertEquals(List.of("loop-exited"), list(ctx, "trace"));
+    }
+
+    @Test
+    public void aResponsibleConsumerClosesTheGeneratorItAbandons() {
+      var ctx = run("""
+        trace = []
+        def gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trace.append('cleanup')
+        g = gen()
+        try:
+            for value in g:
+                break
+        finally:
+            g.close()
+        trace.append('closed')
+        """);
+      assertEquals(List.of("cleanup", "closed"), list(ctx, "trace"));
     }
   }
 }

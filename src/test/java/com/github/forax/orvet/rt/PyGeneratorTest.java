@@ -609,6 +609,42 @@ public final class PyGeneratorTest {
       var exception = assertThrows(PyValueError.class, () -> holder[0].next());
       assertEquals("generator 'self' already executing", exception.getMessage());
     }
+
+    @Test
+    public void closeAGeneratorSuspendedInsideAFinalizerBodyClosesIt() throws Throwable {
+      var generator = generator(() -> {
+        try {
+          PyGenerator.yieldValue(1L);
+        } finally {
+          PyGenerator.yieldValue(2L);  // the body suspends inside its finalizer
+        }
+      });
+      assertEquals(1L, generator.next());
+      assertEquals(2L, generator.next());  // now suspended inside the finalizer
+      // the GeneratorExit is raised at the suspended yield of the finalizer, which is no
+      // longer protected by the try/finally, so it propagates and closes the generator
+      assertEquals(PyNone.INSTANCE, generator.close());
+      assertNull(generator.next());
+    }
+
+    @Test
+    public void aGeneratorYieldingInsideAFinalizerDuringCloseRaisesRuntimeError() throws Throwable {
+      var generator = generator(() -> {
+        try {
+          PyGenerator.yieldValue(1L);
+        } finally {
+          PyGenerator.yieldValue(2L);  // started by the injected GeneratorExit, then suspends again
+        }
+      });
+      assertEquals(1L, generator.next());
+      var exception = assertThrows(PyRuntimeError.class, generator::close);
+      assertEquals("generator ignored GeneratorExit", exception.getMessage());
+      // the generator stays suspended inside the finalizer, which was entered on the
+      // exceptional path: resuming it completes the finalizer and rethrows the pending
+      // GeneratorExit, then the generator is exhausted
+      assertThrows(PyGeneratorExit.class, generator::next);
+      assertNull(generator.next());
+    }
   }
 
 
