@@ -270,9 +270,7 @@ public final class StringIntrinsics {
       case PyType t -> { return t.toString(); }
       case PyGenerator g -> { return g.toString(); }
       case PyForeignObject foreign -> { return ForeignIntrinsics.repr(foreign); }
-      case PyBaseException exception -> {
-        return exceptionClassName(exception) + '(' + quoteString(exceptionMessage(exception)) + ')';
-      }
+      case PyBaseException exception -> { return exceptionRepr(exception); }
       default -> throw unconvertible("repr", value);
     }
   }
@@ -288,6 +286,17 @@ public final class StringIntrinsics {
     var name = exception.getClass().getSimpleName();
     assert name.startsWith("Py");
     return name.substring(2);
+  }
+
+  private static String exceptionRepr(PyBaseException exception) {
+    var args = exception.args();
+    var builder = new StringBuilder(exceptionClassName(exception)).append('(');
+    var separator = "";
+    for (var i = 0; i < args.length; i++) {
+      builder.append(separator).append($repr$(args[i]));
+      separator = ", ";
+    }
+    return builder.append(')').toString();
   }
 
   /// Python's `ascii()`: the repr with the non-ASCII characters escaped.
