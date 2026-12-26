@@ -2194,5 +2194,97 @@ public final class ASTBuilderTest {
         """);
       assertTrue(functionNamed(script, "gen").hasYield());
     }
+
+    @Test
+    public void aYieldInTheIterableOfTheFirstForClauseIsAllowed() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            return [x for x in (yield source)]
+        """);
+      var comprehension = (Expr.Comprehension) ((Stmt.Return) functionNamed(script, "gen").body().stmts().getFirst()).value();
+      assertInstanceOf(Expr.Yield.class, comprehension.clauses().getFirst().iterable());
+    }
+
+    @Test
+    public void aYieldInTheIterableOfTheFirstForClauseOfANestedComprehensionIsAllowed() {
+      var script = ASTBuilder.createScript("""
+        def gen():
+            return [x for x in [y for y in (yield source)]]
+        """);
+      var outer = (Expr.Comprehension) ((Stmt.Return) functionNamed(script, "gen").body().stmts().getFirst()).value();
+      var inner = (Expr.Comprehension) outer.clauses().getFirst().iterable();
+      assertInstanceOf(Expr.Yield.class, inner.clauses().getFirst().iterable());
+    }
+
+    @Test
+    public void aYieldInsideALambdaInsideAComprehensionIsAllowed() {
+      // the lambda body is a function scope, it does not inherit the comprehension restriction
+      var script = ASTBuilder.createScript("""
+        def gen():
+            return [lambda: (yield x) for x in source]
+        """);
+      var comprehension = (Expr.Comprehension) ((Stmt.Return) functionNamed(script, "gen").body().stmts().getFirst()).value();
+      var lambda = (Expr.Lambda) comprehension.element();
+      assertTrue(lambda.function().hasYield());
+    }
+
+    @Test
+    public void aYieldInTheIterableOfTheFirstForClauseOfASetOrDictComprehensionIsAllowed() {
+      ASTBuilder.createScript("""
+        def gen():
+            return {x for x in (yield source)}
+        """);
+      ASTBuilder.createScript("""
+        def gen():
+            return {k: v for k, v in (yield source)}
+        """);
+    }
+
+    @Test
+    public void aYieldInAComprehensionElementIsASyntaxError() {
+      assertSyntaxError("""
+        def gen():
+            return [(yield x) for x in source]
+        """, 2, 13);
+      // the rule applies to every comprehension kind, they share the same implementation
+      assertSyntaxError("""
+        def gen():
+            return {(yield x) for x in source}
+        """, 2, 13);
+      assertSyntaxError("""
+        def gen():
+            return {(yield k): v for k, v in source}
+        """, 2, 13);
+      assertSyntaxError("""
+        def gen():
+            return {k: (yield v) for k, v in source}
+        """, 2, 16);
+    }
+
+    @Test
+    public void aYieldInAComprehensionFilterIsASyntaxError() {
+      assertSyntaxError("""
+        def gen():
+            return [x for x in source if (yield x)]
+        """, 2, 34);
+    }
+
+    @Test
+    public void aYieldInALaterIterableIsASyntaxError() {
+      assertSyntaxError("""
+        def gen():
+            return [(x, y) for x in source for y in (yield x)]
+        """, 2, 45);
+    }
+
+    @Test
+    public void aYieldInANestedComprehensionInsideTheElementIsASyntaxError() {
+      // the enclosing comprehension has already entered its restricted scope,
+      // so even the iterable of the first `for` clause of the nested one can not use `yield`
+      assertSyntaxError("""
+        def gen():
+            return [[y for y in (yield source)] for x in source]
+        """, 2, 25);
+    }
   }
 }

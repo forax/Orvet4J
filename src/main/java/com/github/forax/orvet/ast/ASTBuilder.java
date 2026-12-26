@@ -184,8 +184,17 @@ public final class ASTBuilder {
   private int firstYieldLine = -1;  // never reset, the position of the first yield parsed
   private int firstYieldColumn = -1;
 
-  private record ComprehensionFrame(HashMap<String, NameContext> iterationTargets,
-                                    HashSet<String> activeIterationNames) {}
+  /// The state of a comprehension being built.
+  private static final class ComprehensionFrame {
+    final HashMap<String, NameContext> iterationTargets;
+    final HashSet<String> activeIterationNames;
+    boolean yieldForbidden;
+
+    ComprehensionFrame(HashMap<String, NameContext> iterationTargets, HashSet<String> activeIterationNames) {
+      this.iterationTargets = iterationTargets;
+      this.activeIterationNames = activeIterationNames;
+    }
+  }
 
   /// A marker when the lambda is inside a comprehensio
   private static final ComprehensionFrame LAMBDA_BOUNDARY =
@@ -394,6 +403,9 @@ public final class ASTBuilder {
   private Expr.Yield yieldExpr(Yield_exprContext ctx) {
     if (!inFunction) {
       throw syntaxError("'yield' outside function", ctx);
+    }
+    if (isYieldInComprehension()) {
+      throw syntaxError("'yield' inside comprehension", ctx);
     }
     if (has(ctx, "from")) {
       throw unsupported("yield from", terminal(ctx, "from"));
@@ -629,7 +641,22 @@ public final class ASTBuilder {
       if (frame == LAMBDA_BOUNDARY) {
         break;
       }
-      if (frame.activeIterationNames().contains(name)) {
+      if (frame.activeIterationNames.contains(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// `true` if `yield` is parsed inside the restricted scope of a comprehension being built,
+  /// a comprehension forbids `yield` everywhere but in the iterable of its first `for` clause;
+  /// a lambda body has its own function scope and does not inherit that restriction.
+  private boolean isYieldInComprehension() {
+    for (var frame : comprehensionFrames) {
+      if (frame == LAMBDA_BOUNDARY) {
+        break;
+      }
+      if (frame.yieldForbidden) {
         return true;
       }
     }
@@ -667,7 +694,8 @@ public final class ASTBuilder {
     comprehensionFrames.push(frame);
     try {
       var resultClauses = new ArrayList<Expr.ComprehensionClause>(clauses.size());
-      for (var clause : clauses) {
+      for (var clauseIndex = 0; clauseIndex < clauses.size(); clauseIndex++) {
+        var clause = clauses.get(clauseIndex);
         if (has(clause, "async")) {
           throw unsupported("async comprehension", clause);
         }
@@ -679,10 +707,15 @@ public final class ASTBuilder {
         } finally {
           comprehensionIterableDepth--;
         }
+        if (clauseIndex == 0) {
+          // only the iterable of the outermost `for` clause is evaluated in the enclosing scope,
+          // every later iterable, filter and the element are parsed with `yield` forbidden
+          frame.yieldForbidden = true;
+        }
         var targetNames = new ArrayList<NameContext>();
         collectTargetNames(one(clause, Star_targetsContext.class), targetNames);
         for (var targetName : targetNames) {
-          frame.activeIterationNames().add(identifier(targetName));
+          frame.activeIterationNames.add(identifier(targetName));
         }
         var filters = new ArrayList<Expr>();
         var target = starTargets(one(clause, Star_targetsContext.class));
@@ -1208,7 +1241,7 @@ public final class ASTBuilder {
             "assignment expression cannot rebind comprehension iteration variable '" + id + "'",
             line(name), column(name));
       }
-      var target = frame.iterationTargets().get(id);
+      var target = frame.iterationTargets.get(id);
       if (target != null) {
         throw new SyntaxErrorException(
             "comprehension inner loop cannot rebind assignment expression target '" + id + "'",
