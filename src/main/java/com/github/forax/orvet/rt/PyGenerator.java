@@ -17,7 +17,7 @@ import static com.github.forax.orvet.rt.intrinsic.IntrinsicSupport.typeName;
 
 /// A Python generator: the lazy iterator returned by calling a function containing `yield`.
 public final class PyGenerator implements PyIterator {
-  /// The generator whose body is currently suspended on this thread, innermost first.
+  /// The generator whose body is currently running on this thread, innermost first.
   private static final ScopedValue<PyGenerator> CURRENT = ScopedValue.newInstance();
 
   private static final MethodHandle CONSTRUCTOR;
@@ -68,7 +68,7 @@ public final class PyGenerator implements PyIterator {
   }
 
   /// Resumes the generator: runs the body until the next yield (returning the yielded value)
-  /// or until it returns`null`.
+  /// or until it returns `null`.
   ///
   /// A generator that has raised or completed stays exhausted, so calling [PyGenerator#next]
   /// after the end of the iteration keeps returning null.
