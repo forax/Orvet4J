@@ -283,6 +283,26 @@ public sealed interface Expr {
   }
 
 
+  /// A generator expression `(element for target in iterable ...)`.
+  ///
+  /// It is lowered to the synthetic generator function {@code function}, which has one internal
+  /// iterator parameter (named {@code .0}), {@code hasYield} set to true, and whose body contains
+  /// one [Stmt.For] per clause, the filters of each clause and a final [Stmt.Yield] of the
+  /// element. The [iterable], the iterable of the outermost clause, is evaluated eagerly in the
+  /// containing scope: creating the generator expression acquires its iterator and calls the
+  /// synthetic function with it, which returns a `PyGenerator` without running the body.
+  record GeneratorExpr(
+      Stmt.FunctionDef function,
+      Expr iterable,
+      int line,
+      int column
+  ) implements Expr {
+    public GeneratorExpr {
+      requireNonNull(function);
+      requireNonNull(iterable);
+    }
+  }
+
   /// One part of an f-string: either literal text or a replacement field.
   ///
   /// A format specification is itself a sequence of [FStringPart], so replacement fields can be

@@ -2954,5 +2954,111 @@ public final class ScopeAnalyzerTest {
           """);
     }
   }
+
+  // =====================================================================
+  // Generator expressions
+  // =====================================================================
+
+  @Nested
+  public final class GeneratorExpressions {
+
+    @Test
+    public void theSyntheticFunctionHasItsOwnScope() {
+      var result = analyze("gen = (x * x for x in range(10))\n");
+      var synthetic = byName(result, "$genexpr");
+      assertEquals(Set.of(".0", "x"), synthetic.locals());
+      assertEquals(Set.of(), synthetic.freeVariables());
+    }
+
+    @Test
+    public void anEnclosingLocalIsACapturedFreeVariable() {
+      var result = analyze("""
+          def f():
+              factor = 10
+              return (x * factor for x in range(3))
+          """);
+      assertEquals(Set.of("factor"), byName(result, "$genexpr").freeVariables());
+    }
+
+    @Test
+    public void aGeneratorExprIterationVariableShadowsAnEnclosingLocal() {
+      var result = analyze("""
+          def f():
+              x = 100
+              return (x * 2 for x in range(3))
+          """);
+      assertEquals(Set.of(), byName(result, "$genexpr").freeVariables());
+    }
+
+    @Test
+    public void theOutermostIterableIsResolvedInTheEnclosingScope() {
+      // `range(x)` is evaluated when the generator is created, in the enclosing scope
+      assertAccepts("gens = [(y for y in range(x)) for x in range(3)]\n");
+    }
+
+    @Test
+    public void capturingAComprehensionVariableInTheBodyIsRejected() {
+      assertRejected("gens = [(x for _ in range(1)) for x in range(3)]\n",
+          "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void capturingAComprehensionVariableInALaterIterableIsRejected() {
+      assertRejected("gens = [(y for _ in range(1) for y in range(x)) for x in range(3)]\n",
+          "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void capturingAComprehensionVariableInAFilterIsRejected() {
+      assertRejected("gens = [(y for y in range(10) if y < x) for x in range(3)]\n",
+          "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void capturingAComprehensionVariableInsideAFunctionIsRejected() {
+      assertRejected("""
+          def make():
+              return [(x for _ in range(1)) for x in range(3)]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void anOrdinaryLocalIsNeverRejectedAsAComprehensionVariable() {
+      // only the iteration variables of an enclosing comprehension are capture-restricted
+      assertAccepts("""
+          def f():
+              x = 10
+              return (y + x for y in range(3))
+          """);
+    }
+
+    @Test
+    public void aLocalReassignedAfterTheCaptureIsRejected() {
+      // the ordinary effectively-final restriction applies to the synthetic function
+      assertRejected("""
+          def f():
+              x = 1
+              gen = (y + x for y in range(3))
+              x = 2
+              return gen
+          """, "captured by '$genexpr'");
+    }
+
+    @Test
+    public void nestedGeneratorExprGetTheirOwnScopes() {
+      var result = analyze("gen = (y * 10 for y in (x + 1 for x in range(3)))\n");
+      var names = result.keySet().stream().map(Stmt.FunctionDef::name).toList();
+      assertEquals(2, names.size());
+      assertEquals(Set.of(), byName(result, "$genexpr").freeVariables());
+    }
+
+    @Test
+    public void aLambdaInsideAGeneratorExprBodyCanNotCaptureTheIterationVariable() {
+      // rejected: the iteration variable is assigned inside a loop of the synthetic function
+      assertRejected("""
+          gen = (lambda: x for x in range(3))
+          """, "captured by '$lambda'");
+    }
+  }
 }
 }

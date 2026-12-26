@@ -180,6 +180,11 @@ final class ASTPrinter {
           "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           "kwrest=" + e.function().keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           block(e.function().body())));
+      case Expr.GeneratorExpr e -> node("genexp", l, c, prepend(expr(e.iterable()), List.of(
+          parameters(e.function()),
+          "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          "kwrest=" + e.function().keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
+          block(e.function().body()))));
       case Expr.Compare e -> compare(e);
       case Expr.Conditional e -> node("conditional", l, c, expr(e.test()), expr(e.then()), expr(e.orElse()));
       case Expr.Call e -> node("call", l, c, prepend(expr(e.func()), callArguments(e.args())));

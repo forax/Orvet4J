@@ -1359,7 +1359,19 @@ public final class BytecodeGenerator {
         case Expr.DictDisplay d -> dictDisplay(d);
         case Expr.JoinedString j -> concat(j.parts(), j.line(), j.column());
         case Expr.Comprehension c -> comprehension(c);
+        case Expr.GeneratorExpr g -> generatorExpr(g);
       }
+    }
+
+    private void generatorExpr(Expr.GeneratorExpr generatorExpr) {
+      line(generatorExpr.line());
+      expr(generatorExpr.iterable());
+      intrinsic(ITERATION, "$iterator$", UNARY);  // the iterator is acquired eagerly
+      var iterator = allocate();
+      mv.visitVarInsn(ASTORE, iterator);
+      functionValue(generatorExpr.function());
+      mv.visitVarInsn(ALOAD, iterator);
+      mv.visitInvokeDynamicInsn("call", "(" + O + O + ")" + O, BSM_CALL, 1);
     }
 
     /// Pushes positional then keyword values and returns the bootstrap static arguments

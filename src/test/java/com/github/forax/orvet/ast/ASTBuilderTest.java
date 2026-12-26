@@ -520,8 +520,8 @@ public final class ASTBuilderTest {
   public void unsupportedExpressions() {
     assertUnsupported("v = [x async for x in xs]\n", "async comprehension", 1, 7);
     assertUnsupported("d = {k: v async for k, v in items}\n", "async comprehension", 1, 10);
-    assertUnsupported("v = (i for i in y)\n", "generator expression", 1, 4);
-    assertUnsupported("f(i for i in y)\n", "generator expression", 1, 1);
+    assertUnsupported("v = (i async for i in y)\n", "async comprehension", 1, 7);
+    assertUnsupported("f(i async for i in y)\n", "async comprehension", 1, 4);
     assertUnsupported("x = a @ b\n", "matrix multiplication", 1, 6);
     assertUnsupported("await x\n", "await", 1, 0);
   }
@@ -924,7 +924,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false, false, false, false, -1, -1);
+      return new Script(block(1, 1, stmts), false, false, false, false, false, false, -1, -1);
     }
 
     private static Expr.Name name(String id) {
@@ -1100,7 +1100,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false, false, false, false, -1, -1);
+          1, 1)), 1, 1), false, false, false, false, false, false, -1, -1);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -2285,6 +2285,207 @@ public final class ASTBuilderTest {
         def gen():
             return [[y for y in (yield source)] for x in source]
         """, 2, 25);
+    }
+  }
+  @Nested
+  public final class GeneratorExpressions {
+    private static Expr.GeneratorExpr generatorExpr(Script script) {
+      return (Expr.GeneratorExpr) ((Stmt.Assign) script.body().stmts().getFirst()).value();
+    }
+
+    private static Stmt.FunctionDef functionNamed(Script script, String name) {
+      for (var stmt : script.body().stmts()) {
+        if (stmt instanceof Stmt.FunctionDef def && def.name().equals(name)) {
+          return def;
+        }
+      }
+      throw new AssertionError("no function named '" + name + "'");
+    }
+
+    @Test
+    public void generatorExpression() {
+      assertAst("gen = (x * x for x in range(10))\n",
+          "(block (assign [gen] (genexp (call range 10) [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block (yield (* x x))) (block))))))");
+    }
+
+    @Test
+    public void generatorExpressionPositions() {
+      assertAstAt("gen = (x * x for x in range(10))\n",
+          "(block@1:0 (assign@1:0 [gen@1:0] (genexp@1:6 (call@1:22 range@1:22 10@1:28) [.0@1:6] rest=- kwrest=- "
+              + "(block@1:13 (for@1:13 x@1:17 .0@1:13 (block@1:7 (yield@1:7 (*@1:7 x@1:7 x@1:11))) (block@1:13))))))");
+    }
+
+    @Test
+    public void generatorExpressionWithFilters() {
+      assertAst("gen = (x for x in values if x > 0 if x < 10)\n",
+          "(block (assign [gen] (genexp values [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block "
+              + "(if (compare x > 0) (block (if (compare x < 10) (block (yield x)) (block))) (block))) (block))))))");
+    }
+
+    @Test
+    public void generatorExpressionWithTwoClauses() {
+      assertAst("gen = (x + y for x in xs for y in ys)\n",
+          "(block (assign [gen] (genexp xs [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block (for y ys (block (yield (+ x y))) (block))) (block))))))");
+    }
+
+    @Test
+    public void generatorExpressionWithFilterBetweenClauses() {
+      assertAst("gen = (x + y for x in xs if x > 0 for y in ys if y < 10)\n",
+          "(block (assign [gen] (genexp xs [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block (if (compare x > 0) (block (for y ys (block "
+              + "(if (compare y < 10) (block (yield (+ x y))) (block))) (block))) (block))) (block))))))");
+    }
+
+    @Test
+    public void generatorExpressionWithAnUnpackingTarget() {
+      assertAst("gen = ((a, b) for a, b in pairs)\n",
+          "(block (assign [gen] (genexp pairs [.0] rest=- kwrest=- "
+              + "(block (for (tuple a b) .0 (block (yield (tuple a b))) (block))))))");
+    }
+
+    @Test
+    public void generatorExpressionAsTheSoleArgumentOfACall() {
+      // the parentheses belong to the call, the generator expression is unparenthesized
+      assertAst("total = sum(x * x for x in range(4))\n",
+          "(block (assign [total] (call sum (genexp (call range 4) [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block (yield (* x x))) (block)))))))");
+    }
+
+    @Test
+    public void nestedGeneratorExpression() {
+      assertAst("gen = (y * 10 for y in (x + 1 for x in range(3)))\n",
+          "(block (assign [gen] (genexp (genexp (call range 3) [.0] rest=- kwrest=- "
+              + "(block (for x .0 (block (yield (+ x 1))) (block)))) [.0] rest=- kwrest=- "
+              + "(block (for y .0 (block (yield (* y 10))) (block))))))");
+    }
+
+    @Test
+    public void theSyntheticFunctionIsAGeneratorFunctionWithOneIteratorParameter() {
+      var function = generatorExpr(ASTBuilder.createScript("gen = (x * x for x in range(10))\n")).function();
+      assertEquals("$genexpr", function.name());
+      assertTrue(function.hasYield());
+      assertFalse(function.hasLambda());
+      assertFalse(function.hasGeneratorExpr());
+      assertFalse(function.hasNamedAssignment());
+      assertFalse(function.hasGlobalDeclaration());
+      assertTrue(function.rest().isEmpty());
+      assertTrue(function.keywordRest().isEmpty());
+      assertEquals(1, function.parameters().size());
+      assertEquals(".0", function.parameters().getFirst().name());
+    }
+
+    @Test
+    public void theEnclosingFunctionIsNotAGeneratorFunction() {
+      var script = ASTBuilder.createScript("""
+          def f():
+              return (x for x in xs)
+          """);
+      var def = functionNamed(script, "f");
+      assertTrue(def.hasGeneratorExpr());
+      assertFalse(def.hasYield());
+      var genexp = (Expr.GeneratorExpr) ((Stmt.Return) def.body().stmts().getFirst()).value();
+      assertTrue(genexp.function().hasYield());
+    }
+
+    @Test
+    public void aGenexpInsideAFunctionBodyDoesNotFlagTheScript() {
+      // the synthetic function is resolved lazily, when the function body is compiled
+      var script = ASTBuilder.createScript("""
+          def f():
+              return (x for x in xs)
+          """);
+      assertFalse(script.hasGeneratorExpr());
+      assertFalse(script.hasGeneratorExprInComprehension());
+    }
+
+    @Test
+    public void aModuleLevelGenexpFlagsTheScript() {
+      var script = ASTBuilder.createScript("gen = (x for x in xs)\n");
+      assertTrue(script.hasGeneratorExpr());
+      assertFalse(script.hasGeneratorExprInComprehension());
+      assertTrue(script.hasYield());
+      assertEquals(1, script.firstYieldLine());
+      assertEquals(6, script.firstYieldColumn());
+    }
+
+    @Test
+    public void aGenexpCreatedByATopLevelComprehensionFlagsTheScript() {
+      var script = ASTBuilder.createScript("gens = [(x for x in xs) for _ in range(3)]\n");
+      assertTrue(script.hasGeneratorExpr());
+      assertTrue(script.hasGeneratorExprInComprehension());
+      assertTrue(script.hasYield());
+    }
+
+    @Test
+    public void anExplicitYieldBeforeAGenexpWinsTheFirstYieldPosition() {
+      var script = ASTBuilder.createScript("""
+          def gen():
+              yield 1
+          gen2 = (x for x in xs)
+          """);
+      assertEquals(2, script.firstYieldLine());
+      assertEquals(4, script.firstYieldColumn());
+    }
+
+    @Test
+    public void aYieldInTheIterableOfTheFirstForClauseOfAGenexpIsAllowed() {
+      // like for a comprehension, the outermost iterable is evaluated in the enclosing scope
+      var script = ASTBuilder.createScript("""
+          def gen():
+              return (x for x in (yield source))
+          """);
+      var def = functionNamed(script, "gen");
+      assertTrue(def.hasYield());
+      var genexp = (Expr.GeneratorExpr) ((Stmt.Return) def.body().stmts().getFirst()).value();
+      assertInstanceOf(Expr.Yield.class, genexp.iterable());
+    }
+
+    @Test
+    public void anAssignmentExpressionAsTheElementIsUnsupported() {
+      assertUnsupported("gen = (v := 1 for v in range(3))\n",
+          "assignment expression in a generator expression", 1, 7);
+    }
+
+    @Test
+    public void anAssignmentExpressionInAFilterIsUnsupported() {
+      assertUnsupported("gen = (x for x in range(3) if (v := x) > 1)\n",
+          "assignment expression in a generator expression", 1, 31);
+    }
+
+    @Test
+    public void anAssignmentExpressionInALaterIterableIsUnsupported() {
+      assertUnsupported("gen = (x for x in range(3) for y in (v := range(2)))\n",
+          "assignment expression in a generator expression", 1, 37);
+    }
+
+    @Test
+    public void anAssignmentExpressionInTheOutermostIterableIsASyntaxError() {
+      // PEP 572, like for the iterables of a comprehension
+      assertSyntaxError("gen = (x for x in (v := range(3)))\n", 1, 19);
+    }
+
+    @Test
+    public void aYieldInAGenexpFilterIsASyntaxError() {
+      assertSyntaxError("gen = (x for x in range(3) if (yield x))\n", 1, 31);
+    }
+
+    @Test
+    public void aYieldInALaterIterableOfAGenexpIsASyntaxError() {
+      assertSyntaxError("gen = (x for x in range(3) for y in (yield x))\n", 1, 37);
+    }
+
+    @Test
+    public void aYieldInANestedGenexpIterableInsideTheBodyIsASyntaxError() {
+      // the enclosing genexp has already entered its restricted scope
+      assertSyntaxError("gen = (x for x in (y for y in (yield source)))\n", 1, 31);
+    }
+
+    @Test
+    public void anAsyncGenexpIsUnsupported() {
+      assertUnsupported("gen = (x async for x in xs)\n", "async comprehension", 1, 9);
     }
   }
 }

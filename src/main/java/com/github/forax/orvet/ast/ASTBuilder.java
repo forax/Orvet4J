@@ -180,25 +180,32 @@ public final class ASTBuilder {
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
   private boolean lambdaInComprehensionSeen;
+  private boolean genexpSeen;
+  private boolean genexpInComprehensionSeen;
   private boolean yieldSeen;
   private int firstYieldLine = -1;  // never reset, the position of the first yield parsed
   private int firstYieldColumn = -1;
+  private int genexpBodyDepth;
 
   /// The state of a comprehension being built.
   private static final class ComprehensionFrame {
     final HashMap<String, NameContext> iterationTargets;
     final HashSet<String> activeIterationNames;
+    final String scopeName;  // for error report
     boolean yieldForbidden;
 
-    ComprehensionFrame(HashMap<String, NameContext> iterationTargets, HashSet<String> activeIterationNames) {
+    ComprehensionFrame(HashMap<String, NameContext> iterationTargets, HashSet<String> activeIterationNames,
+                       String scopeName) {
       this.iterationTargets = iterationTargets;
       this.activeIterationNames = activeIterationNames;
+      this.scopeName = scopeName;
+      super();
     }
   }
 
   /// A marker when the lambda is inside a comprehensio
   private static final ComprehensionFrame LAMBDA_BOUNDARY =
-      new ComprehensionFrame(new HashMap<>(), new HashSet<>());
+      new ComprehensionFrame(new HashMap<>(), new HashSet<>(), "");
 
   /// The frames of the comprehensions currently being built, innermost first.
   private final ArrayDeque<ComprehensionFrame> comprehensionFrames = new ArrayDeque<>();
@@ -226,8 +233,8 @@ public final class ASTBuilder {
     // the value saved before a function body was parsed; the position of the first yield,
     // written once and never reset, tracks a yield seen anywhere in the script
     return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen,
-        builder.lambdaInComprehensionSeen, builder.firstYieldLine != -1,
-        builder.firstYieldLine, builder.firstYieldColumn);
+        builder.lambdaInComprehensionSeen, builder.genexpSeen, builder.genexpInComprehensionSeen,
+        builder.firstYieldLine != -1, builder.firstYieldLine, builder.firstYieldColumn);
   }
 
   private static final class ThrowingErrorListener extends BaseErrorListener {
@@ -404,8 +411,9 @@ public final class ASTBuilder {
     if (!inFunction) {
       throw syntaxError("'yield' outside function", ctx);
     }
-    if (isYieldInComprehension()) {
-      throw syntaxError("'yield' inside comprehension", ctx);
+    var restrictedScopeName = restrictedScopeName();
+    if (restrictedScopeName != null) {
+      throw syntaxError("'yield' inside " + restrictedScopeName, ctx);
     }
     if (has(ctx, "from")) {
       throw unsupported("yield from", terminal(ctx, "from"));
@@ -626,15 +634,6 @@ public final class ASTBuilder {
   // ---------------------------------------------------------------------------------------------
   // comprehensions
 
-  /// One step of the control flow of a comprehension, recorded while the clauses are parsed
-  /// and folded from the inside out once the element is parsed
-  /// (the element is textually first but needs every mapping of every clause, so it is parsed last).
-  private sealed interface CompStep permits CompForStep, CompFilterStep {}
-
-  private record CompForStep(Target target, Expr iterable, int line, int column) implements CompStep {}
-
-  private record CompFilterStep(Expr test, int line, int column) implements CompStep {}
-
   /// `true` if `name` is the source name of an iteration variable of a comprehension being built.
   private boolean isIterationVariable(String name) {
     for (var frame : comprehensionFrames) {
@@ -648,19 +647,22 @@ public final class ASTBuilder {
     return false;
   }
 
-  /// `true` if `yield` is parsed inside the restricted scope of a comprehension being built,
-  /// a comprehension forbids `yield` everywhere but in the iterable of its first `for` clause;
-  /// a lambda body has its own function scope and does not inherit that restriction.
-  private boolean isYieldInComprehension() {
+  /// The name of the innermost restricted scope (a comprehension, or the body of a generator
+  /// expression) being built if `yield` is parsed inside it, null otherwise.
+  ///
+  /// A comprehension forbids `yield` everywhere but in the iterable of its first `for` clause;
+  /// the body of a generator expression forbids it everywhere; a lambda body has its own
+  /// function scope and does not inherit that restriction.
+  private String restrictedScopeName() {
     for (var frame : comprehensionFrames) {
       if (frame == LAMBDA_BOUNDARY) {
         break;
       }
       if (frame.yieldForbidden) {
-        return true;
+        return frame.scopeName;
       }
     }
-    return false;
+    return null;
   }
 
   /// The name contexts bound by a `star_targets` parse tree (recursively).
@@ -690,7 +692,7 @@ public final class ASTBuilder {
       }
     }
 
-    var frame = new ComprehensionFrame(iterationTargets, new HashSet<>());
+    var frame = new ComprehensionFrame(iterationTargets, new HashSet<>(), "comprehension");
     comprehensionFrames.push(frame);
     try {
       var resultClauses = new ArrayList<Expr.ComprehensionClause>(clauses.size());
@@ -745,6 +747,137 @@ public final class ASTBuilder {
     }
   }
 
+  /// The internal name of the iterator parameter of the synthetic function of a generator
+  /// expression; no user identifier starts with a '.', so it can not collide with a parameter.
+  private static final String GENEXP_ITERATOR_PARAMETER = ".0";
+  /// The name of every synthetic generator function of a generator expression, like `$lambda`.
+  private static final String GENEXP_FUNCTION_NAME = "$genexpr";
+
+  /// One clause of a generator expression, parsed in source order and folded from the inside
+  /// out once the element is parsed (the element is textually first but needs every mapping
+  /// of every clause, so it is parsed last).
+  private record GenexpClause(Target target, Expr iterable, List<Expr> filters) {}
+
+  /// A generator expression `(element for target in iterable if filter ...)`, lowered to a
+  /// synthetic generator function called immediately with the iterator of its outermost
+  /// iterable: `gen = (x * x for x in range(10))` is compiled as
+  /// `gen = $genexpr(iterator(range(10)))` with `def $genexpr(.0): for x in .0: yield x * x`.`
+  private Expr generatorExpr(GenexpContext ctx) {
+    var clauses = all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class);
+    // Collect every target up front to find if there is a walrus
+    var iterationTargets = new HashMap<String, NameContext>();
+    for (var clause : clauses) {
+      var targets = new ArrayList<NameContext>();
+      collectTargetNames(one(clause, Star_targetsContext.class), targets);
+      for (var target : targets) {
+        iterationTargets.putIfAbsent(identifier(target), target);
+      }
+    }
+
+    var frame = new ComprehensionFrame(iterationTargets, new HashSet<>(), "generator expression");
+    comprehensionFrames.push(frame);
+    Expr firstIterable;
+    Stmt.FunctionDef syntheticFunction;
+    try {
+      var firstClause = clauses.getFirst();
+      if (has(firstClause, "async")) {
+        throw unsupported("async comprehension", firstClause);
+      }
+      comprehensionIterableDepth++;  // PEP 572: no walrus inside a comprehension iterable
+      try {
+        firstIterable = disjunction(all(firstClause, DisjunctionContext.class).getFirst());
+      } finally {
+        comprehensionIterableDepth--;
+      }
+      // every following iterable, filter and the element belong to the synthetic function,
+      // whose body contains an implicit yield
+      frame.yieldForbidden = true;
+
+      var functionBody = functionBody(() -> {
+        var parsedClauses = new ArrayList<GenexpClause>(clauses.size());
+        Expr element;
+        genexpBodyDepth++;  // the walrus can not write a variable of the containing scope
+        try {
+          for (var clauseIndex = 0; clauseIndex < clauses.size(); clauseIndex++) {
+            var clause = clauses.get(clauseIndex);
+            if (has(clause, "async")) {
+              throw unsupported("async comprehension", clause);
+            }
+            var target = starTargets(one(clause, Star_targetsContext.class));
+            Expr iterable;
+            if (clauseIndex == 0) {
+              iterable = new Expr.Name(GENEXP_ITERATOR_PARAMETER, line(clause), column(clause));
+            } else {
+              iterable = disjunction(all(clause, DisjunctionContext.class).getFirst());
+            }
+            var filters = new ArrayList<Expr>();
+            var disjunctions = all(clause, DisjunctionContext.class);
+            for (var i = 1; i < disjunctions.size(); i++) {
+              filters.add(disjunction(disjunctions.get(i)));
+            }
+            parsedClauses.add(new GenexpClause(target, iterable, filters));
+          }
+          element = switch (ctx.getChild(1)) {
+            // rejected by assignmentExpression: the target can not be captured by value
+            case Assignment_expressionContext walrus -> assignmentExpression(walrus);
+            case ExpressionContext elementCtx -> expression(elementCtx);
+            default -> throw new AssertionError(ctx.getText());
+          };
+        } finally {
+          genexpBodyDepth--;
+        }
+        return genExpBody(parsedClauses, element, clauses);
+      });
+      syntheticFunction = new Stmt.FunctionDef(GENEXP_FUNCTION_NAME,
+          List.of(new Param(GENEXP_ITERATOR_PARAMETER, Optional.empty(), SpeculativeType.OTHER_OR_NONE,
+              line(ctx), column(ctx))),
+          0, 0, Optional.empty(), Optional.empty(),
+          functionBody.hasNamedAssignment, functionBody.hasLambda, functionBody.hasGenexp,
+          functionBody.hasGlobalDeclaration,
+          true,  // the body contains an implicit yield
+          functionBody.block, line(ctx), column(ctx));
+    } finally {
+      comprehensionFrames.pop();
+    }
+    genexpSeen = true;
+    if (!comprehensionFrames.isEmpty()) {
+      genexpInComprehensionSeen = true;
+    }
+    // the lowered body contains an implicit yield
+    if (firstYieldLine == -1) {
+      firstYieldLine = line(ctx);
+      firstYieldColumn = column(ctx);
+    }
+    return new Expr.GeneratorExpr(syntheticFunction, firstIterable, line(ctx), column(ctx));
+  }
+
+  /// Folds the parsed clauses and the element of a generator expression into the body of its
+  /// synthetic function: one [Stmt.For] per clause, the filters of a clause as nested [Stmt.If]
+  /// guarding the body of its loop, and the innermost block yielding the element.
+  private Block genExpBody(List<GenexpClause> parsedClauses, Expr element, List<For_if_clauseContext> clauses) {
+    var block = new Block(
+        List.of(new Stmt.Yield(element, element.line(), element.column())),
+        element.line(), element.column());
+    for (var clauseIndex = parsedClauses.size() - 1; clauseIndex >= 0; clauseIndex--) {
+      var clause = parsedClauses.get(clauseIndex);
+      var clauseFilters = clause.filters;
+      var loopBody = block;
+      for (var i = clauseFilters.size() - 1; i >= 0; i--) {
+        var filter = clauseFilters.get(i);
+        loopBody = new Block(
+            List.of(new Stmt.If(filter, loopBody, new Block(List.of(), filter.line(), filter.column()),
+                filter.line(), filter.column())),
+            filter.line(), filter.column());
+      }
+      var clauseCtx = clauses.get(clauseIndex);
+      block = new Block(
+          List.of(new Stmt.For(clause.target, clause.iterable, loopBody,
+              emptyBlock(clauseCtx), line(clauseCtx), column(clauseCtx))),
+          line(clauseCtx), column(clauseCtx));
+    }
+    return block;
+  }
+
   // compound statements
 
   private void compoundStmt(Compound_stmtContext ctx, List<Stmt> out) {
@@ -782,11 +915,11 @@ public final class ASTBuilder {
 
     var parameterList = parameters(one(raw, ParamsContext.class));
     var body = functionBody(() -> block(one(raw, BlockContext.class)));
-    return new Stmt.FunctionDef(name, parameterList.parameters(), parameterList.positionalOnlyCount(),
-        parameterList.keywordOnlyCount(),
-        Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
-        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(), body.hasYield(),
-        body.block(), line(ctx), column(ctx));
+    return new Stmt.FunctionDef(name, parameterList.parameters, parameterList.positionalOnlyCount,
+        parameterList.keywordOnlyCount,
+        Optional.ofNullable(parameterList.rest), Optional.ofNullable(parameterList.keywordRest),
+        body.hasNamedAssignment, body.hasLambda, body.hasGenexp, body.hasGlobalDeclaration, body.hasYield,
+        body.block, line(ctx), column(ctx));
   }
 
   private Expr.Lambda lambda(LambdefContext ctx) {
@@ -807,10 +940,10 @@ public final class ASTBuilder {
     if (!comprehensionFrames.isEmpty()) {
       lambdaInComprehensionSeen = true;
     }
-    var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters(), parameterList.positionalOnlyCount(),
-        parameterList.keywordOnlyCount(),
-        Optional.ofNullable(parameterList.rest()), Optional.ofNullable(parameterList.keywordRest()),
-        body.hasNamedAssignment(), body.hasLambda(), body.hasGlobalDeclaration(), body.hasYield(),
+    var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters, parameterList.positionalOnlyCount,
+        parameterList.keywordOnlyCount,
+        Optional.ofNullable(parameterList.rest), Optional.ofNullable(parameterList.keywordRest),
+        body.hasNamedAssignment, body.hasLambda, body.hasGenexp, body.hasGlobalDeclaration, body.hasYield,
         body.block(), line(ctx), column(ctx));
     return new Expr.Lambda(functionDef, line(ctx), column(ctx));
   }
@@ -870,11 +1003,11 @@ public final class ASTBuilder {
       }
     }
     if (variadicParams != null) {
-      rest = withoutSpeculation(variadicParams.rest());
-      keywordRest = withoutSpeculation(variadicParams.keywordRest());
+      rest = withoutSpeculation(variadicParams.rest);
+      keywordRest = withoutSpeculation(variadicParams.keywordRest);
       // every parameter declared after a bare '*' or after '*rest' is keyword-only
-      parameters.addAll(variadicParams.keywordOnly());
-      keywordOnlyCount = variadicParams.keywordOnly().size();
+      parameters.addAll(variadicParams.keywordOnly);
+      keywordOnlyCount = variadicParams.keywordOnly.size();
     }
 
     var seen = new HashSet<String>();
@@ -900,6 +1033,7 @@ public final class ASTBuilder {
       Block block,
       boolean hasNamedAssignment,
       boolean hasLambda,
+      boolean hasGenexp,
       boolean hasGlobalDeclaration,
       boolean hasYield
   ) {}
@@ -912,6 +1046,8 @@ public final class ASTBuilder {
     var savedGlobalDeclaration = globalDeclarationSeen;
     var savedLambdaSeen = lambdaSeen;
     var savedLambdaInComprehension = lambdaInComprehensionSeen;
+    var savedGenexpSeen = genexpSeen;
+    var savedGenexpInComprehension = genexpInComprehensionSeen;
     var savedYieldSeen = yieldSeen;
     inFunction = true;
     loopDepth = 0;  // a function body resets the loop context
@@ -919,15 +1055,20 @@ public final class ASTBuilder {
     globalDeclarationSeen = false;  // and the global declaration seen
     lambdaSeen = false;  // and the lambda seen
     lambdaInComprehensionSeen = false;  // and the comprehension lambda seen
+    genexpSeen = false;  // and the generator expression seen
+    genexpInComprehensionSeen = false;  // and the comprehension generator expression seen
     yieldSeen = false;  // and the yield seen
     var block = body.get();
-    var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, globalDeclarationSeen, yieldSeen);
+    var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, genexpSeen,
+        globalDeclarationSeen, yieldSeen);
     inFunction = savedInFunction;
     loopDepth = savedLoopDepth;
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
     lambdaSeen = savedLambdaSeen;
     lambdaInComprehensionSeen = savedLambdaInComprehension;
+    genexpSeen = savedGenexpSeen;
+    genexpInComprehensionSeen = savedGenexpInComprehension;
     yieldSeen = savedYieldSeen;
     return functionBody;
   }
@@ -1234,6 +1375,9 @@ public final class ASTBuilder {
           "assignment expression cannot be used in a comprehension iterable expression",
           line(name), column(name));
     }
+    if (genexpBodyDepth > 0) {
+      throw unsupported("assignment expression in a generator expression", ctx);
+    }
     var frame = comprehensionFrames.peek();
     if (frame != null && frame != LAMBDA_BOUNDARY) {  // inside a comprehension, not inside a lambda body
       if (isIterationVariable(id)) {
@@ -1405,7 +1549,9 @@ public final class ASTBuilder {
     var base = (ParserRuleContext) ctx.getChild(0);
     var op = ctx.getChild(1);
     if (op instanceof GenexpContext genexp) {
-      throw unsupported("generator expression", genexp);
+      // an unparenthesized generator expression is accepted only as the sole argument of a call
+      return new Expr.Call(expr(base), new Expr.CallArguments(List.of(generatorExpr(genexp)), List.of()),
+          line(ctx), column(ctx));
     }
     return switch (op.getText()) {
       case "." -> new Expr.Attribute(expr(base), identifier((NameContext) ctx.getChild(2)),
@@ -1531,7 +1677,7 @@ public final class ASTBuilder {
       case StringsContext s -> strings(s);
       case TupleContext t -> new Expr.TupleDisplay(starNamedExpressions(t), line(t), column(t));
       case GroupContext g -> group(g);
-      case GenexpContext g -> throw unsupported("generator expression", g);
+      case GenexpContext g -> generatorExpr(g);
       case ListContext l -> new Expr.ListDisplay(starNamedExpressions(l), line(l), column(l));
       case ListcompContext c -> comprehension(Expr.Comprehension.Kind.LIST, c, one(c, Named_expressionContext.class));
       case DictContext d -> dictDisplay(d);

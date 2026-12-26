@@ -146,11 +146,13 @@ public sealed interface Stmt {
   ///
   /// `hasNamedAssignment` is true if an `Expr.NamedAssignment` is used by this function.
   /// `hasLambda` is true if an `Expr.Lambda` is used by this function.
+  /// `hasGeneratorExpr` is true if an `Expr.GenExp` is used by this function.
   /// `hasGlobalDeclaration` is true if a [Global] statement is used by this function.
   /// `hasYield` is true if the function is a generator function.
   record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
                      Optional<Param> rest, Optional<Param> keywordRest,
-                     boolean hasNamedAssignment, boolean hasLambda, boolean hasGlobalDeclaration,
+                     boolean hasNamedAssignment, boolean hasLambda, boolean hasGeneratorExpr,
+                     boolean hasGlobalDeclaration,
                      boolean hasYield,
                      Block body, int line, int column) implements Stmt {
 

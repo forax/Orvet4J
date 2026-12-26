@@ -33,7 +33,7 @@ public final class Engine {
     checkGeneratorSupport(script);
     var internalName = "com/github/forax/orvet/gen/Script";
     var dictionary = new Dictionary();
-    if (script.hasLambdaInComprehension()) {
+    if (script.hasLambdaInComprehension() || script.hasGeneratorExprInComprehension()) {
       ScopeAnalyzer.analyzeModule(script, context);
     }
     var bytes = BytecodeGenerator.generateScript(context, dictionary, script, internalName);
@@ -113,7 +113,7 @@ public final class Engine {
 
     var internalName = "com/github/forax/orvet/gen/Script";
     var dictionary = new Dictionary();
-    if (script.hasLambdaInComprehension()) {
+    if (script.hasLambdaInComprehension() || script.hasGeneratorExprInComprehension()) {
       ScopeAnalyzer.analyzeModule(script, context);
     }
     BytecodeGenerator.generateScript(context, dictionary, script, internalName);
@@ -264,6 +264,10 @@ public final class Engine {
         }
         key.ifPresent(k -> compileModuleExpressions(scopeContext, k));
         compileModuleExpressions(scopeContext, element);
+      }
+      case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
+        compileModuleExpressions(scopeContext, iterable);
+        compileTree(scopeContext, scopeContext.resolveScope(function));
       }
     }
   }

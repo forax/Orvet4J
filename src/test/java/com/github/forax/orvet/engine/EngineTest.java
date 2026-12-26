@@ -338,4 +338,329 @@ public final class EngineTest {
         assert {(1, ...): "value"}[1, ...] == "value"
         """);
   }
+  // =====================================================================
+  // Generator expressions
+  // =====================================================================
+
+  @Test
+  public void generatorExpressionYieldsInOrderAndIsExhausted() {
+    Engine.run(new ModuleContext(), """
+        gen = (x * x for x in range(5))
+        assert next(gen) == 0
+        assert next(gen) == 1
+        assert list(gen) == [4, 9, 16]
+        assert next(gen, "done") == "done"
+        """);
+  }
+
+  @Test
+  public void theOutermostIterableIsEvaluatedAtCreation() {
+    Engine.run(new ModuleContext(), """
+        def values():
+            print("evaluated")
+            return range(3)
+
+        gen = (x * x for x in values())
+        print("created")
+        assert next(gen) == 0
+        """);
+  }
+
+  @Test
+  public void theElementIsEvaluatedLazily() {
+    Engine.run(new ModuleContext(), """
+        def square(x):
+            print("square", x)
+            return x * x
+
+        gen = (square(x) for x in range(3))
+        print("created")
+        assert next(gen) == 0
+        """);
+  }
+
+  @Test
+  public void multipleClausesAndFilters() {
+    Engine.run(new ModuleContext(), """
+        gen = (
+            (x, y)
+            for x in range(3)
+            for y in range(x)
+            if y < 2
+        )
+        assert list(gen) == [(1, 0), (2, 0), (2, 1)]
+        """);
+  }
+
+  @Test
+  public void multipleFiltersInOneClause() {
+    Engine.run(new ModuleContext(), """
+        gen = (x for x in range(10) if x % 2 == 0 if x > 3)
+        assert list(gen) == [4, 6, 8]
+        """);
+  }
+
+  @Test
+  public void tupleAndListUnpackingTargets() {
+    Engine.run(new ModuleContext(), """
+        gen = (a + b for a, b in [(1, 2), (3, 4)])
+        assert list(gen) == [3, 7]
+
+        gen2 = (a for [a, b] in [[5, 6], [7, 8]])
+        assert list(gen2) == [5, 7]
+        """);
+  }
+
+  @Test
+  public void anEmptyIterableProducesAnEmptyGenerator() {
+    Engine.run(new ModuleContext(), """
+        gen = (x for x in [])
+        assert list(gen) == []
+        assert next(gen, "done") == "done"
+        """);
+  }
+
+  @Test
+  public void twoGeneratorExpressionsInOneExpression() {
+    Engine.run(new ModuleContext(), """
+        total = sum(a for a in range(3)) + sum(b for b in range(4))
+        assert total == 9
+        """);
+  }
+
+  @Test
+  public void generatorsOfTheSameExpressionAreIndependent() {
+    Engine.run(new ModuleContext(), """
+        def make():
+            return (x for x in range(3))
+
+        a = make()
+        b = make()
+        assert next(a) == 0
+        assert next(a) == 1
+        assert list(b) == [0, 1, 2]
+        assert list(a) == [2]
+        """);
+  }
+
+  @Test
+  public void aGeneratorIsItsOwnIterator() {
+    Engine.run(new ModuleContext(), """
+        gen = (x for x in range(2))
+        assert iter(gen) is gen
+        assert list(iter(gen)) == [0, 1]
+        """);
+  }
+
+  @Test
+  public void anUnparenthesizedGeneratorExprIsTheSoleArgumentOfACall() {
+    Engine.run(new ModuleContext(), """
+        assert sum(x * x for x in range(10)) == 285
+
+        def limit(xs):
+            return list(xs)[:3]
+
+        assert limit(x * 2 for x in range(5)) == [0, 2, 4]
+        """);
+  }
+
+  @Test
+  public void anErrorFromTheOutermostIterableOccursAtCreation() {
+    assertThrows(PyTypeError.class, () -> Engine.run(new ModuleContext(), """
+        gen = (x for x in 42)
+        """));
+  }
+
+  @Test
+  public void anErrorFromTheBodyOccursAtConsumption() {
+    Engine.run(new ModuleContext(), """
+        gen = (x[0] for x in range(3))
+        try:
+            next(gen)
+            assert False, "the body error should occur at consumption"
+        except TypeError:
+            pass
+        """);
+  }
+
+  @Test
+  public void sendCloseStillWorkOnAGenerator() {
+    Engine.run(new ModuleContext(), """
+        source = (x + 1 for x in range(3))
+        gen = (v * 2 for v in source)
+        assert gen.send(None) == 2
+        assert gen.send(0) == 4
+        gen.close()
+        assert list(gen) == []
+        """);
+  }
+
+  @Test
+  public void anEnclosingLocalIsCapturedByValue() {
+    Engine.run(new ModuleContext(), """
+        def test():
+            factor = 10
+            gen = (x * factor for x in range(3))
+            return list(gen)
+
+        assert test() == [0, 10, 20]
+        """);
+  }
+
+  @Test
+  public void capturingAReassignedLocalIsRejected() {
+    // the ordinary effectively-final restriction applies to the synthetic function too
+    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+        def test():
+            x = 1
+            gen = (y + x for y in range(3))
+            x = 2
+            return gen
+
+        test()
+        """));
+  }
+
+  @Test
+  public void nestedGeneratorExpressions() {
+    Engine.run(new ModuleContext(), """
+        gen = (y * 10 for y in (x + 1 for x in range(3)))
+        assert list(gen) == [10, 20, 30]
+        """);
+  }
+
+  @Test
+  public void generatorExpressionsInsideNestedFunctions() {
+    Engine.run(new ModuleContext(), """
+        def outer():
+            def inner():
+                return list(x * 2 for x in range(3))
+            return inner()
+
+        assert outer() == [0, 2, 4]
+        """);
+  }
+
+  @Test
+  public void generatorExprInAComprehensionAtModuleLevel() {
+    Engine.run(new ModuleContext(), """
+        gens = [
+            (y for y in range(x))
+            for x in range(3)
+        ]
+        assert [list(g) for g in gens] == [[], [0], [0, 1]]
+        """);
+  }
+
+  @Test
+  public void aGeneratorExprIterationVariableShadowsAnEnclosingComprehensionVariable() {
+    Engine.run(new ModuleContext(), """
+        gens = [
+            (x * 2 for x in range(1))
+            for x in range(3)
+        ]
+        assert [next(g) for g in gens] == [0, 0, 0]
+        """);
+  }
+
+  @Test
+  public void aGeneratorExprInsideAComprehensionInsideAFunction() {
+    Engine.run(new ModuleContext(), """
+        def make(n):
+            return [list(g) for g in ((y for y in range(x)) for x in range(n))]
+
+        assert make(3) == [[], [0], [0, 1]]
+        """);
+  }
+
+  @Test
+  public void capturingAComprehensionVariableInTheGeneratorExprBodyIsRejected() {
+    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+        gens = [
+            (x for _ in range(1))
+            for x in range(3)
+        ]
+        """));
+  }
+
+  @Test
+  public void capturingAComprehensionVariableInALaterIterableIsRejected() {
+    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+        gens = [
+            (y for _ in range(1) for y in range(x))
+            for x in range(3)
+        ]
+        """));
+  }
+
+  @Test
+  public void capturingAComprehensionVariableInAFilterIsRejected() {
+    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+        gens = [
+            (y for y in range(10) if y < x)
+            for x in range(3)
+        ]
+        """));
+  }
+
+  @Test
+  public void capturingAComprehensionVariableInsideAFunctionByAGeneratorExprIsRejected() {
+    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+        def make():
+            return [(x for _ in range(1)) for x in range(3)]
+
+        make()
+        """));
+  }
+
+  @Test
+  public void compileTheWorldCompilesModuleLevelGeneratorExprs() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        marker = 42
+        gen = (x * 2 for x in range(3))
+        gens = [(y + marker for y in range(x)) for x in range(3)]
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void compileTheWorldRejectsCapturingAComprehensionVariableByAGeneratorExpr() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        gens = [(x for _ in range(1)) for x in range(3)]
+        """);
+
+    assertThrows(SemanticErrorException.class, () -> Engine.compileTheWorld(context, script));
+  }
+
+  @Test
+  public void compileTheWorldCompilesGeneratorExprInsideFunctionBodies() {
+    var context = FunctionScopeContext.create();
+    var script = ASTBuilder.createScript("""
+        def make(n):
+            return (x * n for x in range(3))
+        """);
+
+    Engine.compileTheWorld(context, script);
+  }
+
+  @Test
+  public void anUnconsumedGeneratorExprDoesNotRunItsBody() {
+    Engine.run(new ModuleContext(), """
+        sideEffects = []
+
+        def track(x):
+            sideEffects.append(x)
+            return x
+
+        gen = (track(x) for x in range(3))
+        assert sideEffects == []
+        assert next(gen) == 0
+        assert sideEffects == [0]
+        gen.close()
+        assert sideEffects == [0]
+        """);
+  }
 }

@@ -43,6 +43,7 @@ public final class ScopeAnalyzer {
     private final Stmt.FunctionDef function;  // null only for the module scope
     private final boolean hasNamedAssignment;
     private final boolean hasLambda;
+    private final boolean hasGeneratorExpr;
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
@@ -56,11 +57,12 @@ public final class ScopeAnalyzer {
     private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> childByDef;
 
     private FunctionScope(FunctionScope parent, Stmt.FunctionDef function,
-                          boolean hasNamedAssignment, boolean hasLambda) {
+                          boolean hasNamedAssignment, boolean hasLambda, boolean hasGeneratorExpr) {
       this.parent = parent;
       this.function = function;
       this.hasNamedAssignment = hasNamedAssignment;
       this.hasLambda = hasLambda;
+      this.hasGeneratorExpr = hasGeneratorExpr;
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
@@ -185,7 +187,7 @@ public final class ScopeAnalyzer {
     Objects.requireNonNull(script);
     var stmts = script.body().stmts();
     var module = new FunctionScope(/*parent=*/null, /*function=*/null,
-        script.hasNamedAssignment(), script.hasLambda());  // never escapes
+        script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module, Map.of());
@@ -214,7 +216,7 @@ public final class ScopeAnalyzer {
     Objects.requireNonNull(context);
     var stmts = script.body().stmts();
     var module = new FunctionScope(/*parent=*/null, /*function=*/null,
-        script.hasNamedAssignment(), script.hasLambda());
+        script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module, Map.of());
@@ -227,7 +229,8 @@ public final class ScopeAnalyzer {
   // ---------------------------------------------------------------------
 
   private static FunctionScope collectFunction(Stmt.FunctionDef function, FunctionScope parent) {
-    var scope = new FunctionScope(parent, function, function.hasNamedAssignment(), function.hasLambda());
+    var scope = new FunctionScope(parent, function, function.hasNamedAssignment(), function.hasLambda(),
+        function.hasGeneratorExpr());
     for (var parameter : function.parameters()) {
       scope.addParam(parameter);
     }
@@ -480,11 +483,19 @@ public final class ScopeAnalyzer {
 
   /// Registers the bindings that an expression performs in the current scope: the name of an
   /// assignment expression (walrus operator) is a local of the function it appears in.
+  ///
+  /// A generator expression is always visited: even without a walrus or a lambda, it creates
+  /// the scope of its synthetic generator function.
   private static void collectExprBindings(Expr expr, FunctionScope scope, boolean inLoop) {
-    if (!scope.hasNamedAssignment && !scope.hasLambda) {
+    if (!scope.hasNamedAssignment && !scope.hasLambda && !scope.hasGeneratorExpr) {
       return;
     }
     switch (expr) {
+      case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
+        // the outermost iterable is evaluated when the generator is created, in this scope
+        collectExprBindings(iterable, scope, inLoop);
+        collectFunction(function, scope);
+      }
       case Expr.NamedAssignment(var name, var value, var line, var column) -> {
         // a walrus target declared global binds the module global, it is not a local
         if (scope.globals.contains(name)) {
@@ -820,6 +831,14 @@ public final class ScopeAnalyzer {
         }
         // the body is evaluated later: it inherits the comprehension bindings to detect a
         // forbidden capture, but resolves its names in the scope of the lambda itself
+        resolveStatements(function.body().stmts(), scope.inner(function), comprehensionBindings);
+      }
+      case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
+        // the outermost iterable is evaluated when the generator is created, in the enclosing
+        // scope, so it may use the iteration variables of an enclosing comprehension
+        resolveExpr(iterable, scope, comprehensionBindings);
+        // the body is evaluated lazily: it inherits the comprehension bindings to detect a
+        // forbidden capture, but resolves its names in the scope of the synthetic function
         resolveStatements(function.body().stmts(), scope.inner(function), comprehensionBindings);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
@@ -1339,6 +1358,13 @@ public final class ScopeAnalyzer {
         // the captures are validated here, at the point where the function object is created;
         // the body is not checked as part of the enclosing flow, it is checked independently
         // when the lambda function is compiled
+        checkCaptures(function, scope, assigned);
+      }
+      case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
+        // the outermost iterable is evaluated when the generator is created, in this scope
+        checkExpr(iterable, scope, assigned, bound);
+        // the captures of the synthetic generator function are validated at the point where
+        // the generator is created; its body is checked independently, when it is compiled
         checkCaptures(function, scope, assigned);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
