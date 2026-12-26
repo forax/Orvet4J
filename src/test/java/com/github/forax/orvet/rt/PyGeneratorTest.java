@@ -423,6 +423,8 @@ public final class PyGeneratorTest {
       assertFalse(executed[0]);  // the body never runs
       assertNull(generator.next());  // a later next() observes a closed generator
       assertThrows(PyStopIteration.class, generator::nextOrThrow);
+      assertThrows(PyStopIteration.class, () -> generator.send(PyNone.INSTANCE));
+      assertEquals(PyNone.INSTANCE, generator.close());
     }
 
     @Test
@@ -520,6 +522,8 @@ public final class PyGeneratorTest {
       assertEquals(PyNone.INSTANCE, generator.close());
       assertFalse(executed[0]);  // the body never runs
       assertNull(generator.next());  // closed without a resume
+      assertEquals(PyNone.INSTANCE, generator.close());  // closing an exhausted generator returns None
+      assertThrows(PyStopIteration.class, () -> generator.send(PyNone.INSTANCE));
     }
 
     @Test
@@ -576,10 +580,12 @@ public final class PyGeneratorTest {
         } catch (PyGeneratorExit _) {
           PyGenerator.yieldValue("ignored");  // yielding during a close is forbidden
         }
+        PyGenerator.yieldValue("after");
       });
       assertEquals(1L, generator.next());
       var exception = assertThrows(PyRuntimeError.class, generator::close);
       assertEquals("generator ignored GeneratorExit", exception.getMessage());
+      assertEquals("after", generator.next());  // it can still be resumed
     }
 
     @Test

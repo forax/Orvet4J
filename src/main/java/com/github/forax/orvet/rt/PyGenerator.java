@@ -31,20 +31,22 @@ public final class PyGenerator implements PyIterator {
     }
   }
 
-  /// The OpenJDK continuation of this generator, opaque here: every operation on it goes
-  /// through [ContinuationSupport], the only class referencing the internal API.
-  private final Object continuation;
   private final String name;
   private final Thread ownerThread;  // like the other external iterators, a generator is confined to its creating thread
-  private Object yielded;  // the value of the last yield, null at exhaustion
+  /// The OpenJDK continuation of this generator, opaque here: every operation on it goes
+  /// through [ContinuationSupport], the only class referencing the internal API.
+  private Object continuation;
+  private Object yielded;  // the value of the last yield, consumed and cleared by resumeBody so the generator never retains it
   private Object sent;  // the value delivered to the suspended yield on the next resume, set by every resume entry point
   private boolean started;  // true once the body has been resumed at least once
-  private boolean closed;  // true if closed before its first resume, so the body never runs
   private boolean running;  // true from the beginning to the end of a resume of this generator
   private Object returned;  // the value of the body `return`, only set when the body completes
   private Throwable injected;  // an exception to deliver at the next yield, set by throw/close
 
   PyGenerator(MethodHandle run, String name, Object[] args) {
+    this.name = name;
+    this.ownerThread = Thread.currentThread();
+    super();
     this.continuation = ContinuationSupport.newContinuation(() -> {
       try {
         // `run` may return the value of the body `return` (compiled bodies) or nothing
@@ -55,8 +57,6 @@ public final class PyGenerator implements PyIterator {
         throw ContinuationSupport.rethrow(t);
       }
     });
-    this.name = name;
-    this.ownerThread = Thread.currentThread();
   }
 
   /// Creates a generator for a compiled body: `run` takes one `Object[]` holding the captured
@@ -74,22 +74,20 @@ public final class PyGenerator implements PyIterator {
   /// after the end of the iteration keeps returning null.
   public Object next() {
     checkOwner();
-    if (closed || ContinuationSupport.isDone(continuation)) {
+    if (continuation == null) {
       return null;  // completed, closed without running, or aborted by an exception raised by the body
     }
     checkNotRunning();
     started = true;
-    yielded = null;
     sent = PyNone.INSTANCE;  // a resume from `next()` makes the suspended yield evaluate to None
-    resumeBody();
-    return yielded;
+    return resumeBody();
   }
 
   /// Python `next()`: the next yielded value, or a [PyStopIteration] once the generator is
   /// exhausted, carrying the value of the body `return` when the body completes during this call.
   public Object nextOrThrow() {
     checkOwner();
-    var resuming = !closed && !ContinuationSupport.isDone(continuation);
+    var resuming = continuation != null;  // snapshot before the resume, the generator may complete during it
     var value = next();
     if (value != null) {
       return value;
@@ -112,7 +110,7 @@ public final class PyGenerator implements PyIterator {
   /// generator that is already exhausted raises a [PyStopIteration] too.
   public Object send(Object value) {
     checkOwner();
-    if (closed || ContinuationSupport.isDone(continuation)) {
+    if (continuation == null) {
       throw new PyStopIteration();  // a closed or completed generator never resumes
     }
     checkNotRunning();
@@ -120,10 +118,8 @@ public final class PyGenerator implements PyIterator {
       throw new PyTypeError("can't send non-None value to a just-started generator");
     }
     started = true;
-    yielded = null;
     sent = value;
-    resumeBody();
-    return yieldOrStopIteration();
+    return yieldOrStopIteration(resumeBody());
   }
 
   /// Python `close()`: resumes a paused generator with a `GeneratorExit` so its finalizers run.
@@ -135,29 +131,30 @@ public final class PyGenerator implements PyIterator {
   /// returns makes `close` return that value.
   public Object close() {
     checkOwner();
-    if (closed || ContinuationSupport.isDone(continuation)) {
+    if (continuation == null) {
       return PyNone.INSTANCE;  // already exhausted
     }
     checkNotRunning();
     if (!started) {
-      closed = true;  // the body never runs, the generator is closed without a resume
+      // the body never runs, the generator is closed without a resume
+      continuation = null;
       return PyNone.INSTANCE;
     }
     injected = new PyGeneratorExit();
     sent = PyNone.INSTANCE;
-    yielded = null;
     try {
-      resumeBody();
+      resumeBody();  // a value yielded while handling GeneratorExit is consumed and discarded here
     } catch (PyGeneratorExit _) {
       // the body let the GeneratorExit propagate, so the generator is closed
       return PyNone.INSTANCE;
     }
-    if (!ContinuationSupport.isDone(continuation)) {
-      throw new PyRuntimeError("generator ignored GeneratorExit");
+    if (continuation == null) {
+      // the body completed: it caught the GeneratorExit and returned, so `returned` holds
+      // the value of the body `return` (None for a bare return)
+      return returned == null ? PyNone.INSTANCE : returned;
     }
-    // the body completed: it caught the GeneratorExit and returned, so `returned` holds
-    // the value of the body `return` (None for a bare return)
-    return returned == null ? PyNone.INSTANCE : returned;
+    // the body suspended at another yield instead of finishing its finalizers
+    throw new PyRuntimeError("generator ignored GeneratorExit");
   }
 
   /// Python `throw(exc)`: raises the exception at the point of the paused yield.
@@ -166,25 +163,21 @@ public final class PyGenerator implements PyIterator {
   /// without arguments. The value yielded by the body after catching the exception is returned
   /// to the caller, a body that completes raises a [PyStopIteration] carrying its return value,
   /// and a body that lets the exception propagate makes it propagate to the caller.
-  ///
-  /// A generator that is exhausted raises the exception immediately; a generator that has not
-  /// started is also marked closed, so its body never runs.
   public Object throwInto(Object[] args) {
     checkOwner();
     var exception = exceptionInstance(args);
-    if (closed || ContinuationSupport.isDone(continuation)) {
+    if (continuation == null) {
       throw ContinuationSupport.rethrow(exception);  // exhausted: raise immediately
     }
     checkNotRunning();
     if (!started) {
-      closed = true;  // the body never runs, the generator is closed before the exception propagates
+      // the body never runs, the generator is terminated before the exception propagates
+      continuation = null;
       throw ContinuationSupport.rethrow(exception);
     }
     injected = exception;
     sent = PyNone.INSTANCE;
-    yielded = null;
-    resumeBody();
-    return yieldOrStopIteration();
+    return yieldOrStopIteration(resumeBody());
   }
 
   /// The exception instance to raise into the generator, from the only argument of Python
@@ -215,21 +208,29 @@ public final class PyGenerator implements PyIterator {
     }
   }
 
-  private void resumeBody() {
+  /// Resumes the continuation and returns the value yielded at the new suspension point,
+  /// or null if the body completed or raised instead of yielding.
+  private Object resumeBody() {
     running = true;
     try {
       ScopedValue.where(CURRENT, this).run(() -> ContinuationSupport.resume(continuation));
+      return yielded;
     } catch (PyStopIteration stopIteration) {
       throw new PyRuntimeError("generator raised StopIteration", stopIteration);
     } finally {
       running = false;
+      yielded = null;
+      if (ContinuationSupport.isDone(continuation)) {
+        continuation = null;  // completed or failed, the continuation can never resume again
+      }
     }
   }
 
-  private Object yieldOrStopIteration() {
-    var value = yielded;
-    if (value != null) {
-      return value;
+  /// Returns the value yielded during the resume, or raises a [PyStopIteration] carrying the
+  /// value of the body `return` if the body completed without yielding.
+  private Object yieldOrStopIteration(Object yielded) {
+    if (yielded != null) {
+      return yielded;
     }
     var returned = this.returned;  // the body completed during this resume
     if (returned != null && returned != PyNone.INSTANCE) {
