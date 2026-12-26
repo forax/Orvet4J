@@ -80,6 +80,7 @@ final class ForeignSupport {
           + "' object has no attribute '" + name + "'");
     }
     if (receiver instanceof PyGenerator generator) {
+      //FIXME the generator map is recreated each call
       var function = GeneratorIntrinsics.methodMap().get(name);
       if (function == null) {
         throw new PyAttributeError("'" + IntrinsicSupport.typeName(receiver)
