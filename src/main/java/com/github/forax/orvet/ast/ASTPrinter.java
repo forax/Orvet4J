@@ -64,47 +64,45 @@ final class ASTPrinter {
   }
 
   private String stmt(Stmt stmt) {
-    var l = stmt.line();
-    var c = stmt.column();
     return switch (stmt) {
-      case Stmt.ExprStmt s -> node("expr", l, c, expr(s.expr()));
-      case Stmt.Assign s -> node("assign", l, c, list(s.targets(), this::target), expr(s.value()));
-      case Stmt.AugAssign s -> node("augassign", l, c, s.op().symbol(), target(s.target()), expr(s.value()));
-      case Stmt.Del s -> node("del", l, c, s.targets().stream().map(this::target).toList());
-      case Stmt.Return s -> node("return", l, c, expr(s.value()));
-      case Stmt.Yield s -> node("yield", l, c, expr(s.value()));
-      case Stmt.Break _ -> node("break", l, c);
-      case Stmt.Continue _ -> node("continue", l, c);
-      case Stmt.Raise s -> node("raise", l, c, expr(s.exception()));
+      case Stmt.ExprStmt s -> node("expr", s.line(), s.column(), expr(s.expr()));
+      case Stmt.Assign s -> node("assign", s.line(), s.column(), list(s.targets(), this::target), expr(s.value()));
+      case Stmt.AugAssign s -> node("augassign", s.line(), s.column(), s.op().symbol(), target(s.target()), expr(s.value()));
+      case Stmt.Del s -> node("del", s.line(), s.column(), s.targets().stream().map(this::target).toList());
+      case Stmt.Return s -> node("return", s.line(), s.column(), expr(s.value()));
+      case Stmt.Yield s -> node("yield", s.line(), s.column(), expr(s.value()));
+      case Stmt.Break s -> node("break", s.line(), s.column());
+      case Stmt.Continue s -> node("continue", s.line(), s.column());
+      case Stmt.Raise s -> node("raise", s.line(), s.column(), expr(s.exception()));
       case Stmt.Assert s -> {
         var parts = new ArrayList<String>();
         parts.add(expr(s.test()));
         s.message().ifPresent(message -> parts.add(expr(message)));
-        yield node("assert", l, c, parts);
+        yield node("assert", s.line(), s.column(), parts);
       }
-      case Stmt.If s -> node("if", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
-      case Stmt.While s -> node("while", l, c, expr(s.test()), block(s.body()), block(s.orElse()));
+      case Stmt.If s -> node("if", s.line(), s.column(), expr(s.test()), block(s.body()), block(s.orElse()));
+      case Stmt.While s -> node("while", s.line(), s.column(), expr(s.test()), block(s.body()), block(s.orElse()));
       case Stmt.For s ->
-          node("for", l, c, target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
+          node("for", s.line(), s.column(), target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
       case Stmt.Try s -> tryStmt(s);
-      case Stmt.FunctionDef s -> node("def", l, c, list(
+      case Stmt.FunctionDef s -> node("def", s.line(), s.column(), list(
           s.name(),
           parameters(s),
           "rest=" + s.rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           "kwrest=" + s.keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           block(s.body())));
-      case Stmt.Import s -> node("import", l, c, s.items().stream()
+      case Stmt.Import s -> node("import", s.line(), s.column(), s.items().stream()
           .map(item ->
               leaf(item.alias() != null
                       ? item.moduleName() + " as " + item.alias()
                       : item.moduleName(),
                   item.line(), item.column()))
           .toList());
-      case Stmt.Global s -> node("global", l, c, s.names());
+      case Stmt.Global s -> node("global", s.line(), s.column(), s.names());
       case Stmt.Collect s -> s.key().isPresent()
-          ? node("collect", l, c, s.kind().name(), leaf(s.accumulator(), l, c),
+          ? node("collect", s.line(), s.column(), s.kind().name(), leaf(s.accumulator(), s.line(), s.column()),
                  expr(s.key().orElseThrow()), expr(s.value()))
-          : node("collect", l, c, s.kind().name(), leaf(s.accumulator(), l, c), expr(s.value()));
+          : node("collect", s.line(), s.column(), s.kind().name(), leaf(s.accumulator(), s.line(), s.column()), expr(s.value()));
     };
   }
 

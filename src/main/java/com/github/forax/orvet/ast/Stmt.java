@@ -6,8 +6,6 @@ import java.util.Optional;
 import static java.util.Objects.requireNonNull;
 
 public sealed interface Stmt {
-  int line();
-  int column();
 
   record ExprStmt(Expr expr, int line, int column) implements Stmt {
     public ExprStmt {

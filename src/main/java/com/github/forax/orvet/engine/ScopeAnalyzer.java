@@ -371,13 +371,13 @@ public final class ScopeAnalyzer {
         }
         collectExprBindings(value, scope, inLoop);
       }
-      case Stmt.Return(var value, _, _) -> {
-        rejectTransferInFinally("'return'", finallyDepth, stmt);
+      case Stmt.Return(var value, var l, var c) -> {
+        rejectTransferInFinally("'return'", finallyDepth, l, c);
         collectExprBindings(value, scope, inLoop);
       }
       case Stmt.Yield(var value, _, _) -> collectExprBindings(value, scope, inLoop);
-      case Stmt.Break _ -> rejectTransferInFinally("'break'", finallyDepth, stmt);
-      case Stmt.Continue _ -> rejectTransferInFinally("'continue'", finallyDepth, stmt);
+      case Stmt.Break(var l, var c) -> rejectTransferInFinally("'break'", finallyDepth, l, c);
+      case Stmt.Continue(var l, var c) -> rejectTransferInFinally("'continue'", finallyDepth, l, c);
       case Stmt.If(var test, var body, var orElse, _, _) -> {
         collectExprBindings(test, scope, inLoop);
         collectStatements(body.stmts(), scope, inLoop, finallyDepth);
@@ -451,9 +451,9 @@ public final class ScopeAnalyzer {
   /// `return`, `break` and `continue` inside a `finally` block are rejected, even when the
   /// break or the continue would target a loop declared inside the finalizer; this is
   /// deliberately stricter than CPython 3.14, which only emits a SyntaxWarning.
-  private static void rejectTransferInFinally(String construct, int finallyDepth, Stmt stmt) {
+  private static void rejectTransferInFinally(String construct, int finallyDepth, int line, int column) {
     if (finallyDepth > 0) {
-      throw new SemanticErrorException(construct + " inside a 'finally' block", stmt.line(), stmt.column());
+      throw new SemanticErrorException(construct + " inside a 'finally' block", line, column);
     }
   }
 

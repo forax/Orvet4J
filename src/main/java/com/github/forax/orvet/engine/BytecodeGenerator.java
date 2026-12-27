@@ -601,16 +601,26 @@ public final class BytecodeGenerator {
     }
 
     private void stmt(Stmt stmt) {
-      line(stmt.line());
       switch (stmt) {
         case Stmt.ExprStmt s -> {
+          line(s.line());
           expr(s.expr());
           mv.visitInsn(POP);
         }
-        case Stmt.Assign s -> assign(s);
-        case Stmt.AugAssign s -> augAssign(s);
-        case Stmt.Del s -> delete(s);
+        case Stmt.Assign s -> {
+          line(s.line());
+          assign(s);
+        }
+        case Stmt.AugAssign s -> {
+          line(s.line());
+          augAssign(s);
+        }
+        case Stmt.Del s -> {
+          line(s.line());
+          delete(s);
+        }
         case Stmt.Return s -> {
+          line(s.line());
           expr(s.value());
           // an abrupt return exits every enclosing finalizer, innermost first.
           // The value is saved and reloaded around the finalizer copies
@@ -623,32 +633,60 @@ public final class BytecodeGenerator {
           mv.visitInsn(ARETURN);
         }
         case Stmt.Yield s -> {
+          line(s.line());
           expr(s.value());
           mv.visitMethodInsn(INVOKESTATIC, PY_GENERATOR, "yieldValue", "(" + O + ")" + O, false);
           mv.visitInsn(POP);
         }
-        case Stmt.Break _ -> {
+        case Stmt.Break s -> {
+          line(s.line());
           emitFinalizers(breakFinallyDepth);
           mv.visitJumpInsn(GOTO, breakTarget);
         }
-        case Stmt.Continue _ -> {
+        case Stmt.Continue s -> {
+          line(s.line());
           emitFinalizers(continueFinallyDepth);
           mv.visitJumpInsn(GOTO, continueTarget);
         }
-        case Stmt.If s -> ifStmt(s);
-        case Stmt.While s -> whileStmt(s);
-        case Stmt.For s -> forStmt(s);
-        case Stmt.Collect s -> collectStmt(s);
-        case Stmt.FunctionDef s -> functionDef(s);
-        case Stmt.Import s -> importStmt(s);
-        case Stmt.Global _ -> { }
-        case Stmt.Assert s -> assertStmt(s);
+        case Stmt.If s -> {
+          line(s.line());
+          ifStmt(s);
+        }
+        case Stmt.While s -> {
+          line(s.line());
+          whileStmt(s);
+        }
+        case Stmt.For s -> {
+          line(s.line());
+          forStmt(s);
+        }
+        case Stmt.Collect s -> {
+          line(s.line());
+          collectStmt(s);
+        }
+        case Stmt.FunctionDef s -> {
+          line(s.line());
+          functionDef(s);
+        }
+        case Stmt.Import s -> {
+          line(s.line());
+          importStmt(s);
+        }
+        case Stmt.Global s -> { }
+        case Stmt.Assert s -> {
+          line(s.line());
+          assertStmt(s);
+        }
         case Stmt.Raise s -> {
+          line(s.line());
           expr(s.exception());
           mv.visitMethodInsn(INVOKESTATIC, RT, "toThrowable", "(Ljava/lang/Object;)Ljava/lang/Throwable;", false);
           mv.visitInsn(ATHROW);
         }
-        case Stmt.Try s -> tryStmt(s);
+        case Stmt.Try s -> {
+          line(s.line());
+          tryStmt(s);
+        }
       }
     }
 
