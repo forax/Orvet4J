@@ -855,19 +855,23 @@ public final class ASTBuilder {
   /// synthetic function: one [Stmt.For] per clause, the filters of a clause as nested [Stmt.If]
   /// guarding the body of its loop, and the innermost block yielding the element.
   private Block genExpBody(List<GenexpClause> parsedClauses, Expr element, List<For_if_clauseContext> clauses) {
+    var elementLine = element.line();
+    var elementColumn = element.column();
     var block = new Block(
-        List.of(new Stmt.Yield(element, element.line(), element.column())),
-        element.line(), element.column());
+        List.of(new Stmt.Yield(element, elementLine, elementColumn)),
+        elementLine, elementColumn);
     for (var clauseIndex = parsedClauses.size() - 1; clauseIndex >= 0; clauseIndex--) {
       var clause = parsedClauses.get(clauseIndex);
       var clauseFilters = clause.filters;
       var loopBody = block;
       for (var i = clauseFilters.size() - 1; i >= 0; i--) {
         var filter = clauseFilters.get(i);
+        var filterLine = filter.line();
+        var filterColumn = filter.column();
         loopBody = new Block(
-            List.of(new Stmt.If(filter, loopBody, new Block(List.of(), filter.line(), filter.column()),
-                filter.line(), filter.column())),
-            filter.line(), filter.column());
+            List.of(new Stmt.If(filter, loopBody, new Block(List.of(), filterLine, filterColumn),
+                filterLine, filterColumn)),
+            filterLine, filterColumn);
       }
       var clauseCtx = clauses.get(clauseIndex);
       block = new Block(

@@ -159,44 +159,42 @@ final class ASTPrinter {
   }
 
   private String expr(Expr expr) {
-    var l = expr.line();
-    var c = expr.column();
     return switch (expr) {
-      case Expr.Name e -> leaf(e.id(), l, c);
-      case Expr.Literal e -> leaf(literal(e.value()), l, c);
-      case Expr.NoneLiteral _ -> leaf("None", l, c);
-      case Expr.EllipsisLiteral _ -> leaf("...", l, c);
-      case Expr.BinOp e -> node(e.op().symbol(), l, c, expr(e.left()), expr(e.right()));
-      case Expr.UnaryOp e -> node("unary" + e.op().symbol(), l, c, expr(e.operand()));
-      case Expr.Not e -> node("not", l, c, expr(e.operand()));
-      case Expr.And e -> node("and", l, c, expr(e.left()), expr(e.right()));
-      case Expr.Or e -> node("or", l, c, expr(e.left()), expr(e.right()));
-      case Expr.NamedAssignment e -> node(":=", l, c, leaf(e.name(), l, c), expr(e.value()));
-      case Expr.Yield e -> node("yield", l, c, expr(e.value()));
-      case Expr.Lambda e -> node("lambda", l, c, list(
+      case Expr.Name e -> leaf(e.id(), e.line(), e.column());
+      case Expr.Literal e -> leaf(literal(e.value()), e.line(), e.column());
+      case Expr.NoneLiteral e -> leaf("None", e.line(), e.column());
+      case Expr.EllipsisLiteral e -> leaf("...", e.line(), e.column());
+      case Expr.BinOp e -> node(e.op().symbol(), e.line(), e.column(), expr(e.left()), expr(e.right()));
+      case Expr.UnaryOp e -> node("unary" + e.op().symbol(), e.line(), e.column(), expr(e.operand()));
+      case Expr.Not e -> node("not", e.line(), e.column(), expr(e.operand()));
+      case Expr.And e -> node("and", e.line(), e.column(), expr(e.left()), expr(e.right()));
+      case Expr.Or e -> node("or", e.line(), e.column(), expr(e.left()), expr(e.right()));
+      case Expr.NamedAssignment e -> node(":=", e.line(), e.column(), leaf(e.name(), e.line(), e.column()), expr(e.value()));
+      case Expr.Yield e -> node("yield", e.line(), e.column(), expr(e.value()));
+      case Expr.Lambda e -> node("lambda", e.line(), e.column(), list(
           parameters(e.function()),
           "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           "kwrest=" + e.function().keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           block(e.function().body())));
-      case Expr.GeneratorExpr e -> node("genexp", l, c, prepend(expr(e.iterable()), List.of(
+      case Expr.GeneratorExpr e -> node("genexp", e.line(), e.column(), prepend(expr(e.iterable()), List.of(
           parameters(e.function()),
           "rest=" + e.function().rest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           "kwrest=" + e.function().keywordRest().map(p -> leaf(p.name(), p.line(), p.column())).orElse("-"),
           block(e.function().body()))));
       case Expr.Compare e -> compare(e);
-      case Expr.Conditional e -> node("conditional", l, c, expr(e.test()), expr(e.then()), expr(e.orElse()));
-      case Expr.Call e -> node("call", l, c, prepend(expr(e.func()), callArguments(e.args())));
-      case Expr.MethodCall e -> node("method", l, c, prepend(expr(e.receiver()), prepend(e.name(), callArguments(e.args()))));
-      case Expr.Attribute e -> node("attribute", l, c, expr(e.receiver()), leaf(e.name(), l, c));
-      case Expr.Subscript e -> node("subscript", l, c, expr(e.value()), expr(e.index()));
-      case Expr.Slice e -> node("slice", l, c, expr(e.lower()), expr(e.upper()), expr(e.step()));
-      case Expr.ListDisplay e -> node("list", l, c, exprs(e.elements()));
-      case Expr.TupleDisplay e -> node("tuple", l, c, exprs(e.elements()));
-      case Expr.SetDisplay e -> node("set", l, c, exprs(e.elements()));
-      case Expr.DictDisplay e -> node("dict", l, c, e.entries().stream()
+      case Expr.Conditional e -> node("conditional", e.line(), e.column(), expr(e.test()), expr(e.then()), expr(e.orElse()));
+      case Expr.Call e -> node("call", e.line(), e.column(), prepend(expr(e.func()), callArguments(e.args())));
+      case Expr.MethodCall e -> node("method", e.line(), e.column(), prepend(expr(e.receiver()), prepend(e.name(), callArguments(e.args()))));
+      case Expr.Attribute e -> node("attribute", e.line(), e.column(), expr(e.receiver()), leaf(e.name(), e.line(), e.column()));
+      case Expr.Subscript e -> node("subscript", e.line(), e.column(), expr(e.value()), expr(e.index()));
+      case Expr.Slice e -> node("slice", e.line(), e.column(), expr(e.lower()), expr(e.upper()), expr(e.step()));
+      case Expr.ListDisplay e -> node("list", e.line(), e.column(), exprs(e.elements()));
+      case Expr.TupleDisplay e -> node("tuple", e.line(), e.column(), exprs(e.elements()));
+      case Expr.SetDisplay e -> node("set", e.line(), e.column(), exprs(e.elements()));
+      case Expr.DictDisplay e -> node("dict", e.line(), e.column(), e.entries().stream()
           .map(entry -> node("entry", entry.lineNumber(), entry.column(), expr(entry.key()), expr(entry.value())))
           .toList());
-      case Expr.JoinedString e -> node("fstring", l, c, fstringParts(e.parts()));
+      case Expr.JoinedString e -> node("fstring", e.line(), e.column(), fstringParts(e.parts()));
       case Expr.Comprehension e -> comprehension(e);
     };
   }

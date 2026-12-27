@@ -7,8 +7,8 @@ import java.util.Objects;
 import static java.util.Objects.requireNonNull;
 
 public sealed interface Expr {
-  int line();
-  int column();
+  int line();    // should only be used in error reporting and desugaring
+  int column();  // should only be used in error reporting and desugaring
 
   enum BinaryOperator {
     ADD("+"), SUB("-"), MUL("*"), DIV("/"), FLOOR_DIV("//"), MOD("%"), POW("**"),
