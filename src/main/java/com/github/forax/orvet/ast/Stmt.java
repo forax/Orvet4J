@@ -48,7 +48,7 @@ public sealed interface Stmt {
     }
   }
 
-  /** A bare {@code return} carries a {@link Expr.NoneLiteral}. */
+  /// A bare `return` carries a {@link Expr.NoneLiteral}.
   record Return(Expr value, int line, int column) implements Stmt {
     public Return {
       requireNonNull(value);
@@ -105,12 +105,8 @@ public sealed interface Stmt {
   /// either an exception tuple or anunparenthesized list.
   /// The names are statically recognized builtin exception names.
   /// `alias` is the optional exception alias `except ... as alias`).
-  record ExceptHandler(
-      List<Expr.Name> names,
-      Optional<String> alias,
-      Block body,
-      int line,
-      int column
+  record ExceptHandler(List<Expr.Name> names, Optional<String> alias, Block body,
+      int line, int column
   ) {
     public ExceptHandler {
       names = List.copyOf(names);
@@ -119,13 +115,8 @@ public sealed interface Stmt {
     }
   }
 
-  record Try(
-      Block body,
-      List<ExceptHandler> handlers,
-      Optional<Block> orElse,
-      Optional<Block> finallyBody,
-      int line,
-      int column
+  record Try(Block body, List<ExceptHandler> handlers, Optional<Block> orElse, Optional<Block> finallyBody,
+      int line, int column
   ) implements Stmt {
     public Try {
       requireNonNull(body);
@@ -135,20 +126,20 @@ public sealed interface Stmt {
     }
   }
 
-  /// `parameters` contains every declared parameter in order, including the positional-only
+  /// @param parameters contains every declared parameter in order, including the positional-only
   /// ones (a prefix of the list) and the keyword-only ones (a suffix of the list),
   /// so it matches the parameter slots of the compiled body.
   ///
-  /// `positionalOnlyCount` is the number of parameters declared before an optional `/`
+  /// @param positionalOnlyCount is the number of parameters declared before an optional `/`
   /// marker; they can only be passed by position.
-  /// `keywordOnlyCount` is the number of parameters declared after an optional bare `*` marker or after a `*rest`
+  /// @param keywordOnlyCount is the number of parameters declared after an optional bare `*` marker or after a `*rest`
   /// parameter; they can only be passed by keyword.
   ///
-  /// `hasNamedAssignment` is true if an `Expr.NamedAssignment` is used by this function.
-  /// `hasLambda` is true if an `Expr.Lambda` is used by this function.
-  /// `hasGeneratorExpr` is true if an `Expr.GenExp` is used by this function.
-  /// `hasGlobalDeclaration` is true if a [Global] statement is used by this function.
-  /// `hasYield` is true if the function is a generator function.
+  /// @param hasNamedAssignment is true if an `Expr.NamedAssignment` is used by this function.
+  /// @param hasLambda is true if an `Expr.Lambda` is used by this function.
+  /// @param hasGeneratorExpr is true if an `Expr.GenExp` is used by this function.
+  /// @param hasGlobalDeclaration is true if a [Global] statement is used by this function.
+  /// @param hasYield is true if the function is a generator function.
   record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
                      Optional<Param> rest, Optional<Param> keywordRest,
                      boolean hasNamedAssignment, boolean hasLambda, boolean hasGeneratorExpr,
@@ -233,7 +224,7 @@ public sealed interface Stmt {
 
 
   /// Adds one element to the accumulator held by the local `accumulator`.
-  /// Only valid inside an [Expr.BlockExpr] that declares `accumulator` as one of its locals.
+  /// Only valid inside an [Expr.Comprehension] that declares `accumulator` as one of its locals.
   ///
   /// A LIST appends `value`, a SET adds `value`, and a DICT associates `key` with `value`
   /// (the key is evaluated before the value); `key` is required for a DICT and forbidden
