@@ -1,6 +1,6 @@
 package com.github.forax.orvet.engine;
 
-/// A well-formed program that violates a Java-style scoping or assignment rule.
+/// A well-formed program that violates orvet rules.
 public final class SemanticErrorException extends RuntimeException {
   private final int line;
   private final int column;
