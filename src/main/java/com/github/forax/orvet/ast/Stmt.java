@@ -133,9 +133,9 @@ public sealed interface Stmt {
   /// @param keywordOnlyCount is the number of parameters declared after an optional bare `*` marker or after a `*rest`
   /// parameter; they can only be passed by keyword.
   ///
-  /// @param hasNamedAssignment is true if an `Expr.NamedAssignment` is used by this function.
-  /// @param hasLambda is true if an `Expr.Lambda` is used by this function.
-  /// @param hasGeneratorExpr is true if an `Expr.GenExp` is used by this function.
+  /// @param hasNamedAssignment is true if an [Expr.NamedAssignment] is used by this function.
+  /// @param hasLambda is true if an [Expr.Lambda] is used by this function.
+  /// @param hasGeneratorExpr is true if an [Expr.GeneratorExpr] is used by this function.
   /// @param hasGlobalDeclaration is true if a [Global] statement is used by this function.
   /// @param hasYield is true if the function is a generator function.
   record FunctionDef(String name, List<Param> parameters, int positionalOnlyCount, int keywordOnlyCount,
