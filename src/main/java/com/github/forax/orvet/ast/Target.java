@@ -6,9 +6,6 @@ import static java.util.Objects.requireNonNull;
 
 /// Assignment targets, kept apart from expressions so that a literal can never be assigned to.
 public sealed interface Target {
-  int line();
-  int column();
-
   record NameTarget(String id, int line, int column) implements Target {
     public NameTarget {
       requireNonNull(id);
