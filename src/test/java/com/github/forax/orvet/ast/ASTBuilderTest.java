@@ -2468,6 +2468,41 @@ public final class ASTBuilderTest {
     }
 
     @Test
+    public void walrusInsideALambdaBodyOfAGenexp() {
+      var genexp = generatorExpr(ASTBuilder.createScript("gen = (lambda: (v := 1) for x in xs)\n"));
+      assertFalse(genexp.function().hasNamedAssignment());
+      assertTrue(genexp.function().hasLambda());
+
+      var forStmt = (Stmt.For) genexp.function().body().stmts().getFirst();
+      var lambda = (Expr.Lambda) ((Stmt.Yield) forStmt.body().stmts().getFirst()).value();
+      assertTrue(lambda.function().hasNamedAssignment());
+    }
+
+    @Test
+    public void walrusInsideALambdaBodyOfAGenexpOfAScript() {
+      var script = ASTBuilder.createScript("gen = (lambda: (v := 1) for x in xs)\n");
+      assertFalse(script.hasNamedAssignment());
+      assertTrue(script.hasGeneratorExpr());
+      assertTrue(script.hasYield());
+    }
+
+    @Test
+    public void walrusInsideALambdaParameterDefaultStillBelongsToTheGenexpBody() {
+      // the default is evaluated in the enclosing scope, so the restriction of a generator
+      // expression body still applies to it
+      assertUnsupported("gen = (lambda a=(w := 1): a for x in xs)\n",
+          "assignment expression in a generator expression", 1, 17);
+    }
+
+    @Test
+    public void aDirectWalrusElsewhereInTheGenexpBodyStillIsUnsupported() {
+      // the body of a lambda is the only exempted scope, a walrus in the element or the
+      // filters of the generator expression itself stays rejected
+      assertUnsupported("gen = (lambda: (v := 1) for x in xs if (u := 0))\n",
+          "assignment expression in a generator expression", 1, 40);
+    }
+
+    @Test
     public void aYieldInAGenexpFilterIsASyntaxError() {
       assertSyntaxError("gen = (x for x in range(3) if (yield x))\n", 1, 31);
     }

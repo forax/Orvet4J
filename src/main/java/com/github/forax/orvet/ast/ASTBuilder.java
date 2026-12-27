@@ -926,6 +926,8 @@ public final class ASTBuilder {
     var parameterList = parameters(one(ctx, Lambda_paramsContext.class));
     comprehensionFrames.push(LAMBDA_BOUNDARY);
     FunctionBody body;
+    var savedGenexpBodyDepth = genexpBodyDepth;
+    genexpBodyDepth = 0;  // a lambda body has its own scope, a walrus inside it binds to the lambda
     try {
       body = functionBody(() -> {
         var bodyExpression = expression(one(ctx, ExpressionContext.class));
@@ -934,6 +936,7 @@ public final class ASTBuilder {
             line(ctx), column(ctx));
       });
     } finally {
+      genexpBodyDepth = savedGenexpBodyDepth;
       comprehensionFrames.pop();
     }
     lambdaSeen = true;
