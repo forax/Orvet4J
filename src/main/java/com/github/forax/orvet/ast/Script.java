@@ -4,12 +4,12 @@ import static java.util.Objects.requireNonNull;
 
 public final class Script {
   private final Block body;
-  private final boolean hasNamedAssignment;  // if `false` avoid walrus analysis later
-  private final boolean hasLambda;           // if `false` avoid lambda analysis later
-  private final boolean hasLambdaInComprehension;  // if `false` avoid the module analysis later
-  private final boolean hasGeneratorExpr;          // if `false` avoid genexp analysis later
-  private final boolean hasGeneratorExprInComprehension;  // if `false` avoid the module analysis later
-  private final boolean hasYield;            // if `true` the script contains `yield`
+  private final boolean hasNamedAssignment;  // if `false` avoid walrus analysis in module
+  private final boolean hasLambda;           // if `false` avoid lambda analysis in module
+  private final boolean hasLambdaInComprehension;  // if `false` avoid full module analysis
+  private final boolean hasGeneratorExpr;          // if `false` avoid genexp analysis in module
+  private final boolean hasGeneratorExprInComprehension;  // if `false` avoid full module analysis
+  private final boolean hasYield;            // if `true` the script (not only the module) contains `yield`
   private final int firstYieldLine;          // position of the first yield, -1 if there is none
   private final int firstYieldColumn;
 
@@ -28,45 +28,48 @@ public final class Script {
     this.firstYieldColumn = firstYieldColumn;
   }
 
+  /// The body of the module
   public Block body() {
     return body;
   }
 
+  /// `true` if there is a named assignment in the module
   public boolean hasNamedAssignment() {
     return hasNamedAssignment;
   }
 
+  /// `true` if there is a lambda in the module
   public boolean hasLambda() {
     return hasLambda;
   }
 
+  /// `true` is there is a lambda in the comprehension in the module
   public boolean hasLambdaInComprehension() {
     return hasLambdaInComprehension;
   }
 
+  /// `true` if there is a generator expression in the module`
   public boolean hasGeneratorExpr() {
     return hasGeneratorExpr;
   }
 
   /// `true` if a generator expression is created by a top-level comprehension, so the analysis
-  /// of the module scope must run before the bytecode of `__main__` is generated: it is what
-  /// rejects the capture of a comprehension iteration variable by the generator body.
+  /// of the module scope must run before the bytecode of `__main__` is generated
   public boolean hasGeneratorExprInComprehension() {
     return hasGeneratorExprInComprehension;
   }
 
-  /// `true` if a [Stmt.Yield] statement appears anywhere in the script, or a generator
-  /// expression so at least one function is a generator function.
+  /// `true` if a [Stmt.Yield] statement (or a generator expression) appears anywhere in the script,
+  /// so at least one function is a generator function.
   public boolean hasYield() {
     return hasYield;
   }
 
-  /// The position of the first `yield` of the script, or of the first generator expression
-  /// when it appears before any explicit `yield`; used to locate the generator support check.
+  /// Position of the first `yield` (or generator expression) in the whole script for error reporting.
   public int firstYieldLine() {
     return firstYieldLine;
   }
-
+  /// Position of the first `yield` (or generator expression) in the whole script for error reporting.
   public int firstYieldColumn() {
     return firstYieldColumn;
   }
