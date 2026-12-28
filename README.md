@@ -289,5 +289,3 @@ mvn package
 Orvet is a work in progress. Its supported Python subset is evolving, and semantic compatibility
 with CPython is not guaranteed outside the explicitly implemented features.
 
-The project includes tests for parsing, scope analysis, bytecode generation, runtime operations,
-builtins and specialized intrinsics.
