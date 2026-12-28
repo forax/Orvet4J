@@ -455,101 +455,118 @@ public final class ScopeAnalyzerTest {
   }
 
   // =====================================================================
-  // Pass 3 - effectively final (captured variable never changes)
+  // Pass 3 - cell selection (captured bindings that need a PyCell)
   // =====================================================================
 
   @Nested
-  public final class EffectivelyFinal {
+  public final class CellSelection {
 
     @Test
-    public void assignedOnceAndCaptured() {
-      assertAccepts("""
+    public void assignedOnceAndCapturedNeedsNoCell() {
+      var result = analyze("""
                     def outer():
                         x = 1
                         def inner():
                             return x
                         return inner
                     """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
+      assertTrue(byName(result, "inner").cellFrees().isEmpty());
     }
 
     @Test
-    public void reassignedCapturedLocalRejected() {
-      assertRejected("""
+    public void reassignedCapturedLocalNeedsACell() {
+      // all the assignments of `x` happen before the closure is created; the conservative
+      // policy still selects it as a cell because it meets the assignment-count condition
+      var result = analyze("""
                     def outer():
                         x = 1
                         x = 2
                         def inner():
                             return x
                         return inner
-                    """, "assigned 2 times");
+                    """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
+      assertEquals(Set.of("x"), byName(result, "inner").cellFrees());
     }
 
     @Test
     public void augAssignCountsAsReassignment() {
-      assertRejected("""
+      var result = analyze("""
                     def outer():
                         x = 1
                         x += 2
                         def inner():
                             return x
                         return inner
-                    """, "assigned 2 times");
+                    """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
     }
 
     @Test
-    public void reassignedCapturedParameterRejected() {
-      assertRejected("""
+    public void reassignedCapturedParameterNeedsACell() {
+      // a captured parameter needs a cell as soon as it is assigned at least once
+      var result = analyze("""
                     def outer(p):
                         p = 1
                         def inner():
                             return p
                         return inner
-                    """, "reassigned");
+                    """);
+      assertEquals(Set.of("p"), byName(result, "outer").cells());
+      assertEquals(Set.of("p"), byName(result, "inner").cellFrees());
     }
 
     @Test
-    public void neverReassignedCapturedParameterAccepted() {
-      assertAccepts("""
+    public void neverReassignedCapturedParameterNeedsNoCell() {
+      var result = analyze("""
                     def outer(p):
                         def inner():
                             return p
                         return inner
                     """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
     }
 
     @Test
-    public void reassignedLocalNotCapturedAccepted() {
-      assertAccepts("""
+    public void reassignedLocalNotCapturedNeedsNoCell() {
+      var result = analyze("""
                     def f():
                         x = 1
                         x = 2
                         return x
                     """);
+      assertTrue(byName(result, "f").cells().isEmpty());
     }
 
     @Test
-    public void reassignedParameterNotCapturedAccepted() {
-      assertAccepts("""
+    public void reassignedParameterNotCapturedNeedsNoCell() {
+      var result = analyze("""
                     def f(p):
                         p = 1
                         return p
                     """);
+      assertTrue(byName(result, "f").cells().isEmpty());
     }
 
     @Test
-    public void reassignedSelfRecursiveNameRejected() {
-      assertRejected("""
+    public void reassignedSelfRecursiveNameNeedsACell() {
+      // the def binding and the later assignment are two assignments of the captured name
+      var result = analyze("""
                     def outer():
                         def fact(n):
                             return 1 if n <= 1 else n * fact(n - 1)
                         fact = 5
                         return fact
-                    """, "assigned 2 times");
+                    """);
+      assertEquals(Set.of("fact"), byName(result, "outer").cells());
+      assertEquals(Set.of("fact"), byName(result, "fact").cellFrees());
     }
 
     @Test
     public void shadowedInIntermediateFunctionIsNotACapture() {
-      assertAccepts("""
+      // `inner` reads the local of `middle`, so `outer` has no capturing child for its `x`
+      var result = analyze("""
           def outer():
               x = 1
               x = 2
@@ -560,11 +577,14 @@ public final class ScopeAnalyzerTest {
                   return inner
               return middle
           """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
+      assertTrue(byName(result, "middle").cells().isEmpty());
+      assertTrue(byName(result, "inner").cellFrees().isEmpty());
     }
 
     @Test
     public void moduleVariableReassignedAndShadowedInFunction() {
-      assertAccepts("""
+      var result = analyze("""
           x = 1
           x = 2
           def outer():
@@ -573,11 +593,13 @@ public final class ScopeAnalyzerTest {
                   return x
               return inner
           """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
     }
 
     @Test
-    public void reassignedCapturedThroughIntermediateFunctionRejected() {
-      assertRejected("""
+    public void transitiveCaptureMarksTheOwnerAndEveryForwardingScope() {
+      // `x` is owned by `outer`; `middle` never reads it but forwards the same cell
+      var result = analyze("""
           def outer():
               x = 1
               x = 2
@@ -586,12 +608,16 @@ public final class ScopeAnalyzerTest {
                       return x
                   return inner
               return middle
-          """, "captured by 'middle'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
+      assertEquals(Set.of("x"), byName(result, "middle").cellFrees());
+      assertEquals(Set.of("x"), byName(result, "inner").cellFrees());
+      assertTrue(byName(result, "middle").cells().isEmpty());
     }
 
     @Test
-    public void capturedForTargetRejected() {
-      assertRejected("""
+    public void capturedForTargetNeedsACell() {
+      var result = analyze("""
           def outer(xs):
               fs = []
               for i in xs:
@@ -599,33 +625,39 @@ public final class ScopeAnalyzerTest {
                       return i
                   fs.append(g)
               return fs
-          """, "assigned inside a loop");
+          """);
+      assertEquals(Set.of("i"), byName(result, "outer").cells());
+      assertEquals(Set.of("i"), byName(result, "g").cellFrees());
     }
 
     @Test
-    public void capturedWhileBodyAssignmentRejected() {
-      assertRejected("""
+    public void capturedWhileBodyAssignmentNeedsACell() {
+      var result = analyze("""
           def outer(c):
               while c:
                   x = 1
                   def inner():
                       return x
-          """, "assigned inside a loop");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
     }
 
     @Test
-    public void selfRecursiveDefInsideLoopRejected() {
-      assertRejected("""
+    public void selfRecursiveDefInsideLoopNeedsACell() {
+      var result = analyze("""
           def outer(xs):
               for i in xs:
                   def f(n):
                       return f(n)
-          """, "assigned inside a loop");
+          """);
+      assertEquals(Set.of("f"), byName(result, "outer").cells());
+      assertEquals(Set.of("f"), byName(result, "f").cellFrees());
     }
 
     @Test
-    public void loopElseAssignmentAcceptedWhenNotNestedInLoop() {
-      assertAccepts("""
+    public void loopElseAssignmentNeedsNoCellWhenNotNestedInLoop() {
+      // the assignment of the `else` belongs to the enclosing context, it is not loop-assigned
+      var result = analyze("""
           def outer(c):
               while c:
                   pass
@@ -635,11 +667,12 @@ public final class ScopeAnalyzerTest {
                   return x
               return inner
           """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
     }
 
     @Test
-    public void loopElseAssignmentRejectedWhenEnclosingLoop() {
-      assertRejected("""
+    public void loopElseAssignmentNeedsACellWhenEnclosingLoop() {
+      var result = analyze("""
           def outer(c, d):
               while d:
                   while c:
@@ -648,21 +681,24 @@ public final class ScopeAnalyzerTest {
                       x = 1
                   def inner():
                       return x
-          """, "assigned inside a loop");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
     }
 
     @Test
-    public void loopVariableNotCapturedAccepted() {
-      assertAccepts("""
+    public void loopVariableNotCapturedNeedsNoCell() {
+      var result = analyze("""
           def f(xs):
               for i in xs:
                   pass
           """);
+      assertTrue(byName(result, "f").cells().isEmpty());
     }
 
     @Test
-    public void factoryFunctionIsTheWorkaround() {
-      assertAccepts("""
+    public void factoryParametersStayCapturedByValue() {
+      // `v` is never reassigned in `make`, and the loop variable `i` is not captured
+      var result = analyze("""
           def outer(xs):
               def make(v):
                   def get():
@@ -673,11 +709,13 @@ public final class ScopeAnalyzerTest {
                   fs.append(make(i))
               return fs
           """);
+      assertTrue(byName(result, "outer").cells().isEmpty());
+      assertTrue(byName(result, "make").cells().isEmpty());
     }
 
     @Test
-    public void firstCapturingChildIsNamedInError() {
-      assertRejected("""
+    public void everyCapturingChildSeesTheOwnerCell() {
+      var result = analyze("""
           def outer():
               x = 1
               x = 2
@@ -686,24 +724,40 @@ public final class ScopeAnalyzerTest {
               def h():
                   return x
               return g
-          """, "captured by 'g'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
+      assertEquals(Set.of("x"), byName(result, "g").cellFrees());
+      assertEquals(Set.of("x"), byName(result, "h").cellFrees());
     }
 
     @Test
-    public void reassignedCapturedKeywordRestRejected() {
-      assertRejected("""
+    public void reassignedCapturedKeywordRestNeedsACell() {
+      var result = analyze("""
       def outer(**kw):
           kw = 1
           def inner():
               return kw
           return inner
-      """, "reassigned");
+      """);
+      assertEquals(Set.of("kw"), byName(result, "outer").cells());
     }
 
     @Test
-    public void walrusAssignedTwiceInSubscriptTargetsAndCapturedIsRejected() {
-      // the walrus of a subscript target is a local, so it must pass the effectively-final check
-      assertRejected("""
+    public void capturedRestParameterNeedsACellWhenReassigned() {
+      var result = analyze("""
+      def outer(*rest):
+          rest = 1
+          def inner():
+              return rest
+          return inner
+      """);
+      assertEquals(Set.of("rest"), byName(result, "outer").cells());
+    }
+
+    @Test
+    public void walrusAssignedTwiceInSubscriptTargetsAndCapturedNeedsACell() {
+      // the walrus of a subscript target is a local, assigned twice
+      var result = analyze("""
           def f():
               d = {}
               d[(k := 1)] = 2
@@ -711,7 +765,50 @@ public final class ScopeAnalyzerTest {
               def g():
                   return k
               return g
-          """, "local variable 'k' is captured by 'g' but assigned 2 times");
+          """);
+      assertEquals(Set.of("k"), byName(result, "f").cells());
+    }
+
+    @Test
+    public void importedAndCapturedNeedsACellWhenReassigned() {
+      var result = analyze("""
+          def f():
+              import math
+              math = 2
+              def g():
+                  return math
+              return g
+          """);
+      assertEquals(Set.of("math"), byName(result, "f").cells());
+    }
+
+    @Test
+    public void unpackingTargetCapturedAndReassignedNeedsACell() {
+      var result = analyze("""
+          def f():
+              a, b = 1, 2
+              a, b = 3, 4
+              def g():
+                  return a + b
+              return g
+          """);
+      assertEquals(Set.of("a", "b"), byName(result, "f").cells());
+    }
+
+    @Test
+    public void functionDefinitionBindingCountsTowardTheCellCondition() {
+      // two nested defs bind the same name, the second one is captured
+      var result = analyze("""
+          def outer():
+              def f():
+                  return 1
+              def f():
+                  return 2
+              def g():
+                  return f()
+              return g
+          """);
+      assertEquals(Set.of("f"), byName(result, "outer").cells());
     }
   }
 
@@ -1152,8 +1249,10 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void capturedAfterIfElseAssignRejected() {
-      assertRejected("""
+    public void capturedAfterIfElseAssignSelectsACell() {
+      // `x` is assigned in both branches, so the capture is definitely assigned; the two
+      // assignments still select a cell
+      var result = analyze("""
                     def outer(c):
                         if c:
                             x = 1
@@ -1162,7 +1261,9 @@ public final class ScopeAnalyzerTest {
                         def inner():
                             return x
                         return inner
-                    """, "assigned 2 times (at most 1 allowed)");
+                    """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
+      assertEquals(Set.of("x"), byName(result, "inner").cellFrees());
     }
 
     @Test
@@ -1828,25 +1929,27 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void capturedWalrusAssignedTwiceIsRejected() {
-      assertRejected("""
+    public void capturedWalrusAssignedTwiceSelectsACell() {
+      var result = analyze("""
           def outer():
               (x := 1)
               if flag:
                   (x := 2)
               def inner():
                   return x
-          """, "assigned 2 times");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
     }
 
     @Test
-    public void capturedWalrusInsideALoopIsRejected() {
-      assertRejected("""
+    public void capturedWalrusInsideALoopSelectsACell() {
+      var result = analyze("""
           def outer():
               while (x := read()):
                   def inner():
                       return x
-          """, "assigned inside a loop");
+          """);
+      assertEquals(Set.of("x"), byName(result, "outer").cells());
     }
 
     @Test
@@ -2424,14 +2527,32 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aNameWalrusAssignedInAComprehensionCanNotBeCapturedByANestedFunction() {
+    public void aWalrusAssignedOnlyInsideAComprehensionCanNotBeCaptured() {
+      // the comprehension body runs zero or more times, so the capture-at-definition
+      // check still rejects a capture of a target assigned only inside it
       assertRejected("""
           def f(values):
               v = [(last := x) for x in values]
               def g():
                   return last
               return g
-          """, "assigned inside a loop");
+          """, "variable 'last' is captured by 'g' but may be unassigned at the point of definition");
+    }
+
+    @Test
+    public void aWalrusAssignedBeforeTheComprehensionIsCapturedThroughACell() {
+      // `last` is definitely assigned before the comprehension; the walrus inside the
+      // comprehension assigns it again, inside a loop, so the binding is cell-backed
+      var result = analyze("""
+          def f(values):
+              last = 0
+              v = [(last := x) for x in values]
+              def g():
+                  return last
+              return g
+          """);
+      assertEquals(Set.of("last"), byName(result, "f").cells());
+      assertEquals(Set.of("last"), byName(result, "g").cellFrees());
     }
 
     @Test
@@ -2602,36 +2723,45 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void reassignedLocalCaptureByLambdaIsRejected() {
-      assertRejected("""
+    public void reassignedLocalCaptureByLambdaSelectsACell() {
+      var result = analyze("""
           def f():
               n = 10
               fn = lambda: n
               n = 11
               return fn
-          """, "local variable 'n' is captured by '$lambda' but assigned 2 times");
+          """);
+      assertEquals(Set.of("n"), byName(result, "f").cells());
+      assertEquals(Set.of("n"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
-    public void parameterCapturedByLambdaAndReassignedIsRejected() {
-      assertRejected("""
+    public void parameterCapturedByLambdaAndReassignedSelectsACell() {
+      var result = analyze("""
           def f(n):
               fn = lambda: n
               n = 11
               return fn
-          """, "parameter 'n' is captured by '$lambda' but reassigned");
+          """);
+      assertEquals(Set.of("n"), byName(result, "f").cells());
+      assertEquals(Set.of("n"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
-    public void variableAssignedInLoopAndCapturedByLambdaIsRejected() {
-      assertRejected("""
+    public void variableAssignedInLoopAndCapturedByLambdaSelectsACell() {
+      // `fn` is assigned before the loop: the state after a loop is the intersection of
+      // its exit paths, so only bindings assigned before the loop survive it
+      var result = analyze("""
           def f():
+              fn = None
               while True:
                   v = 1
                   fn = lambda: v
                   break
               return fn
-          """, "variable 'v' is captured by '$lambda' but assigned inside a loop");
+          """);
+      assertEquals(Set.of("v"), byName(result, "f").cells());
+      assertEquals(Set.of("v"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
@@ -2765,7 +2895,7 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void comprehensionTargetShadowsAnEnclosingLocalWithoutAnEffectivelyFinalError() {
+    public void comprehensionTargetShadowsAnEnclosingLocalWithoutSelectingACell() {
       // the lambda never captures the local `x`, it reads the iteration variable and its own parameter
       assertAccepts("""
           def f(xs):
@@ -2853,13 +2983,13 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aCapturedWalrusTargetAssignedInsideTheComprehensionIsStillRejected() {
-      // the walrus target is a local of the enclosing function, assigned inside a loop
+    public void aCapturedWalrusTargetReadBeforeItsAssignmentIsStillRejected() {
+      // the lambda reads `last` before the walrus assigns it, inside the same filter
       assertRejected("""
           def f(xs):
               v = [x for x in xs if (lambda: last)() and (last := x)]
               return v
-          """, "assigned inside a loop");
+          """, "variable 'last' is captured by '$lambda' but may be unassigned at the point of definition");
     }
   }
 
@@ -3033,15 +3163,18 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aLocalReassignedAfterTheCaptureIsRejected() {
-      // the ordinary effectively-final restriction applies to the synthetic function
-      assertRejected("""
+    public void aLocalReassignedAfterTheCaptureSelectsACell() {
+      // the conservative cell selection applies to the synthetic function too: the rebind
+      // happens after the generator expression is created, the binding is still cell-backed
+      var result = analyze("""
           def f():
               x = 1
               gen = (y + x for y in range(3))
               x = 2
               return gen
-          """, "captured by '$genexpr'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "f").cells());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
     }
 
     @Test
@@ -3053,11 +3186,15 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aLambdaInsideAGeneratorExprBodyCanNotCaptureTheIterationVariable() {
-      // rejected: the iteration variable is assigned inside a loop of the synthetic function
-      assertRejected("""
+    public void aLambdaInsideAGeneratorExprBodyCapturesTheIterationVariableWithACell() {
+      // supported: the iteration variable is a local of the synthetic function, assigned
+      // inside a loop, so it is captured through a cell; every closure observes the final
+      // iteration binding
+      var result = analyze("""
           gen = (lambda: x for x in range(3))
-          """, "captured by '$lambda'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cells());
+      assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
     }
   }
 }

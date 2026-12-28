@@ -266,34 +266,39 @@ public final class EngineTest {
   }
 
   @Test
-  public void aModuleLevelFunctionBodyIsStillCheckedLazily() {
+  public void aCapturedLocalReassignedByItsOwnerIsObservedByTheClosure() {
     // no top-level comprehension creates a lambda, so the module scope analysis is skipped:
-    // the effectively-final violation of `unused` is only reported when its body is compiled
+    // the body of `unused` is only compiled when it is called, and the closure observes
+    // the current value of the captured binding (late binding)
     Engine.run(new ModuleContext(), """
         def unused():
             x = 1
             def g():
                 return x
             x = 2
-            return g
+            return g()
+
+        result = unused()
         """);
   }
 
   @Test
   public void theModuleScopeAnalysisRunsWhenATopLevelComprehensionCreatesALambda() {
     // the same script as above, with a lambda created by a top-level comprehension:
-    // the module scope analysis runs and reports the violation at compile time
-    assertThrows(SemanticErrorException.class,
-        () -> Engine.run(new ModuleContext(), """
-            functions = [lambda x=x: x for x in range(3)]
+    // the module scope analysis runs and the capture of `x` is compiled through a cell
+    Engine.run(new ModuleContext(), """
+        functions = [lambda x=x: x for x in range(3)]
 
-            def unused():
-                x = 1
-                def g():
-                    return x
-                x = 2
-                return g
-            """));
+        def unused():
+            x = 1
+            def g():
+                return x
+            x = 2
+            return g()
+
+        result = unused()
+        assert result == 2
+        """);
   }
 
   @Test
@@ -508,17 +513,18 @@ public final class EngineTest {
   }
 
   @Test
-  public void capturingAReassignedLocalIsRejected() {
-    // the ordinary effectively-final restriction applies to the synthetic function too
-    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+  public void aGeneratorExprCapturingAReassignedLocalObservesTheNewValue() {
+    // the capture of the synthetic generator function is cell-backed, so the rebind of `x`
+    // after the creation of the generator expression is visible when it is consumed
+    Engine.run(new ModuleContext(), """
         def test():
             x = 1
             gen = (y + x for y in range(3))
             x = 2
             return gen
 
-        test()
-        """));
+        assert list(test()) == [2, 3, 4]
+        """);
   }
 
   @Test

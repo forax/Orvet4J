@@ -5,6 +5,7 @@ import com.github.forax.orvet.ast.SyntaxErrorException;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyDict;
+import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyGenerator;
 import com.github.forax.orvet.rt.PyList;
 import com.github.forax.orvet.rt.PyNone;
@@ -16,6 +17,7 @@ import com.github.forax.orvet.rt.error.PyIndexError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
+import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyStopIteration;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
@@ -34,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1671,6 +1674,320 @@ public final class BytecodeGeneratorTest {
 
       assertEquals(38L, eval(source, "r"));
     }
+  }
+
+  @Nested
+  public final class ReassignMutableCapture {
+
+    @Test
+    public void reassignedCapturedLocalIsObservedByTheClosure() {
+      var source = """
+          def outer():
+              x = 1
+              def get():
+                  return x
+              x = 2
+              return get()
+          result = outer()
+          """;
+
+      assertEquals(2L, eval(source, "result"));
+    }
+
+    @Test
+    public void reassignedCapturedParameterIsObservedByTheClosure() {
+      var source = """
+          def outer(p):
+              def get():
+                  return p
+              p = p + 1
+              return get()
+          result = outer(41)
+          """;
+
+      assertEquals(42L, eval(source, "result"));
+    }
+
+    @Test
+    public void reassignedCapturedRestAndKeywordRestAreObserved() {
+      var source = """
+          def outer(*args, **kwargs):
+              def read():
+                  return args[0] + kwargs["k"]
+              args = (10, 20)
+              kwargs = {"k": 5}
+              return read()
+          result = outer(1, 2, k=3)
+          """;
+
+      assertEquals(15L, eval(source, "result"));
+    }
+
+    @Test
+    public void ownerAugAssignUpdatesTheCell() {
+      var source = """
+          def outer():
+              total = 10
+              def read():
+                  return total
+              total += 5
+              total += 2
+              return read()
+          result = outer()
+          """;
+
+      assertEquals(17L, eval(source, "result"));
+    }
+
+    @Test
+    public void ownerWalrusUpdatesTheCell() {
+      var source = """
+          def outer():
+              x = 1
+              def read():
+                  return x
+              (x := 5)
+              return read()
+          result = outer()
+          """;
+
+      assertEquals(5L, eval(source, "result"));
+    }
+
+    @Test
+    public void ownerUnpackingUpdatesTheCell() {
+      var source = """
+          def outer():
+              a, b = 1, 2
+              def read():
+                  return a, b
+              a, b = 10, 20
+              return read()[0] * 100 + read()[1]
+          result = outer()
+          """;
+
+      assertEquals(1020L, eval(source, "result"));
+    }
+
+    @Test
+    public void closuresCreatedInALoopShareTheFinalBinding() {
+      var source = """
+          def make_readers():
+              readers = []
+              for i in range(3):
+                  readers.append(lambda: i)
+              return readers
+
+          readers = make_readers()
+          result = readers[0]() * 100 + readers[1]() * 10 + readers[2]()
+          """;
+
+      assertEquals(222L, eval(source, "result"));
+    }
+
+    @Test
+    public void closuresCreatedInALoopShareOneCellPerOwnerBinding() {
+      var source = """
+          def make():
+              fns = []
+              for i in range(3):
+                  def get():
+                      return i
+                  fns.append(get)
+              return fns
+
+          fns = make()
+          first = fns[0]()
+          second = fns[1]()
+          third = fns[2]()
+          """;
+      var module = run(source);
+
+      assertEquals(2L, module.getGlobal("first"));
+      assertEquals(2L, module.getGlobal("second"));
+      assertEquals(2L, module.getGlobal("third"));
+    }
+
+    @Test
+    public void captureForwardedThroughANonReadingIntermediate() {
+      // `middle` never reads `x`, it forwards the cell unchanged, so `inner` sees the
+      // value of the binding at the time of the call, not of the forwarding
+      var source = """
+          def outer():
+              x = 1
+              def middle():
+                  def inner():
+                      return x
+                  return inner
+              f = middle()
+              x = 2
+              x = 3
+              return f()
+          result = outer()
+          """;
+
+      assertEquals(3L, eval(source, "result"));
+    }
+
+    @Test
+    public void selfRecursionStillWorksWhenTheNameIsCellBacked() {
+      // the def binding and the later reassign make `fact` a cell; the recursive call
+      // reads the current binding of the cell
+      var source = """
+          def outer():
+              def fact(n):
+                  return 1 if n <= 1 else n * fact(n - 1)
+              r = fact(3)
+              fact = 0
+              return r
+          result = outer()
+          """;
+
+      assertEquals(6L, eval(source, "result"));
+    }
+
+    @Test
+    public void selfNameIsReadThroughTheCellWhenTheOwnerRebindsIt() {
+      var source = """
+          def outer():
+              def h():
+                  return h
+              saved = h
+              h = 42
+              return saved()
+          result = outer()
+          """;
+
+      assertEquals(42L, eval(source, "result"));
+    }
+
+    @Test
+    public void lambdasInAGeneratorExprObserveTheFinalIterationBinding() {
+      var source = """
+          gen = (lambda: x for x in range(3))
+          fns = list(gen)
+          result = fns[0]() * 100 + fns[1]() * 10 + fns[2]()
+          """;
+
+      assertEquals(222L, eval(source, "result"));
+    }
+
+    @Test
+    public void closureCreatedWhileAGeneratorIsRunningOutlivesIt() {
+      var source = """
+          def run():
+              box = [None]
+              def gen():
+                  for i in range(3):
+                      box[0] = lambda: i
+                      yield i
+              list(gen())
+              return box[0]()
+          result = run()
+          """;
+
+      assertEquals(2L, eval(source, "result"));
+    }
+
+    @Test
+    public void speculativeCellBackedParametersAreObservedByTheClosure() {
+      var source = """
+          def outer(a: int, b: float):
+              def read():
+                  return a + b
+              a = a + 1
+              b = b * 2
+              return read()
+          result = outer(1, 2.5)
+          """;
+
+      assertEquals(7.0, eval(source, "result"));
+    }
+
+    @Test
+    public void megamorphicCallSiteWithDifferentCellBackedClosures() {
+      // the call site `f()` sees one closure per iteration, going through its
+      // polymorphic chain and then its megamorphic path; each closure reads its own cell
+      var source = """
+          def make(x):
+              def get():
+                  return x
+              x = x + 1
+              return get
+
+          fns = [make(i) for i in range(20)]
+          total = 0
+          for f in fns:
+              total = total + f()
+          result = total
+          """;
+
+      assertEquals(210L, eval(source, "result"));
+    }
+
+    @Test
+    public void cellBackedClosureIsConfinedToItsOwnerThread() throws Exception {
+      var module = run("""
+          def outer():
+              x = 1
+              def get():
+                  return x
+              x = 2
+              return get
+
+          f = outer()
+          r = f()
+          """);
+
+      assertEquals(2L, module.getGlobal("r"));
+      var f = (PyFunction) module.getGlobal("f");
+
+      // the owner thread can still use the closure
+      assertEquals(2L, f.call());
+
+      // another thread is rejected when it touches the cell
+      var failure = new AtomicReference<Throwable>();
+      var thread = Thread.ofVirtual().start(() -> {
+        try {
+          f.call();
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      thread.join();
+
+      assertInstanceOf(PyRuntimeError.class, failure.get());
+      assertEquals(2L, f.call());
+    }
+
+    @Test
+    public void byValueClosureIsUsableFromAnotherThread() throws Exception {
+      var module = run("""
+          def outer():
+              x = 1
+              def get():
+                  return x
+              return get
+
+          f = outer()
+          """);
+      var f = (PyFunction) module.getGlobal("f");
+
+      var result = new AtomicReference<Object>();
+      var failure = new AtomicReference<Throwable>();
+      var thread = Thread.ofVirtual().start(() -> {
+        try {
+          result.set(f.call());
+        } catch (Throwable t) {
+          failure.set(t);
+        }
+      });
+      thread.join();
+
+      assertNull(failure.get());
+      assertEquals(1L, result.get());
+    }
+
   }
 
   @Nested

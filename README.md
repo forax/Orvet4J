@@ -78,10 +78,8 @@ Some implementation details are worth noting:
 - Lists, sets and dictionaries are mutable; everything else is immutable.
 - Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
-- Closures are supported but captured local variables cannot be reassigned.
-- Lambdas are supported, inside comprehensions included: the parameter defaults of such a lambda
-  are evaluated when the lambda is created and may read the iteration variables of the comprehension,
-  while its body cannot capture them (capturing an iteration variable is a semantic error).
+- Lambdas are supported, inside comprehensions included.
+- Closures capture the current binding of a local variable (use a `PyCell` internaly).
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
@@ -99,6 +97,8 @@ The following Python features are currently outside the supported subset:
 - Classes and user-defined object types.
 - String, list and dictionary methods not included in the supported method-call list below.
 - `yield from`.
+- `nonlocal` declarations: a closure can read a captured binding but can not assign to the
+  enclosing function's variable.
 - `from ... import ...`, relative imports and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.

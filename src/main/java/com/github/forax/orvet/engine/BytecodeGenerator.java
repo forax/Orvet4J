@@ -25,6 +25,7 @@ import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,6 +51,7 @@ public final class BytecodeGenerator {
   private static final String GEN_PACKAGE = "com/github/forax/orvet/gen/";
   private static final String RT = "com/github/forax/orvet/rt/RT";
   private static final String PY_NONE = "com/github/forax/orvet/rt/PyNone";
+  private static final String PY_CELL = "com/github/forax/orvet/rt/PyCell";
   private static final String PY_GENERATOR = "com/github/forax/orvet/rt/PyGenerator";
   private static final String PY_ELLIPSIS = "com/github/forax/orvet/rt/PyEllipsis";
   private static final String PY_DICT = "com/github/forax/orvet/rt/PyDict";
@@ -170,11 +172,12 @@ public final class BytecodeGenerator {
   }
 
   /// Variables a function receives through `insertArguments`, in `freeVariables` order.
-  /// A nested function reaches its own name through `self`, so that name is not captured.
+  /// A nested function reaches its own name through `self`, so that name is not captured,
+  /// unless its binding in the enclosing function is a cell.
   public static List<String> captureNames(Stmt.FunctionDef def, FunctionAnalysis analysis) {
     var captureNames = new ArrayList<String>();
     for (var name : analysis.freeVariables()) {
-      if (!name.equals(def.name())) {
+      if (!name.equals(def.name()) || analysis.cellFrees().contains(name)) {
         captureNames.add(name);
       }
     }
@@ -207,7 +210,7 @@ public final class BytecodeGenerator {
     var cw = newClassWriter(internalName);
     var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, "__main__", "()V", null, null);
     mv.visitCode();
-    var emitter = new Emitter(mv, context, dictionary, null, Set.of(), Set.of());
+    var emitter = new Emitter(mv, context, dictionary, null, Set.of(), Set.of(), Set.of());
     emitter.block(script.body());
     mv.visitInsn(RETURN);
     mv.visitMaxs(0, 0);
@@ -234,25 +237,34 @@ public final class BytecodeGenerator {
     var mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, def.name(), descriptor, null, null);
     mv.visitCode();
 
-    var emitter = new Emitter(mv, context, dictionary, def, scope.analysis().freeVariables(), scope.globals());
+    var cellNames = new LinkedHashSet<>(analysis.cells());
+    cellNames.addAll(analysis.cellFrees());
+    var emitter = new Emitter(mv, context, dictionary, def, analysis.freeVariables(), scope.globals(), cellNames);
     for (var capture : captures) {
       emitter.declare(capture);
     }
     emitter.selfSlot = emitter.allocate();
+    var parameters = new LinkedHashSet<String>();
     for (var parameter : def.parameters()) {
       emitter.declare(parameter.name());
+      parameters.add(parameter.name());
     }
     if (varargs) {
       emitter.declare(def.rest().get().name());
+      parameters.add(def.rest().get().name());
     }
     if (keywordRest) {
       emitter.declare(def.keywordRest().get().name());
+      parameters.add(def.keywordRest().get().name());
     }
     for (var local : analysis.locals()) {
       if (!emitter.slots.containsKey(local)) {
         emitter.declare(local);
       }
     }
+    // the cells owned by this function are created before the body runs; the cells of
+    // `cellFrees` are not initialized here, their slot already contains the cell of the owner
+    emitter.initializeCells(analysis.cells(), parameters);
 
     scope.childByDef().forEach(context::registerScope);
 
@@ -355,6 +367,7 @@ public final class BytecodeGenerator {
     private final Stmt.FunctionDef function;  // null in __main__
     private final Set<String> frees;
     private final Set<String> globals;
+    private final Set<String> cellNames;
     private final HashMap<String, Integer> slots;
     /// Comprehension locals shadow function locals but never enter FunctionScope.locals.
     private final ArrayDeque<Map<String, Integer>> comprehensionSlots;
@@ -374,13 +387,14 @@ public final class BytecodeGenerator {
     private int continueFinallyDepth;
 
     Emitter(MethodVisitor mv, FunctionScopeContext context, Dictionary dictionary,
-            Stmt.FunctionDef function, Set<String> frees, Set<String> globals) {
+            Stmt.FunctionDef function, Set<String> frees, Set<String> globals, Set<String> cellNames) {
       this.mv = mv;
       this.context = context;
       this.dictionary = dictionary;
       this.function = function;
       this.frees = frees;
       this.globals = globals;
+      this.cellNames = cellNames;
       this.slots = new HashMap<>();
       this.comprehensionSlots = new ArrayDeque<>();
       this.finalizers = new ArrayList<>();
@@ -436,6 +450,7 @@ public final class BytecodeGenerator {
       var slot = slots.get(name);
       if (slot != null) {
         mv.visitVarInsn(ALOAD, slot);
+        mayLoadCellContent(name);
         return;
       }
       if (function != null && name.equals(function.name()) && frees.contains(name)) {
@@ -443,6 +458,48 @@ public final class BytecodeGenerator {
         return;
       }
       mv.visitInvokeDynamicInsn("getGlobal", "()" + O, BSM_GET_GLOBAL, name);
+    }
+
+    /// If `name` is represented by a PyCell replaces by the cell value.
+    private void mayLoadCellContent(String name) {
+      if (cellNames.contains(name)) {
+        mv.visitTypeInsn(CHECKCAST, PY_CELL);
+        mv.visitMethodInsn(INVOKEVIRTUAL, PY_CELL, "get", "()" + O, false);
+      }
+    }
+
+    /// Loads the binding representation of a name captured by a nested function,
+    /// It can be the direct value or a `PyCell`.
+    private void loadCapture(String name) {
+      var slot = slots.get(name);
+      if (slot != null) {
+        mv.visitVarInsn(ALOAD, slot);
+        return;
+      }
+      if (function != null && name.equals(function.name()) && frees.contains(name)) {
+        mv.visitVarInsn(ALOAD, selfSlot);  // the self-recursion optimization, no capture slot
+        return;
+      }
+      throw new AssertionError("capture '" + name + "' has no slot in '" + functionName() + "'");
+    }
+
+    /// Creates the cells owned by this function, reuse the same variable slot.
+    void initializeCells(Set<String> cells, Set<String> parameters) {
+      for (var name : cells) {
+        var slot = slots.get(name);
+        if (slot == null) {
+          throw new AssertionError("cell '" + name + "' has no slot in '" + functionName() + "'");
+        }
+        mv.visitTypeInsn(NEW, PY_CELL);
+        mv.visitInsn(DUP);
+        if (parameters.contains(name)) {
+          mv.visitVarInsn(ALOAD, slot);
+          mv.visitMethodInsn(INVOKESPECIAL, PY_CELL, "<init>", "(" + O + ")V", false);
+        } else {
+          mv.visitMethodInsn(INVOKESPECIAL, PY_CELL, "<init>", "()V", false);
+        }
+        mv.visitVarInsn(ASTORE, slot);
+      }
     }
 
     /// Stores the value on top of the stack.
@@ -455,9 +512,17 @@ public final class BytecodeGenerator {
       storeEnclosingName(name);
     }
 
+    /// Stores the value on top of the stack into `name` (direct value of `PyCell`).
     private void storeEnclosingName(String name) {
       var slot = slots.get(name);
       if (slot != null) {
+        if (cellNames.contains(name)) {
+          // value already on top of the stack
+          mv.visitVarInsn(ALOAD, slot);
+          mv.visitInsn(SWAP);
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_CELL, "set", "(" + O + ")V", false);
+          return;
+        }
         mv.visitVarInsn(ASTORE, slot);
         return;
       }
@@ -466,6 +531,10 @@ public final class BytecodeGenerator {
         return;
       }
       throw new AssertionError("'" + name + "' is not a local of '" + function.name() + "'");
+    }
+
+    private String functionName() {
+      return function == null ? "<module>" : function.name();
     }
 
     private Integer comprehensionSlot(String name) {
@@ -1176,7 +1245,7 @@ public final class BytecodeGenerator {
           ? List.<String>of()
           : captureNames(def, context.scopeOf(def).analysis());
       for (var capture : captures) {
-        loadName(capture);
+        loadCapture(capture);
       }
       // default values
       var defaultCount = 0;

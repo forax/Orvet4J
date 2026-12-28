@@ -21,10 +21,21 @@ import java.util.Set;
 @SuppressWarnings("OptionalIsPresent")
 public final class ScopeAnalyzer {
 
-  public record FunctionAnalysis(Set<String> locals, Set<String> freeVariables) {
+  /// The analysis result of one function, copied into immutable, insertion-ordered sets:
+  /// - `locals` are the names local to the function,
+  /// - `freeVariables` the names resolved in enclosing function scopes,
+  /// - `cells` the locals whose slot may observe a later reassignment, and
+  /// - `cellFrees` the free variables whose owning function stores the binding.
+  ///
+  /// The iteration order is stable because it determines the generated method descriptor and
+  /// the order in which `FunctionSupport` binds captured arguments.
+  public record FunctionAnalysis(Set<String> locals, Set<String> freeVariables,
+                                 Set<String> cells, Set<String> cellFrees) {
     public FunctionAnalysis {
       locals = Collections.unmodifiableSet(new LinkedHashSet<>(locals));
       freeVariables = Collections.unmodifiableSet(new LinkedHashSet<>(freeVariables));
+      cells = Collections.unmodifiableSet(new LinkedHashSet<>(cells));
+      cellFrees = Collections.unmodifiableSet(new LinkedHashSet<>(cellFrees));
     }
   }
 
@@ -47,6 +58,7 @@ public final class ScopeAnalyzer {
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
+    private final LinkedHashSet<String> cells;
     private final LinkedHashSet<String> aliases;
     private final LinkedHashSet<String> globals;
     private final LinkedHashMap<String, GlobalPosition> globalPositions;
@@ -66,6 +78,7 @@ public final class ScopeAnalyzer {
       this.locals = new LinkedHashSet<>();
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
+      this.cells = new LinkedHashSet<>();
       this.aliases = new LinkedHashSet<>();
       this.globals = new LinkedHashSet<>();
       this.globalPositions = new LinkedHashMap<>();
@@ -108,9 +121,27 @@ public final class ScopeAnalyzer {
       }
     }
 
-    /// The locals (parameters first) and the free variables of this function.
+    /// The locals (parameters first), the free variables, the locals stored in cells and
+    /// the free variables whose owning function stores the binding.
     public FunctionAnalysis analysis() {
-      return new FunctionAnalysis(locals, frees);
+      var cellFrees = new LinkedHashSet<String>();
+      for (var name : frees) {
+        var owner = owningScopeOf(name);
+        if (owner != null && owner.cells.contains(name)) {
+          cellFrees.add(name);
+        }
+      }
+      return new FunctionAnalysis(locals, frees, cells, cellFrees);
+    }
+
+    /// The first enclosing scope that declares `name` as a local, or `null`.
+    private FunctionScope owningScopeOf(String name) {
+      for (var current = parent; current != null; current = current.parent) {
+        if (current.locals.contains(name)) {
+          return current;
+        }
+      }
+      return null;
     }
 
     /// The scope of a function directly nested in this one; no analysis is run.
@@ -167,9 +198,9 @@ public final class ScopeAnalyzer {
   /// `FunctionDef` node; calling it again builds a new, unrelated tree of scopes.
   public static FunctionScope resolveTopLevel(Stmt.FunctionDef function) {
     Objects.requireNonNull(function);
-    var scope = collectFunction(function, /*parent=*/null);   // pass 1
-    resolveStatements(function.body().stmts(), scope, Map.of());          // pass 2
-    checkEffectivelyFinal(scope);                                           // pass 3
+    var scope = collectFunction(function, /*parent=*/null);       // pass 1
+    resolveStatements(function.body().stmts(), scope, Map.of());  // pass 2
+    computeCells(scope);                                          // pass 3
     return scope;
   }
 
@@ -191,7 +222,7 @@ public final class ScopeAnalyzer {
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module, Map.of());
-    checkEffectivelyFinal(module);
+    computeCells(module);
     checkDefiniteAssignment(stmts, module);
 
     var result = new IdentityHashMap<Stmt.FunctionDef, FunctionAnalysis>();
@@ -210,7 +241,7 @@ public final class ScopeAnalyzer {
   /// Passes 1, 2 and 3 at module scope: builds the scope tree of every function whose enclosing
   /// scope is the module (the functions nested in them included), resolves the statements of the
   /// module — a lambda created inside a module-level comprehension is resolved with the bindings
-  /// of that comprehension — and checks the effectively-final restrictions.
+  /// of that comprehension — and selects the captured bindings that are stored in cells.
   public static void analyzeModule(Script script, FunctionScopeContext context) {
     Objects.requireNonNull(script);
     Objects.requireNonNull(context);
@@ -220,7 +251,7 @@ public final class ScopeAnalyzer {
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, module, Map.of());
-    checkEffectivelyFinal(module);
+    computeCells(module);
     module.childByDef().forEach(context::registerScope);
   }
 
@@ -956,10 +987,19 @@ public final class ScopeAnalyzer {
   }
 
   // ---------------------------------------------------------------------
-  // Pass 3: effectively-final check
+  // Pass 3: cell selection
   // ---------------------------------------------------------------------
 
-  private static void checkEffectivelyFinal(FunctionScope scope) {
+  /// Selects the locals whose slots contain a PyCell instead of a plain value: the locals
+  /// captured by a nested function whose binding may be reassigned after the capture.
+  ///
+  /// The selection is deliberately conservative and reuses the assignment-count and
+  /// loop-assignment conditions. So a binding can be cell-backed even when all its assignments
+  /// happen before the closure capturing it is created.
+  ///
+  /// Module-level names are excluded: module globals use the global-cell mechanism
+  /// of the module context and are not local closure cells.
+  private static void computeCells(FunctionScope scope) {
     if (scope.function != null) {  // optimization: module variables are globals
       for (var name : scope.locals) {
         var capturing = findCapturingChild(scope, name);
@@ -968,24 +1008,13 @@ public final class ScopeAnalyzer {
         }
         var count = scope.assignmentCounts.getOrDefault(name, 0);
         var allowed = scope.params.contains(name) ? 0 : 1;
-        if (count > allowed) {
-          var msg = scope.params.contains(name)
-              ? "parameter '" + name + "' is captured by '" + capturing.function.name()
-              + "' but reassigned in '" + functionName(scope) + "'"
-              : "local variable '" + name + "' is captured by '" + capturing.function.name()
-              + "' but assigned " + count + " times (at most " + allowed + " allowed)";
-          throw new SemanticErrorException(msg, capturing.function.line(), capturing.function.column());
-        }
-        if (scope.loopAssigned.contains(name)) {
-          throw new SemanticErrorException(
-              "variable '" + name + "' is captured by '" + capturing.function.name()
-                  + "' but assigned inside a loop in '" + functionName(scope) + "'",
-              capturing.function.line(), capturing.function.column());
+        if (count > allowed || scope.loopAssigned.contains(name)) {
+          scope.cells.add(name);
         }
       }
     }
     for (var child : scope.children) {
-      checkEffectivelyFinal(child);
+      computeCells(child);
     }
   }
 
