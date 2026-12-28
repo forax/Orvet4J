@@ -59,6 +59,7 @@ public final class ScopeAnalyzer {
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
     private final LinkedHashSet<String> cells;
+    private final LinkedHashSet<String> cellFrees;
     private final LinkedHashSet<String> aliases;
     private final LinkedHashSet<String> globals;
     private final LinkedHashMap<String, GlobalPosition> globalPositions;
@@ -79,6 +80,7 @@ public final class ScopeAnalyzer {
       this.params = new LinkedHashSet<>();
       this.frees = new LinkedHashSet<>();
       this.cells = new LinkedHashSet<>();
+      this.cellFrees = new LinkedHashSet<>();
       this.aliases = new LinkedHashSet<>();
       this.globals = new LinkedHashSet<>();
       this.globalPositions = new LinkedHashMap<>();
@@ -124,24 +126,7 @@ public final class ScopeAnalyzer {
     /// The locals (parameters first), the free variables, the locals stored in cells and
     /// the free variables whose owning function stores the binding.
     public FunctionAnalysis analysis() {
-      var cellFrees = new LinkedHashSet<String>();
-      for (var name : frees) {
-        var owner = owningScopeOf(name);
-        if (owner != null && owner.cells.contains(name)) {
-          cellFrees.add(name);
-        }
-      }
       return new FunctionAnalysis(locals, frees, cells, cellFrees);
-    }
-
-    /// The first enclosing scope that declares `name` as a local, or `null`.
-    private FunctionScope owningScopeOf(String name) {
-      for (var current = parent; current != null; current = current.parent) {
-        if (current.locals.contains(name)) {
-          return current;
-        }
-      }
-      return null;
     }
 
     /// The scope of a function directly nested in this one; no analysis is run.
@@ -1001,9 +986,12 @@ public final class ScopeAnalyzer {
   /// of the module context and are not local closure cells.
   private static void computeCells(FunctionScope scope) {
     if (scope.function != null) {  // optimization: module variables are globals
+      var captured = new HashSet<String>();
+      for (var child : scope.children) {
+        captured.addAll(child.frees);
+      }
       for (var name : scope.locals) {
-        var capturing = findCapturingChild(scope, name);
-        if (capturing == null) {
+        if (!captured.contains(name)) {
           continue;
         }
         var count = scope.assignmentCounts.getOrDefault(name, 0);
@@ -1014,17 +1002,14 @@ public final class ScopeAnalyzer {
       }
     }
     for (var child : scope.children) {
+      // a free variable is either owned by the parent or forwarded by it
+      for (var name : child.frees) {
+        if (scope.cells.contains(name) || scope.cellFrees.contains(name)) {
+          child.cellFrees.add(name);
+        }
+      }
       computeCells(child);
     }
-  }
-
-  private static FunctionScope findCapturingChild(FunctionScope scope, String name) {
-    for (var child : scope.children) {
-      if (child.frees.contains(name)) {
-        return child;
-      }
-    }
-    return null;
   }
 
   private static String functionName(FunctionScope scope) {
