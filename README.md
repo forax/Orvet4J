@@ -135,6 +135,7 @@ The following methods are supported:
   `isdisjoint`, `issubset`, `issuperset`, `symmetric_difference`, `union` and `__contains__`).
 - `dict`: `clear`, `copy`, `fromkeys`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update` and `values`.
 - `tuple`: `count` and `index`.
+
 Methods not listed above, attribute reads on Orvet-native values, and attribute writes remain unsupported.
 Attribute reads on foreign Python objects are supported through the CPython integration.
 
