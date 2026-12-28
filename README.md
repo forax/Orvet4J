@@ -79,7 +79,7 @@ Some implementation details are worth noting:
 - Set iteration follows the insertion order, frozensets are hashable and can be dictionary keys.
 - String indexing, iteration and length operate on Unicode code points.
 - Lambdas are supported, inside comprehensions included.
-- Closures capture the current binding of a local variable (use a `PyCell` internaly).
+- Closures capture the current binding of a local variable (using a `PyCell` internally).
 - Exceptions are the built-in exception hierarchy only (`ValueError`, `TypeError`, ...),
   `except ... as name` alias is deleted after its handler, using it afterward is a semantic error.
 - `return`, `break` and `continue` inside a `finally` block are rejected (CPython only emits a `SyntaxWarning`).
