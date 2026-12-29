@@ -43,7 +43,7 @@ public final class ScopeAnalyzer {
   // ---------------------------------------------------------------------
 
   /// The result of passes 1, 2 and 3 for one function. It can only be obtained from
-  /// [#resolveTopLevel(Stmt.FunctionDef)] or from [#inner(Stmt.FunctionDef)],
+  /// [[#resolveTopLevel(Stmt.FunctionDef, FunctionScopeContext)] or from [#inner(Stmt.FunctionDef)],
   /// so holding one guarantees that the resolution has been done.
   ///
   /// The module scope (only used by [#analyzeAll(Script)]) is a FunctionScope
@@ -65,9 +65,14 @@ public final class ScopeAnalyzer {
     /// local of the enclosing scope is irrelevant.
     private final LinkedHashSet<String> comprehensionCaptures;
     /// The names of the targets of the comprehensions run by this scope that are captured by
-    /// nested functions, keyed on the identity of the comprehension node; they are registered
-    /// into the [FunctionScopeContext] at the end of the analysis.
+    /// nested functions, keyed on the identity of the comprehension node; an intermediate
+    /// buffer mutated while the comprehension is resolved, consumed at its end to build the
+    /// [ComprehensionScope] registered into the [FunctionScopeContext].
     private final IdentityHashMap<Expr.Comprehension, LinkedHashSet<String>> comprehensionCellNames;
+    /// The analysis scopes of the comprehensions run by this scope, keyed on the identity of
+    /// the comprehension node; built at the end of each comprehension resolution and registered
+    /// into the [FunctionScopeContext] at the end of the analysis.
+    private final IdentityHashMap<Expr.Comprehension, ComprehensionScope> comprehensionScopes;
     private final LinkedHashSet<String> aliases;
     private final LinkedHashSet<String> globals;
     private final LinkedHashMap<String, GlobalPosition> globalPositions;
@@ -91,6 +96,7 @@ public final class ScopeAnalyzer {
       this.cellFrees = new LinkedHashSet<>();
       this.comprehensionCaptures = new LinkedHashSet<>();
       this.comprehensionCellNames = new IdentityHashMap<>();
+      this.comprehensionScopes = new IdentityHashMap<>();
       this.aliases = new LinkedHashSet<>();
       this.globals = new LinkedHashSet<>();
       this.globalPositions = new LinkedHashMap<>();
@@ -174,6 +180,39 @@ public final class ScopeAnalyzer {
     }
   }
 
+  /// The analysis result of one [com.github.forax.orvet.ast.Expr.Comprehension] node.
+  public static final class ComprehensionScope {
+    private final ArrayList<Set<String>> newlyVisibleNamesByClause;
+    private final LinkedHashSet<String> cellNames;
+
+    /// @param newlyVisibleNamesByClause lists, clause by clause, the target names first introduced by
+    /// that clause:.
+    ///
+    /// @param cellNames is the subset of the target names captured by nested functions.
+    ComprehensionScope(ArrayList<Set<String>> newlyVisibleNamesByClause, LinkedHashSet<String> cellNames) {
+      this.newlyVisibleNamesByClause = newlyVisibleNamesByClause;
+      this.cellNames = cellNames;
+    }
+
+    public Set<String> cellNames() {
+      return cellNames;
+    }
+
+    public List<Set<String>> newlyVisibleNamesByClause() {
+      return newlyVisibleNamesByClause;
+    }
+
+    /// Every distinct target name of the comprehension, in clause order; the emitter allocates
+    /// one JVM local per name of this set at the entry of the comprehension.
+    public Set<String> targetNames() {
+      var names = new LinkedHashSet<String>();
+      for (var visibleNames : newlyVisibleNamesByClause) {
+        names.addAll(visibleNames);
+      }
+      return Collections.unmodifiableSet(names);
+    }
+  }
+
   private static final class FlowContext {
     private final ArrayList<Set<String>> breakStates;
 
@@ -198,7 +237,7 @@ public final class ScopeAnalyzer {
   ///
   /// The scopes are mutated by the passes, so this method should be called only once per
   /// `FunctionDef` node; calling it again builds a new, unrelated tree of scopes.
-  /// The comprehension capture metadata of the whole tree is registered into {@code context}.
+  /// The comprehension scopes of the whole tree are registered into {@code context}.
   public static FunctionScope resolveTopLevel(Stmt.FunctionDef function, FunctionScopeContext context) {
     Objects.requireNonNull(function);
     Objects.requireNonNull(context);
@@ -206,7 +245,7 @@ public final class ScopeAnalyzer {
     resolveStatements(function.body().stmts(),               // pass 2
         new FunctionFrame(scope, null, false));
     computeCells(scope);                                     // pass 3
-    registerComprehensionCellNames(scope, context);
+    registerComprehensionScopes(scope, context);
     return scope;
   }
 
@@ -249,7 +288,7 @@ public final class ScopeAnalyzer {
   /// module — a lambda created inside a module-level comprehension is resolved with the target
   /// names of that comprehension visible at its point of creation — and selects the captured
   /// bindings that are stored in cells.
-  /// The comprehension capture metadata of the whole tree is registered into {@code context}.
+  /// The comprehension scopes of the whole tree are registered into {@code context}.
   public static void analyzeModule(Script script, FunctionScopeContext context) {
     Objects.requireNonNull(script);
     Objects.requireNonNull(context);
@@ -260,16 +299,16 @@ public final class ScopeAnalyzer {
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
     resolveStatements(stmts, new FunctionFrame(module, null, false));
     computeCells(module);
-    registerComprehensionCellNames(module, context);
+    registerComprehensionScopes(module, context);
     module.childByDef().forEach(context::registerScope);
   }
 
-  /// Registers the capture metadata of every comprehension of the scope tree into the
-  /// compilation context, the bytecode emitter reads it back by comprehension identity.
-  private static void registerComprehensionCellNames(FunctionScope scope, FunctionScopeContext context) {
-    scope.comprehensionCellNames.forEach(context::registerComprehensionCellNames);
+  /// Registers the analysis scopes of every comprehension of the scope tree into the
+  /// compilation context, the bytecode emitter reads them back by comprehension identity.
+  private static void registerComprehensionScopes(FunctionScope scope, FunctionScopeContext context) {
+    scope.comprehensionScopes.forEach(context::registerComprehensionScope);
     for (var child : scope.children) {
-      registerComprehensionCellNames(child, context);
+      registerComprehensionScopes(child, context);
     }
   }
 
@@ -827,12 +866,23 @@ public final class ScopeAnalyzer {
   ///
   /// A nested function created by the key, the element or a filter is linked to the block, so
   /// a read of a target from its body is registered as a capture backed by a cell.
+  ///
+  /// At the end, the [ComprehensionScope] of the comprehension is built from the names each
+  /// clause first introduces and from the captured target names, and associated with the
+  /// comprehension node in the scope of the function that runs it; it is registered into the
+  /// compilation context when the analysis of the whole tree is done.
   private static void resolveComprehension(Expr.Comprehension comprehension, Frame frame) {
     var blockFrame = new BlockFrame(frame, new HashSet<>(), comprehension);
+    var newlyVisibleNamesByClause = new ArrayList<Set<String>>();
     for (var clause : comprehension.clauses()) {
       resolveExpr(clause.iterable(), blockFrame);
       resolveTargetExprs(clause.target(), blockFrame);
-      collectComprehensionTargetNames(clause.target(), blockFrame.visibleNames());
+      var visibleNames = blockFrame.visibleNames();
+      var targetNames = new LinkedHashSet<String>();
+      collectComprehensionTargetNames(clause.target(), targetNames);
+      targetNames.removeAll(visibleNames);  // the names first introduced by this clause
+      newlyVisibleNamesByClause.add(targetNames);
+      visibleNames.addAll(targetNames);
       for (var filter : clause.filters()) {
         resolveExpr(filter, blockFrame);
       }
@@ -842,10 +892,20 @@ public final class ScopeAnalyzer {
       resolveExpr(comprehensionKey.get(), blockFrame);
     }
     resolveExpr(comprehension.element(), blockFrame);
+    // every capture of a target of this comprehension is registered while its resolution is
+    // in progress, so the cell names are complete once the element is resolved
+    var runner = enclosingFunction(blockFrame);
+    var cellNames = runner.comprehensionCellNames.get(comprehension);
+    if (cellNames == null) {
+      cellNames = new LinkedHashSet<>();
+    }
+    runner.comprehensionScopes.put(comprehension,
+        new ComprehensionScope(newlyVisibleNamesByClause, cellNames));
   }
 
-  /// The names bound by a comprehension target, used by the definite assignment pass, which
-  /// only needs to skip those names: their bindings are the comprehension slots, not locals.
+  /// The names bound by a comprehension target in target order; used to compute the names
+  /// each clause first introduces and by the definite assignment pass, which only needs to
+  /// skip those names: their bindings are the comprehension slots, not locals.
   private static void collectComprehensionTargetNames(Target target, Set<String> names) {
     switch (target) {
       case Target.NameTarget t -> names.add(t.id());
@@ -1015,7 +1075,7 @@ public final class ScopeAnalyzer {
   /// comprehension: the raw [com.github.forax.orvet.rt.PyCell] flows from the comprehension
   /// through the enclosing functions to the reading one, so each of them receives it as a
   /// capture and forwards it unchanged. The capture is also recorded on the comprehension,
-  /// keyed on the identity of its node, for the bytecode emitter.
+  /// keyed on the identity of its node, to build the cell names of its [ComprehensionScope].
   ///
   /// The synthetic function of a generator expression is compiled without this mechanism, so
   /// a capture that reaches a generator expression is still rejected.

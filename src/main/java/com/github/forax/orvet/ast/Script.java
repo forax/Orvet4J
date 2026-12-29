@@ -6,6 +6,7 @@ public final class Script {
   private final Block body;
   private final boolean hasNamedAssignment;  // if `false` avoid walrus analysis in module
   private final boolean hasLambda;           // if `false` avoid lambda analysis in module
+  private final boolean hasComprehension;    // if `true` the analysis of the module scope must run before `__main__` is generated
   private final boolean hasLambdaInComprehension;  // if `false` avoid full module analysis
   private final boolean hasGeneratorExpr;          // if `false` avoid genexp analysis in module
   private final boolean hasGeneratorExprInComprehension;  // if `false` avoid full module analysis
@@ -13,13 +14,14 @@ public final class Script {
   private final int firstYieldLine;          // position of the first yield, -1 if there is none
   private final int firstYieldColumn;
 
-  Script(Block body, boolean hasNamedAssignment, boolean hasLambda, boolean hasLambdaInComprehension,
-         boolean hasGeneratorExpr, boolean hasGeneratorExprInComprehension,
+  Script(Block body, boolean hasNamedAssignment, boolean hasLambda, boolean hasComprehension,
+         boolean hasLambdaInComprehension, boolean hasGeneratorExpr, boolean hasGeneratorExprInComprehension,
          boolean hasYield, int firstYieldLine, int firstYieldColumn) {
     requireNonNull(body);
     this.body = body;
     this.hasNamedAssignment = hasNamedAssignment;
     this.hasLambda = hasLambda;
+    this.hasComprehension = hasComprehension;
     this.hasLambdaInComprehension = hasLambdaInComprehension;
     this.hasGeneratorExpr = hasGeneratorExpr;
     this.hasGeneratorExprInComprehension = hasGeneratorExprInComprehension;
@@ -41,6 +43,11 @@ public final class Script {
   /// `true` if there is a lambda in the module
   public boolean hasLambda() {
     return hasLambda;
+  }
+
+  /// `true` if a comprehension appears in the module body, outside any function body.
+  public boolean hasComprehension() {
+    return hasComprehension;
   }
 
   /// `true` is there is a lambda in the comprehension in the module
@@ -80,6 +87,7 @@ public final class Script {
         "body=" + body +
         ", hasNamedAssignment=" + hasNamedAssignment +
         ", hasLambda=" + hasLambda +
+        ", hasComprehension=" + hasComprehension +
         ", hasLambdaInComprehension=" + hasLambdaInComprehension +
         ", hasGeneratorExpr=" + hasGeneratorExpr +
         ", hasGenexpInComprehension=" + hasGeneratorExprInComprehension +

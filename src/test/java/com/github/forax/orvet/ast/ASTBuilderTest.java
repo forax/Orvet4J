@@ -924,7 +924,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false, false, false, false, false, false, -1, -1);
+      return new Script(block(1, 1, stmts), false, false, false, false, false, false, false, -1, -1);
     }
 
     private static Expr.Name name(String id) {
@@ -1100,7 +1100,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false, false, false, false, false, false, -1, -1);
+          1, 1)), 1, 1), false, false, false, false, false, false, false, -1, -1);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \

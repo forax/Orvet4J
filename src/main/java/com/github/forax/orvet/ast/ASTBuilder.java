@@ -179,6 +179,7 @@ public final class ASTBuilder {
   private boolean namedAssignmentSeen;
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
+  private boolean comprehensionSeen;  // ouside any function body
   private boolean lambdaInComprehensionSeen;
   private boolean genexpSeen;
   private boolean genexpInComprehensionSeen;
@@ -233,7 +234,8 @@ public final class ASTBuilder {
     // the value saved before a function body was parsed; the position of the first yield,
     // written once and never reset, tracks a yield seen anywhere in the script
     return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen,
-        builder.lambdaInComprehensionSeen, builder.genexpSeen, builder.genexpInComprehensionSeen,
+        builder.comprehensionSeen, builder.lambdaInComprehensionSeen, builder.genexpSeen,
+        builder.genexpInComprehensionSeen,
         builder.firstYieldLine != -1, builder.firstYieldLine, builder.firstYieldColumn);
   }
 
@@ -681,6 +683,10 @@ public final class ASTBuilder {
 
   /// Builds a source-level comprehension node.
   private Expr comprehension(Expr.Comprehension.Kind kind, ParserRuleContext ctx, ParseTree element) {
+    // a comprehension evaluated by the module body needs the comprehension scope
+    if (!inFunction) {
+      comprehensionSeen = true;
+    }
     var clauses = all(one(ctx, For_if_clausesContext.class), For_if_clauseContext.class);
     // Collect every target up front to find if there is a walrus
     var iterationTargets = new HashMap<String, NameContext>();

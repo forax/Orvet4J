@@ -2,16 +2,14 @@ package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Stmt;
+import com.github.forax.orvet.engine.ScopeAnalyzer.ComprehensionScope;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 
-import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.Objects;
-import java.util.Set;
 
 /// Stores and retrieves the analysis scopes associated with function definitions, and the
-/// comprehension capture metadata produced by the scope analysis.
+/// comprehension scopes produced by the scope analysis.
 public interface FunctionScopeContext {
   void registerScope(Stmt.FunctionDef def, FunctionScope scope);
 
@@ -20,28 +18,17 @@ public interface FunctionScopeContext {
   /// Returns the scope for a function, resolving it if it is not registered yet.
   FunctionScope resolveScope(Stmt.FunctionDef def);
 
-  /// Registers the target names of {@code comprehension} whose bindings are captured by nested
-  /// functions; the emitter stores each captured target in one [com.github.forax.orvet.rt.PyCell]
-  /// per comprehension evaluation. The metadata is keyed on the identity of the comprehension
-  /// node, two structurally equal comprehensions are two distinct evaluations.
-  /// The scope analyzer is the only producer of this metadata.
-  default void registerComprehensionCellNames(Expr.Comprehension comprehension, Set<String> names) {
-    Objects.requireNonNull(comprehension);
-    Objects.requireNonNull(names);
-  }
+  /// Registers the analysis scope of a `comprehension`.
+  void registerComprehensionScope(Expr.Comprehension comprehension, ComprehensionScope scope);
 
-  /// The target names of {@code comprehension} captured by nested functions, empty if no target
-  /// is captured. The returned set is immutable.
-  default Set<String> comprehensionCellNames(Expr.Comprehension comprehension) {
-    Objects.requireNonNull(comprehension);
-    return Set.of();
-  }
+  /// Returns the analysis scope of a `comprehension`.
+  ComprehensionScope comprehensionScope(Expr.Comprehension comprehension);
 
   /// A function-scope store for a single-threaded compilation pass.
   /// Unlike [com.github.forax.orvet.rt.ModuleContext], it deliberately performs no synchronization.
   static FunctionScopeContext create() {
     var scopes = new IdentityHashMap<Stmt.FunctionDef, FunctionScope>();
-    var comprehensionCellNames = new IdentityHashMap<Expr.Comprehension, Set<String>>();
+    var comprehensionScopes = new IdentityHashMap<Expr.Comprehension, ComprehensionScope>();
     return new FunctionScopeContext() {
 
       @Override
@@ -73,21 +60,20 @@ public interface FunctionScopeContext {
       }
 
       @Override
-      public void registerComprehensionCellNames(Expr.Comprehension comprehension, Set<String> names) {
+      public void registerComprehensionScope(Expr.Comprehension comprehension, ComprehensionScope scope) {
         Objects.requireNonNull(comprehension);
-        Objects.requireNonNull(names);
-        comprehensionCellNames.merge(comprehension, Set.copyOf(names), (existing, registered) -> {
-          var merged = new LinkedHashSet<String>(existing);
-          merged.addAll(registered);
-          return Collections.unmodifiableSet(merged);
-        });
+        Objects.requireNonNull(scope);
+        comprehensionScopes.put(comprehension, scope);
       }
 
       @Override
-      public Set<String> comprehensionCellNames(Expr.Comprehension comprehension) {
+      public ComprehensionScope comprehensionScope(Expr.Comprehension comprehension) {
         Objects.requireNonNull(comprehension);
-        var names = comprehensionCellNames.get(comprehension);
-        return names == null ? Set.of() : names;
+        var scope = comprehensionScopes.get(comprehension);
+        if (scope == null) {
+          throw new IllegalStateException("this comprehension was not analyzed by the scope analyzer");
+        }
+        return scope;
       }
     };
   }

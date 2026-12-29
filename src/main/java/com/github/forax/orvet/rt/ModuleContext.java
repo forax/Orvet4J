@@ -6,11 +6,8 @@ import com.github.forax.orvet.engine.FunctionScopeContext;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
 
-import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /// Everything a module owns: global cells, builtins, the registered functions and their compiled bodies.
@@ -21,13 +18,13 @@ public final class ModuleContext
   private final IdentityHashMap<Stmt.FunctionDef, FunctionScope> scopes;
 
   // can only be get()/put() under a synchronized
-  private final IdentityHashMap<Expr.Comprehension, Set<String>> comprehensionCellNames;
+  private final IdentityHashMap<Expr.Comprehension, ScopeAnalyzer.ComprehensionScope> comprehensionScopes;
 
   private final ConcurrentHashMap<String, GlobalSupport.GlobalCell> globals;
 
   public ModuleContext() {
     scopes = new IdentityHashMap<>();
-    comprehensionCellNames = new IdentityHashMap<>();
+    comprehensionScopes = new IdentityHashMap<>();
     globals = new ConcurrentHashMap<>();
     super();
   }
@@ -84,22 +81,25 @@ public final class ModuleContext
     }
   }
 
-  /// The capture metadata is produced by the scope analysis and read by the bytecode emitter.
+  /// The comprehension scopes are produced by the scope analysis and read by the bytecode emitter.
   @Override
-  public void registerComprehensionCellNames(Expr.Comprehension comprehension, Set<String> names) {
+  public void registerComprehensionScope(Expr.Comprehension comprehension, ScopeAnalyzer.ComprehensionScope scope) {
     Objects.requireNonNull(comprehension);
-    Objects.requireNonNull(names);
-    synchronized (comprehensionCellNames) {
-      comprehensionCellNames.computeIfAbsent(comprehension, _ -> new LinkedHashSet<>()).addAll(names);
+    Objects.requireNonNull(scope);
+    synchronized (comprehensionScopes) {
+      comprehensionScopes.put(comprehension, scope);
     }
   }
 
   @Override
-  public Set<String> comprehensionCellNames(Expr.Comprehension comprehension) {
+  public ScopeAnalyzer.ComprehensionScope comprehensionScope(Expr.Comprehension comprehension) {
     Objects.requireNonNull(comprehension);
-    synchronized (comprehensionCellNames) {
-      var names = comprehensionCellNames.get(comprehension);
-      return names == null ? Set.of() : Collections.unmodifiableSet(names);
+    synchronized (comprehensionScopes) {
+      var scope = comprehensionScopes.get(comprehension);
+      if (scope == null) {
+        throw new IllegalStateException("this comprehension was not analyzed by the scope analyzer");
+      }
+      return scope;
     }
   }
 }

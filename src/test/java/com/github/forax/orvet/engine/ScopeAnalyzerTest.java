@@ -3097,21 +3097,27 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void analyzeModuleRegistersTheComprehensionCaptureMetadata() {
+    public void analyzeModuleRegistersTheComprehensionScope() {
       // `analyzeAll` reports the capture through the free variables, `analyzeModule`, the lazy
-      // entry point used by the engine, also registers the identity-keyed metadata for the
-      // bytecode emitter
+      // entry point used by the engine, also registers the identity-keyed comprehension scope
+      // for the bytecode emitter
       var script = ASTBuilder.createScript("functions = [lambda: x for x in range(10)]\n");
       var context = FunctionScopeContext.create();
       ScopeAnalyzer.analyzeModule(script, context);
       var comprehension = (Expr.Comprehension)
           ((Stmt.Assign) script.body().stmts().getFirst()).value();
-      assertEquals(Set.of("x"), context.comprehensionCellNames(comprehension));
+      var scope = context.comprehensionScope(comprehension);
+      assertEquals(List.of(Set.of("x")), scope.newlyVisibleNamesByClause());
+      assertEquals(Set.of("x"), scope.cellNames());
+      assertEquals(Set.of("x"), scope.targetNames());
 
       var other = ASTBuilder.createScript("functions = [lambda: x for x in range(10)]\n");
       var otherComprehension = (Expr.Comprehension)
           ((Stmt.Assign) other.body().stmts().getFirst()).value();
-      assertEquals(Set.of(), context.comprehensionCellNames(otherComprehension));
+      // the scope is keyed on the identity of the comprehension node, the comprehension of
+      // another script has no registered scope, so the lookup fails instead of reporting
+      // an empty scope
+      assertThrows(IllegalStateException.class, () -> context.comprehensionScope(otherComprehension));
     }
   }
 

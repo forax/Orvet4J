@@ -1158,24 +1158,31 @@ public final class BytecodeGenerator {
       }
       mv.visitVarInsn(ASTORE, accumulator);
 
-      // every target of every clause gets one JVM local for the whole comprehension
-      var cellNames = context.comprehensionCellNames(comprehension);
+      // every distinct target name of every clause gets one JVM local for the whole
+      // comprehension; the PyCell of a captured target is created here, once per comprehension
+      // evaluation, before any loop is emitted, so a closure created by an inner clause always
+      // observes the same cell and not a new one per iteration of an enclosing clause
+      var scope = context.comprehensionScope(comprehension);
       var frame = new ComprehensionFrame();
-      for (var clause : comprehension.clauses()) {
-        preallocateComprehensionTargets(clause.target(), frame, cellNames);
+      for (var name : scope.targetNames()) {
+        var slot = allocate();
+        var cellBacked = scope.cellNames().contains(name);
+        if (cellBacked) {
+          newPyCell(slot);
+        }
+        frame.allocated.put(name, new ComprehensionSlot(slot, cellBacked));
       }
       comprehensionFrames.push(frame);
       try {
-        comprehensionClause(comprehension, 0, accumulator, frame);
+        comprehensionClause(comprehension, 0, accumulator, frame, scope);
       } finally {
         comprehensionFrames.pop();
       }
       mv.visitVarInsn(ALOAD, accumulator);
     }
 
-    private void comprehensionClause(
-        Expr.Comprehension comprehension, int clauseIndex, int accumulator,
-        ComprehensionFrame frame) {
+    private void comprehensionClause(Expr.Comprehension comprehension, int clauseIndex, int accumulator,
+                                     ComprehensionFrame frame, ScopeAnalyzer.ComprehensionScope scope) {
       if (clauseIndex == comprehension.clauses().size()) {
         collectComprehensionElement(comprehension, accumulator);
         return;
@@ -1189,7 +1196,7 @@ public final class BytecodeGenerator {
       var iterator = allocate();
       mv.visitVarInsn(ASTORE, iterator);
 
-      var activated = activateComprehensionTargets(clause.target(), frame);
+      var activated = activateComprehensionTargets(scope.newlyVisibleNamesByClause().get(clauseIndex), frame);
       try {
         var top = new Label();
         var exhausted = new Label();
@@ -1204,36 +1211,17 @@ public final class BytecodeGenerator {
         for (var filter : clause.filters()) {
           branch(filter, next, false);
         }
-        comprehensionClause(comprehension, clauseIndex + 1, accumulator, frame);
+        comprehensionClause(comprehension, clauseIndex + 1, accumulator, frame, scope);
         mv.visitLabel(next);
         mv.visitJumpInsn(GOTO, top);
         mv.visitLabel(exhausted);
         mv.visitInsn(POP);
       } finally {
-        // only the names first activated by this clause are removed, a target repeated by a
-        // later clause stays visible after that clause is left
+        // only the names activated by this clause are removed, a target repeated by a later
+        // clause stays visible after that clause is left
         for (var name : activated) {
           frame.visible.remove(name);
         }
-      }
-    }
-
-    /// Allocates one JVM local per distinct target name, creating the PyCell of a captured
-    /// target; a `SubscriptTarget` introduces no comprehension-local name.
-    private void preallocateComprehensionTargets(Target target, ComprehensionFrame frame, Set<String> cellNames) {
-      switch (target) {
-        case Target.NameTarget t -> frame.allocated.computeIfAbsent(t.id(), name -> {
-          var slot = allocate();
-          var cellBacked = cellNames.contains(name);
-          if (cellBacked) {
-            newPyCell(slot);
-          }
-          return new ComprehensionSlot(slot, cellBacked);
-        });
-        case Target.SequenceTarget t ->
-            t.elements().forEach(element -> preallocateComprehensionTargets(element, frame, cellNames));
-        case Target.StarTarget t -> preallocateComprehensionTargets(t.target(), frame, cellNames);
-        case Target.SubscriptTarget _ -> { }
       }
     }
 
@@ -1245,31 +1233,19 @@ public final class BytecodeGenerator {
       mv.visitVarInsn(ASTORE, slot);
     }
 
-    /// Maps the names of a clause target from `allocated` into `visible` and returns the names
-    /// newly made visible, the ones this clause introduces; a name already visible is a target
-    /// repeated by a later clause, it reuses the binding of the earlier clause.
-    private List<String> activateComprehensionTargets(Target target, ComprehensionFrame frame) {
+    /// Maps the names the analysis reports as first introduced by a clause from `allocated`
+    /// into `visible` and returns them; the analysis guarantees that they are not visible yet.
+    private static List<String> activateComprehensionTargets(Set<String> newlyVisibleNames, ComprehensionFrame frame) {
       var activated = new ArrayList<String>();
-      activateComprehensionTarget(target, frame, activated);
-      return activated;
-    }
-
-    private void activateComprehensionTarget(Target target, ComprehensionFrame frame, List<String> activated) {
-      switch (target) {
-        case Target.NameTarget t -> {
-          var slot = frame.allocated.get(t.id());
-          if (slot == null) {
-            throw new AssertionError("comprehension target '" + t.id() + "' was not preallocated");
-          }
-          if (frame.visible.putIfAbsent(t.id(), slot) == null) {
-            activated.add(t.id());
-          }
+      for (var name : newlyVisibleNames) {
+        var slot = frame.allocated.get(name);
+        if (slot == null) {
+          throw new AssertionError("comprehension target '" + name + "' was not allocated");
         }
-        case Target.SequenceTarget t ->
-            t.elements().forEach(element -> activateComprehensionTarget(element, frame, activated));
-        case Target.StarTarget t -> activateComprehensionTarget(t.target(), frame, activated);
-        case Target.SubscriptTarget _ -> { }
+        frame.visible.put(name, slot);
+        activated.add(name);
       }
+      return activated;
     }
 
     private void collectComprehensionElement(Expr.Comprehension comprehension, int accumulator) {
