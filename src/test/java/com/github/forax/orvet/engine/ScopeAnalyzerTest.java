@@ -3026,6 +3026,29 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
+    public void aLambdaNestedInMultipleComprehensionsCapturesALocalOfTheFunction() {
+      // the lambda is created inside two comprehension blocks, so `enclosingFunction` has to
+      // navigate both of them to find the scope owning the lambda; `extra` is visible through
+      // neither block, so the lambda captures the local of `f`
+      var result = analyze("""
+          def f(xss):
+              extra = 42
+              return [[lambda: extra for y in row] for row in xss]
+          """);
+      assertEquals(Set.of("extra"), byName(result, "$lambda").freeVariables());
+    }
+
+    @Test
+    public void aLambdaNestedInMultipleComprehensionsCanNotCaptureAnOuterTarget() {
+      // `x` is the target of the outer comprehension: the read from the lambda walks outward
+      // through the two comprehension blocks, so it is rejected as a forbidden capture
+      assertRejected("""
+          def f(xss):
+              return [[lambda: x for y in row] for x in xss]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
     public void analyzeModuleRejectsAComprehensionCaptureAtModuleLevel() {
       // `analyzeAll` rejects the capture, `analyzeModule`, the lazy entry point used by the
       // engine, must reject it too

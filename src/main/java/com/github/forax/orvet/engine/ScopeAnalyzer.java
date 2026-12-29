@@ -39,39 +39,6 @@ public final class ScopeAnalyzer {
   }
 
   // ---------------------------------------------------------------------
-  // Scope: lexical chain used by the name resolution of pass 2
-  // ---------------------------------------------------------------------
-
-  /// The lexical chain walked to resolve a name: a [FunctionScope] is linked to its enclosing
-  /// function, except when the function is created inside a comprehension, where it is linked
-  /// to the [BlockScope] of that comprehension, itself linked to the scope in which the
-  /// comprehension appears.
-  ///
-  /// A [BlockScope] owns no locals, no cells and no free variables: it only records the target
-  /// names visible at each clause of a comprehension, so a nested function resolved in the
-  /// middle of a comprehension sees exactly the targets visible at its point of creation.
-  private sealed interface Scope permits FunctionScope, BlockScope { }
-
-  /// The scope of one comprehension appearing in the enclosing function; `visibleNames` grows
-  /// clause by clause during the resolution of pass 2, so a clause only sees the targets of
-  /// its own and of the earlier clauses.
-  private record BlockScope(Scope lexicalParent, Set<String> visibleNames) implements Scope { }
-
-  private static Scope lexicalParent(Scope scope) {
-    return switch (scope) {
-      case FunctionScope functionScope -> functionScope.lexicalParent();
-      case BlockScope(var lexicalParent, _) -> lexicalParent;
-    };
-  }
-
-  private static FunctionScope enclosingFunction(Scope scope) {
-    return switch (scope) {
-      case FunctionScope functionScope -> functionScope;
-      case BlockScope(var lexicalParent, _) -> enclosingFunction(lexicalParent);
-    };
-  }
-
-  // ---------------------------------------------------------------------
   // FunctionScope: result of passes 1-3 for one function
   // ---------------------------------------------------------------------
 
@@ -81,13 +48,12 @@ public final class ScopeAnalyzer {
   ///
   /// The module scope (only used by [#analyzeAll(Script)]) is a FunctionScope
   /// with a null function.
-  public static final class FunctionScope implements Scope {
+  public static final class FunctionScope {
     private final FunctionScope parent;       // null for a top-level function (and for the module scope)
     private final Stmt.FunctionDef function;  // null only for the module scope
     private final boolean hasNamedAssignment;
     private final boolean hasLambda;
     private final boolean hasGeneratorExpr;
-    private BlockScope enclosingBlock;        // set if the function is created inside a comprehension
     private final LinkedHashSet<String> locals ;
     private final LinkedHashSet<String> params;
     private final LinkedHashSet<String> frees;
@@ -126,10 +92,6 @@ public final class ScopeAnalyzer {
 
     public FunctionScope parent() {
       return parent;
-    }
-
-    Scope lexicalParent() {
-      return enclosingBlock != null ? enclosingBlock : parent;
     }
 
     private void addParam(Stmt.FunctionDef.Param param) {
@@ -221,7 +183,8 @@ public final class ScopeAnalyzer {
   public static FunctionScope resolveTopLevel(Stmt.FunctionDef function) {
     Objects.requireNonNull(function);
     var scope = collectFunction(function, /*parent=*/null);  // pass 1
-    resolveStatements(function.body().stmts(), scope);       // pass 2
+    resolveStatements(function.body().stmts(),               // pass 2
+        new FunctionFrame(scope, null));
     computeCells(scope);                                     // pass 3
     return scope;
   }
@@ -243,7 +206,7 @@ public final class ScopeAnalyzer {
         script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
-    resolveStatements(stmts, module);
+    resolveStatements(stmts, new FunctionFrame(module, null));
     computeCells(module);
     checkDefiniteAssignment(stmts, module);
 
@@ -273,7 +236,7 @@ public final class ScopeAnalyzer {
         script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
-    resolveStatements(stmts, module);
+    resolveStatements(stmts, new FunctionFrame(module, null));
     computeCells(module);
     module.childByDef().forEach(context::registerScope);
   }
@@ -695,105 +658,131 @@ public final class ScopeAnalyzer {
   // Pass 2: free-variable resolution (closure chain)
   // ---------------------------------------------------------------------
 
+  private sealed interface Frame permits FunctionFrame, BlockFrame { }
+
+  /// The frame of a function, `lexicalParent` is the frame in
+  /// which the function was created, so a function created inside a comprehension is chained to
+  /// the [BlockFrame] of that comprehension.
+  private record FunctionFrame(FunctionScope function, Frame lexicalParent) implements Frame { }
+
+  /// The frame of one comprehension appearing in the enclosing function; `visibleNames` grows
+  /// clause by clause during the resolution, so a clause only sees the targets of
+  /// its own and of the earlier clauses.
+  private record BlockFrame(Frame lexicalParent, Set<String> visibleNames) implements Frame { }
+
+  private static Frame lexicalParent(Frame frame) {
+    return switch (frame) {
+      case FunctionFrame f -> f.lexicalParent();
+      case BlockFrame b -> b.lexicalParent;
+    };
+  }
+
+  private static FunctionScope enclosingFunction(Frame frame) {
+    return switch (frame) {
+      case FunctionFrame f -> f.function;
+      case BlockFrame b -> enclosingFunction(b.lexicalParent);
+    };
+  }
+
   /// Pass 2 resolves the statements of one function or module body: a statement only appears
-  /// in a function or module body, so it is always resolved with a [FunctionScope].
-  private static void resolveStatements(List<Stmt> stmts, FunctionScope scope) {
+  /// in a function or module body, so it is always resolved with a [FunctionFrame].
+  private static void resolveStatements(List<Stmt> stmts, FunctionFrame frame) {
     for (var stmt : stmts) {
-      resolveStatement(stmt, scope);
+      resolveStatement(stmt, frame);
     }
   }
 
-  private static void resolveStatement(Stmt stmt, FunctionScope scope) {
+  private static void resolveStatement(Stmt stmt, FunctionFrame frame) {
     switch (stmt) {
-      case Stmt.ExprStmt(var expr, _, _) -> resolveExpr(expr, scope);
+      case Stmt.ExprStmt(var expr, _, _) -> resolveExpr(expr, frame);
       case Stmt.Collect(_, _, var key, var value, _, _) -> {
         if (key.isPresent()) {
-          resolveExpr(key.get(), scope);
+          resolveExpr(key.get(), frame);
         }
-        resolveExpr(value, scope);
+        resolveExpr(value, frame);
       }
       case Stmt.Assign(var targets, var value, _, _) -> {
         for (var target : targets) {
-          resolveTargetExprs(target, scope);
+          resolveTargetExprs(target, frame);
         }
-        resolveExpr(value, scope);
+        resolveExpr(value, frame);
       }
       case Stmt.AugAssign(var target, _, var value, _, _) -> {
-        resolveTargetExprs(target, scope);
-        resolveExpr(value, scope);
+        resolveTargetExprs(target, frame);
+        resolveExpr(value, frame);
       }
       case Stmt.Del(var targets, _, _) -> {
         for (var target : targets) {
-          resolveExpr(target.value(), scope);
-          resolveExpr(target.index(), scope);
+          resolveExpr(target.value(), frame);
+          resolveExpr(target.index(), frame);
         }
       }
-      case Stmt.Return(var value, _, _) -> resolveExpr(value, scope);
-      case Stmt.Yield(var value, _, _) -> resolveExpr(value, scope);
+      case Stmt.Return(var value, _, _) -> resolveExpr(value, frame);
+      case Stmt.Yield(var value, _, _) -> resolveExpr(value, frame);
       case Stmt.Break _, Stmt.Continue _ -> { }
       case Stmt.If(var test, var body, var orElse, _, _) -> {
-        resolveExpr(test, scope);
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveExpr(test, frame);
+        resolveStatements(body.stmts(), frame);
+        resolveStatements(orElse.stmts(), frame);
       }
       case Stmt.While(var test, var body, var orElse, _, _) -> {
-        resolveExpr(test, scope);
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveExpr(test, frame);
+        resolveStatements(body.stmts(), frame);
+        resolveStatements(orElse.stmts(), frame);
       }
       case Stmt.For(var target, var iter, var body, var orElse, _, _) -> {
-        resolveTargetExprs(target, scope);
-        resolveExpr(iter, scope);
-        resolveStatements(body.stmts(), scope);
-        resolveStatements(orElse.stmts(), scope);
+        resolveTargetExprs(target, frame);
+        resolveExpr(iter, frame);
+        resolveStatements(body.stmts(), frame);
+        resolveStatements(orElse.stmts(), frame);
       }
       case Stmt.FunctionDef def -> {
         for (var parameter : def.parameters()) {
           var defaultExpr = parameter.defaultExpr();
           if (defaultExpr.isPresent()) {
-            resolveExpr(defaultExpr.get(), scope);  // enclosing scope
+            resolveExpr(defaultExpr.get(), frame);  // enclosing scope
           }
         }
-        resolveStatements(def.body().stmts(), scope.inner(def));
+        resolveNested(def, frame);
       }
       case Stmt.Assert(var test, var message, _, _) -> {
-        resolveExpr(test, scope);
+        resolveExpr(test, frame);
         if (message.isPresent()) {
-          resolveExpr(message.get(), scope);
+          resolveExpr(message.get(), frame);
         }
       }
       case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
       case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
-      case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, scope);
+      case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, frame);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
         // the exception type names are compiler metadata, they resolve no variable
-        resolveStatements(body.stmts(), scope);
+        resolveStatements(body.stmts(), frame);
         for (var handler : handlers) {
-          resolveStatements(handler.body().stmts(), scope);
+          resolveStatements(handler.body().stmts(), frame);
         }
         if (orElse.isPresent()) {
-          resolveStatements(orElse.get().stmts(), scope);
+          resolveStatements(orElse.get().stmts(), frame);
         }
         if (finallyBody.isPresent()) {
-          resolveStatements(finallyBody.get().stmts(), scope);
+          resolveStatements(finallyBody.get().stmts(), frame);
         }
       }
     }
   }
 
-  private static void resolveTargetExprs(Target target, Scope scope) {
+  private static void resolveTargetExprs(Target target, Frame frame) {
     switch (target) {
       case Target.NameTarget _ -> { }
       case Target.SubscriptTarget(var value, var index, _, _) -> {
-        resolveExpr(value, scope);
-        resolveExpr(index, scope);
+        resolveExpr(value, frame);
+        resolveExpr(index, frame);
       }
       case Target.SequenceTarget(var elements, _, _) -> {
         for (var element : elements) {
-          resolveTargetExprs(element, scope);
+          resolveTargetExprs(element, frame);
         }
       }
-      case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, scope);
+      case Target.StarTarget(var inner, _, _) -> resolveTargetExprs(inner, frame);
     }
   }
   /// Resolves a comprehension: the iterable of a clause, its target and its filters are
@@ -803,21 +792,21 @@ public final class ScopeAnalyzer {
   ///
   /// A nested function created by the key, the element or a filter is linked to the block, so
   /// a read of a target from its body is detected as a forbidden capture.
-  private static void resolveComprehension(Expr.Comprehension comprehension, Scope scope) {
-    var block = new BlockScope(scope, new HashSet<>());
+  private static void resolveComprehension(Expr.Comprehension comprehension, Frame frame) {
+    var blockFrame = new BlockFrame(frame, new HashSet<>());
     for (var clause : comprehension.clauses()) {
-      resolveExpr(clause.iterable(), block);
-      resolveTargetExprs(clause.target(), block);
-      collectComprehensionTargetNames(clause.target(), block.visibleNames());
+      resolveExpr(clause.iterable(), blockFrame);
+      resolveTargetExprs(clause.target(), blockFrame);
+      collectComprehensionTargetNames(clause.target(), blockFrame.visibleNames());
       for (var filter : clause.filters()) {
-        resolveExpr(filter, block);
+        resolveExpr(filter, blockFrame);
       }
     }
     var comprehensionKey = comprehension.key();
     if (comprehensionKey.isPresent()) {
-      resolveExpr(comprehensionKey.get(), block);
+      resolveExpr(comprehensionKey.get(), blockFrame);
     }
-    resolveExpr(comprehension.element(), block);
+    resolveExpr(comprehension.element(), blockFrame);
   }
 
   /// The names bound by a comprehension target, used by the definite assignment pass, which
@@ -832,159 +821,157 @@ public final class ScopeAnalyzer {
   }
 
 
-  private static void resolveExpr(Expr expr, Scope scope) {
+  private static void resolveExpr(Expr expr, Frame frame) {
     switch (expr) {
-      case Expr.Name(var id, var line, var column) -> resolveReference(id, line, column, scope);
+      case Expr.Name(var id, var line, var column) -> resolveReference(id, line, column, frame);
       case Expr.Literal _, Expr.NoneLiteral _, Expr.EllipsisLiteral _ -> { }
       case Expr.BinOp(_, var l, var r, _, _) -> {
-        resolveExpr(l, scope);
-        resolveExpr(r, scope);
+        resolveExpr(l, frame);
+        resolveExpr(r, frame);
       }
-      case Expr.UnaryOp(_, var operand, _, _) -> resolveExpr(operand, scope);
-      case Expr.Not(var operand, _, _) -> resolveExpr(operand, scope);
+      case Expr.UnaryOp(_, var operand, _, _) -> resolveExpr(operand, frame);
+      case Expr.Not(var operand, _, _) -> resolveExpr(operand, frame);
       case Expr.And(var left, var right, _, _) -> {
-        resolveExpr(left, scope);
-        resolveExpr(right, scope);
+        resolveExpr(left, frame);
+        resolveExpr(right, frame);
       }
       case Expr.Or(var left, var right, _, _) -> {
-        resolveExpr(left, scope);
-        resolveExpr(right, scope);
+        resolveExpr(left, frame);
+        resolveExpr(right, frame);
       }
-      case Expr.NamedAssignment(_, var value, _, _) -> resolveExpr(value, scope);
-      case Expr.Yield(var value, _, _) -> resolveExpr(value, scope);
+      case Expr.NamedAssignment(_, var value, _, _) -> resolveExpr(value, frame);
+      case Expr.Yield(var value, _, _) -> resolveExpr(value, frame);
       case Expr.Lambda(var function, _, _) -> {
         // a default expression is evaluated when the function object is created, in the
         // environment enclosing the lambda
         for (var parameter : function.parameters()) {
           var defaultExpr = parameter.defaultExpr();
           if (defaultExpr.isPresent()) {
-            resolveExpr(defaultExpr.get(), scope);  // enclosing scope
+            resolveExpr(defaultExpr.get(), frame);  // enclosing scope
           }
         }
-        // the body is evaluated later: it inherits the lexical scope to detect a forbidden
+        // the body is evaluated later: it inherits the lexical frame to detect a forbidden
         // capture of a comprehension target, but resolves its names in the scope of the
         // lambda itself
-        resolveNested(function, scope);
+        resolveNested(function, frame);
       }
       case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
         // the outermost iterable is evaluated when the generator is created, in the enclosing
         // scope, so it may use the iteration variables of an enclosing comprehension
-        resolveExpr(iterable, scope);
-        // the body is evaluated lazily: it inherits the lexical scope to detect a forbidden
+        resolveExpr(iterable, frame);
+        // the body is evaluated lazily: it inherits the lexical frame to detect a forbidden
         // capture of a comprehension target, but resolves its names in the scope of the
         // synthetic function
-        resolveNested(function, scope);
+        resolveNested(function, frame);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
-        resolveExpr(first, scope);
+        resolveExpr(first, frame);
         for (var restItem : rest) {
-          resolveExpr(restItem, scope);
+          resolveExpr(restItem, frame);
         }
       }
       case Expr.Conditional(var test, var then, var orElse, _, _) -> {
-        resolveExpr(test, scope);
-        resolveExpr(then, scope);
-        resolveExpr(orElse, scope);
+        resolveExpr(test, frame);
+        resolveExpr(then, frame);
+        resolveExpr(orElse, frame);
       }
       case Expr.Call(var func, var args, _, _) -> {
-        resolveExpr(func, scope);
+        resolveExpr(func, frame);
         for (var arg : args.positional()) {
-          resolveExpr(arg, scope);
+          resolveExpr(arg, frame);
         }
         for (var arg : args.keywords()) {
-          resolveExpr(arg.value(), scope);
+          resolveExpr(arg.value(), frame);
         }
       }
       case Expr.MethodCall(var receiver, _, var args, _, _) -> {
-        resolveExpr(receiver, scope);
+        resolveExpr(receiver, frame);
         for (var arg : args.positional()) {
-          resolveExpr(arg, scope);
+          resolveExpr(arg, frame);
         }
         for (var arg : args.keywords()) {
-          resolveExpr(arg.value(), scope);
+          resolveExpr(arg.value(), frame);
         }
       }
-      case Expr.Attribute(var receiver, _, _, _) -> resolveExpr(receiver, scope);
+      case Expr.Attribute(var receiver, _, _, _) -> resolveExpr(receiver, frame);
       case Expr.Subscript(var value, var index, _, _) -> {
-        resolveExpr(value, scope);
-        resolveExpr(index, scope);
+        resolveExpr(value, frame);
+        resolveExpr(index, frame);
       }
       case Expr.Slice(var lower, var upper, var step, _, _) -> {
-        resolveExpr(lower, scope);
-        resolveExpr(upper, scope);
-        resolveExpr(step, scope);
+        resolveExpr(lower, frame);
+        resolveExpr(upper, frame);
+        resolveExpr(step, frame);
       }
       case Expr.ListDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope);
+          resolveExpr(element, frame);
         }
       }
       case Expr.TupleDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope);
+          resolveExpr(element, frame);
         }
       }
       case Expr.SetDisplay(var elements, _, _) -> {
         for (var element : elements) {
-          resolveExpr(element, scope);
+          resolveExpr(element, frame);
         }
       }
       case Expr.DictDisplay(var entries, _, _) -> {
         for (var entry : entries) {
-          resolveExpr(entry.key(), scope);
-          resolveExpr(entry.value(), scope);
+          resolveExpr(entry.key(), frame);
+          resolveExpr(entry.value(), frame);
         }
       }
-      case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, scope);
-      case Expr.Comprehension c -> resolveComprehension(c, scope);
+      case Expr.JoinedString(var parts, _, _) -> resolveFStringParts(parts, frame);
+      case Expr.Comprehension c -> resolveComprehension(c, frame);
     }
   }
 
-  private static void resolveFStringParts(List<Expr.FStringPart> parts, Scope scope) {
+  private static void resolveFStringParts(List<Expr.FStringPart> parts, Frame frame) {
     for (var part : parts) {
       if (part instanceof Expr.FStringPart.Field(var expression, _, _, var formatSpec, _, _, _)) {
-        resolveExpr(expression, scope);
-        resolveFStringParts(formatSpec, scope);
+        resolveExpr(expression, frame);
+        resolveFStringParts(formatSpec, frame);
       }
     }
   }
 
   /// Resolves the body of a function (`def` statement, lambda or the synthetic function of a
-  /// generator expression) created in `scope`: when `scope` is a [BlockScope], the function is
-  /// created inside a comprehension and is linked to its block, so a read of one of the targets
-  /// of the comprehension from the body of the function is detected as a forbidden capture.
-  private static void resolveNested(Stmt.FunctionDef def, Scope scope) {
-    var child = enclosingFunction(scope).inner(def);
-    if (scope instanceof BlockScope block) {
-      child.enclosingBlock = block;  // must be set before resolving the body
-    }
-    resolveStatements(def.body().stmts(), child);
+  /// generator expression) created in `frame`: when `frame` is a [BlockFrame], the function is
+  /// created inside a comprehension and its [FunctionFrame] is chained to the block, so a read
+  /// of one of the targets of the comprehension from the body of the function is detected as a
+  /// forbidden capture.
+  private static void resolveNested(Stmt.FunctionDef def, Frame frame) {
+    var child = enclosingFunction(frame).inner(def);
+    resolveStatements(def.body().stmts(), new FunctionFrame(child, frame));
   }
 
-  /// Resolves one read of `id` from `scope`: the lexical chain is walked outward, so the
+  /// Resolves one read of `id` from `frame`: the lexical chain is walked outward, so the
   /// targets of the enclosing comprehensions shadow the locals and the globals of the
   /// enclosing functions, and are never recorded as free variables.
   ///
   /// A target read by the function that runs the comprehension resolves to the comprehension
   /// slot itself; a target read by a nested function is rejected, unless a local of an
   /// intervening function shadows it first.
-  private static void resolveReference(String id, int line, int column, Scope scope) {
+  private static void resolveReference(String id, int line, int column, Frame frame) {
     var crossesFunction = false;
-    for (var current = scope; current != null; current = lexicalParent(current)) {
-      if (current instanceof BlockScope block && block.visibleNames().contains(id)) {
+    for (var current = frame; current != null; current = lexicalParent(current)) {
+      if (current instanceof BlockFrame block && block.visibleNames().contains(id)) {
         if (crossesFunction) {
           throw new SemanticErrorException("cannot capture comprehension variable '" + id + "'", line, column);
         }
         return;  // read by the function that runs the comprehension, it is not a capture
       }
-      if (current instanceof FunctionScope function) {
-        if (function.locals.contains(id)) {
+      if (current instanceof FunctionFrame functionFrame) {
+        if (functionFrame.function().locals.contains(id)) {
           break;  // a local of an intervening function shadows the targets of the outer comprehensions
         }
         crossesFunction = true;
       }
     }
-    resolveName(id, line, column, enclosingFunction(scope));
+    resolveName(id, line, column, enclosingFunction(frame));
   }
 
   private static void resolveName(String name, int line, int column, FunctionScope scope) {
