@@ -2589,6 +2589,29 @@ public final class ScopeAnalyzerTest {
               return v
           """);
     }
+
+    @Test
+    public void aReadOfATargetBeforeItsClauseIsVisibleResolvesOutward() {
+      // the filter of the first clause reads `y` before the target `y` of the second clause
+      // is visible, so the read resolves to the local `y` of `f` instead of an error
+      assertAccepts("""
+          def f():
+              y = 0
+              return [x for x in [0] if y for y in [2]]
+          """);
+    }
+
+    @Test
+    public void aLambdaInAFilterReadingALaterTargetCapturesTheLocal() {
+      // same resolution as above, but through a lambda: `y` is a free variable of the lambda,
+      // it captures the local `y` of `f`, the target of the second clause is not visible yet
+      var result = analyze("""
+          def f():
+              y = 0
+              return [x for x in [0] if (lambda: y)() for y in [2]]
+          """);
+      assertEquals(Set.of("y"), byName(result, "$lambda").freeVariables());
+    }
   }
 
   // =====================================================================
@@ -2990,6 +3013,28 @@ public final class ScopeAnalyzerTest {
               v = [x for x in xs if (lambda: last)() and (last := x)]
               return v
           """, "variable 'last' is captured by '$lambda' but may be unassigned at the point of definition");
+    }
+
+    @Test
+    public void nestedComprehensionsReusingTheSameTargetNameRejectTheCapture() {
+      // both comprehensions bind `x` in `f`, the inner one shadows the outer one, so the
+      // lambda created in the inner comprehension can not capture it
+      assertRejected("""
+          def f():
+              return [[lambda: x for x in [1]] for x in [0]]
+          """, "cannot capture comprehension variable 'x'");
+    }
+
+    @Test
+    public void analyzeModuleRejectsAComprehensionCaptureAtModuleLevel() {
+      // `analyzeAll` rejects the capture, `analyzeModule`, the lazy entry point used by the
+      // engine, must reject it too
+      var script = ASTBuilder.createScript("functions = [lambda: x for x in range(10)]\n");
+      var context = FunctionScopeContext.create();
+      var ex = assertThrows(SemanticErrorException.class,
+          () -> ScopeAnalyzer.analyzeModule(script, context));
+      assertTrue(ex.getMessage().contains("cannot capture comprehension variable 'x'"),
+          () -> "expected a capture error but was: " + ex.getMessage());
     }
   }
 
