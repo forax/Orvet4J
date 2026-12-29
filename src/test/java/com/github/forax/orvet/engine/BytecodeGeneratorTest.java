@@ -1973,7 +1973,7 @@ public final class BytecodeGeneratorTest {
           """);
       var f = (PyFunction) module.getGlobal("f");
 
-      var result = new AtomicReference<Object>();
+      var result = new AtomicReference<>();
       var failure = new AtomicReference<Throwable>();
       var thread = Thread.ofVirtual().start(() -> {
         try {

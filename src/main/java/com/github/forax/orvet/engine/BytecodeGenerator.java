@@ -27,7 +27,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -369,8 +368,8 @@ public final class BytecodeGenerator {
     private final Set<String> globals;
     private final Set<String> cellNames;
     private final HashMap<String, Integer> slots;
-    /// Comprehension locals shadow function locals but never enter FunctionScope.locals.
-    private final ArrayDeque<Map<String, Integer>> comprehensionSlots;
+    /// The frames of the comprehensions being generated
+    private final ArrayDeque<ComprehensionFrame> comprehensionFrames;
     private int nextSlot;
     private int selfSlot = -1;
     private Label breakTarget;
@@ -396,10 +395,23 @@ public final class BytecodeGenerator {
       this.globals = globals;
       this.cellNames = cellNames;
       this.slots = new HashMap<>();
-      this.comprehensionSlots = new ArrayDeque<>();
+      this.comprehensionFrames = new ArrayDeque<>();
       this.finalizers = new ArrayList<>();
       this.openFinallyStmts = new ArrayList<>();
       super();
+    }
+
+    /// One JVM local of a comprehension target: either the value itself or, when the binding
+    /// is captured by a nested function, a `PyCell` holding the value.
+    private record ComprehensionSlot(int slot, boolean cellBacked) { }
+
+    /// The state of one comprehension being generated. `allocated` holds every target of every
+    /// clause, `visible` only the targets of the clauses lexically active at the point of
+    /// generation: a preallocated slot must not shadow an enclosing name before the clause
+    /// that installs its target is entered, so the lookups only search `visible`.
+    private static final class ComprehensionFrame {
+      final HashMap<String, ComprehensionSlot> allocated = new HashMap<>();
+      final HashMap<String, ComprehensionSlot> visible = new HashMap<>();
     }
 
     /// A try/finally being generated: its protected range, its catch-all handler and the
@@ -444,7 +456,10 @@ public final class BytecodeGenerator {
     private void loadName(String name) {
       var comprehensionSlot = comprehensionSlot(name);
       if (comprehensionSlot != null) {
-        mv.visitVarInsn(ALOAD, comprehensionSlot);
+        mv.visitVarInsn(ALOAD, comprehensionSlot.slot());
+        if (comprehensionSlot.cellBacked()) {
+          loadPyCellContent();
+        }
         return;
       }
       var slot = slots.get(name);
@@ -463,14 +478,24 @@ public final class BytecodeGenerator {
     /// If `name` is represented by a PyCell replaces by the cell value.
     private void mayLoadCellContent(String name) {
       if (cellNames.contains(name)) {
-        mv.visitTypeInsn(CHECKCAST, PY_CELL);
-        mv.visitMethodInsn(INVOKEVIRTUAL, PY_CELL, "get", "()" + O, false);
+        loadPyCellContent();
       }
+    }
+
+    /// Replaces the PyCell on top of the stack by its value.
+    private void loadPyCellContent() {
+      mv.visitTypeInsn(CHECKCAST, PY_CELL);
+      mv.visitMethodInsn(INVOKEVIRTUAL, PY_CELL, "get", "()" + O, false);
     }
 
     /// Loads the binding representation of a name captured by a nested function,
     /// It can be the direct value or a `PyCell`.
     private void loadCapture(String name) {
+      var comprehensionSlot = comprehensionSlot(name);
+      if (comprehensionSlot != null) {
+        mv.visitVarInsn(ALOAD, comprehensionSlot.slot());
+        return;
+      }
       var slot = slots.get(name);
       if (slot != null) {
         mv.visitVarInsn(ALOAD, slot);
@@ -506,7 +531,14 @@ public final class BytecodeGenerator {
     private void storeName(String name) {
       var comprehensionSlot = comprehensionSlot(name);
       if (comprehensionSlot != null) {
-        mv.visitVarInsn(ASTORE, comprehensionSlot);
+        if (comprehensionSlot.cellBacked()) {
+          // the value stays on the stack
+          mv.visitVarInsn(ALOAD, comprehensionSlot.slot());
+          mv.visitInsn(SWAP);
+          mv.visitMethodInsn(INVOKEVIRTUAL, PY_CELL, "set", "(" + O + ")V", false);
+          return;
+        }
+        mv.visitVarInsn(ASTORE, comprehensionSlot.slot());
         return;
       }
       storeEnclosingName(name);
@@ -537,9 +569,10 @@ public final class BytecodeGenerator {
       return function == null ? "<module>" : function.name();
     }
 
-    private Integer comprehensionSlot(String name) {
-      for (var scope : comprehensionSlots) {
-        var slot = scope.get(name);
+    /// The representation of `name` in the visible comprehension frames.
+    private ComprehensionSlot comprehensionSlot(String name) {
+      for (var frame : comprehensionFrames) {
+        var slot = frame.visible.get(name);
         if (slot != null) {
           return slot;
         }
@@ -1125,58 +1158,116 @@ public final class BytecodeGenerator {
       }
       mv.visitVarInsn(ASTORE, accumulator);
 
-      var locals = new HashMap<String, Integer>();
-      comprehensionSlots.push(locals);
+      // every target of every clause gets one JVM local for the whole comprehension
+      var cellNames = context.comprehensionCellNames(comprehension);
+      var frame = new ComprehensionFrame();
+      for (var clause : comprehension.clauses()) {
+        preallocateComprehensionTargets(clause.target(), frame, cellNames);
+      }
+      comprehensionFrames.push(frame);
       try {
-        comprehensionClause(comprehension, 0, accumulator, locals);
+        comprehensionClause(comprehension, 0, accumulator, frame);
       } finally {
-        comprehensionSlots.pop();
+        comprehensionFrames.pop();
       }
       mv.visitVarInsn(ALOAD, accumulator);
     }
 
     private void comprehensionClause(
         Expr.Comprehension comprehension, int clauseIndex, int accumulator,
-        Map<String, Integer> locals) {
+        ComprehensionFrame frame) {
       if (clauseIndex == comprehension.clauses().size()) {
         collectComprehensionElement(comprehension, accumulator);
         return;
       }
 
       var clause = comprehension.clauses().get(clauseIndex);
-      // The iterable is emitted before this clause's target names are installed. For later
-      // clauses, mappings from earlier clauses are already active.
+      // The iterable is emitted before this clause's target names are activated. For later
+      // clauses, the targets of the earlier clauses are already visible.
       expr(clause.iterable());
       intrinsic(ITERATION, "$iterator$", UNARY);
       var iterator = allocate();
       mv.visitVarInsn(ASTORE, iterator);
 
-      declareComprehensionTarget(clause.target(), locals);
-      var top = new Label();
-      var exhausted = new Label();
-      var next = new Label();
-      mv.visitLabel(top);
-      mv.visitVarInsn(ALOAD, iterator);
-      intrinsic(ITERATION, "$next$", UNARY);
-      mv.visitInsn(DUP);
-      mv.visitJumpInsn(IFNULL, exhausted);
-      storeTarget(clause.target());
+      var activated = activateComprehensionTargets(clause.target(), frame);
+      try {
+        var top = new Label();
+        var exhausted = new Label();
+        var next = new Label();
+        mv.visitLabel(top);
+        mv.visitVarInsn(ALOAD, iterator);
+        intrinsic(ITERATION, "$next$", UNARY);
+        mv.visitInsn(DUP);
+        mv.visitJumpInsn(IFNULL, exhausted);
+        storeTarget(clause.target());
 
-      for (var filter : clause.filters()) {
-        branch(filter, next, false);
+        for (var filter : clause.filters()) {
+          branch(filter, next, false);
+        }
+        comprehensionClause(comprehension, clauseIndex + 1, accumulator, frame);
+        mv.visitLabel(next);
+        mv.visitJumpInsn(GOTO, top);
+        mv.visitLabel(exhausted);
+        mv.visitInsn(POP);
+      } finally {
+        // only the names first activated by this clause are removed, a target repeated by a
+        // later clause stays visible after that clause is left
+        for (var name : activated) {
+          frame.visible.remove(name);
+        }
       }
-      comprehensionClause(comprehension, clauseIndex + 1, accumulator, locals);
-      mv.visitLabel(next);
-      mv.visitJumpInsn(GOTO, top);
-      mv.visitLabel(exhausted);
-      mv.visitInsn(POP);
     }
 
-    private void declareComprehensionTarget(Target target, Map<String, Integer> locals) {
+    /// Allocates one JVM local per distinct target name, creating the PyCell of a captured
+    /// target; a `SubscriptTarget` introduces no comprehension-local name.
+    private void preallocateComprehensionTargets(Target target, ComprehensionFrame frame, Set<String> cellNames) {
       switch (target) {
-        case Target.NameTarget t -> locals.put(t.id(), allocate());
-        case Target.SequenceTarget t -> t.elements().forEach(element -> declareComprehensionTarget(element, locals));
-        case Target.StarTarget t -> declareComprehensionTarget(t.target(), locals);
+        case Target.NameTarget t -> frame.allocated.computeIfAbsent(t.id(), name -> {
+          var slot = allocate();
+          var cellBacked = cellNames.contains(name);
+          if (cellBacked) {
+            newPyCell(slot);
+          }
+          return new ComprehensionSlot(slot, cellBacked);
+        });
+        case Target.SequenceTarget t ->
+            t.elements().forEach(element -> preallocateComprehensionTargets(element, frame, cellNames));
+        case Target.StarTarget t -> preallocateComprehensionTargets(t.target(), frame, cellNames);
+        case Target.SubscriptTarget _ -> { }
+      }
+    }
+
+    /// Creates an empty PyCell and stores it into the JVM local {@code slot}.
+    private void newPyCell(int slot) {
+      mv.visitTypeInsn(NEW, PY_CELL);
+      mv.visitInsn(DUP);
+      mv.visitMethodInsn(INVOKESPECIAL, PY_CELL, "<init>", "()V", false);
+      mv.visitVarInsn(ASTORE, slot);
+    }
+
+    /// Maps the names of a clause target from `allocated` into `visible` and returns the names
+    /// newly made visible, the ones this clause introduces; a name already visible is a target
+    /// repeated by a later clause, it reuses the binding of the earlier clause.
+    private List<String> activateComprehensionTargets(Target target, ComprehensionFrame frame) {
+      var activated = new ArrayList<String>();
+      activateComprehensionTarget(target, frame, activated);
+      return activated;
+    }
+
+    private void activateComprehensionTarget(Target target, ComprehensionFrame frame, List<String> activated) {
+      switch (target) {
+        case Target.NameTarget t -> {
+          var slot = frame.allocated.get(t.id());
+          if (slot == null) {
+            throw new AssertionError("comprehension target '" + t.id() + "' was not preallocated");
+          }
+          if (frame.visible.putIfAbsent(t.id(), slot) == null) {
+            activated.add(t.id());
+          }
+        }
+        case Target.SequenceTarget t ->
+            t.elements().forEach(element -> activateComprehensionTarget(element, frame, activated));
+        case Target.StarTarget t -> activateComprehensionTarget(t.target(), frame, activated);
         case Target.SubscriptTarget _ -> { }
       }
     }
@@ -1238,12 +1329,11 @@ public final class BytecodeGenerator {
     }
 
     /// Captured values are pushed in `freeVariables` order, the order `insertArguments` binds them.
-    /// A function defined at module level captures nothing: its free names are globals.
+    /// A function defined at module level captures nothing from the module globals, but a
+    /// lambda created inside a module-level comprehension captures the cells of the targets.
     private void functionValue(Stmt.FunctionDef def) {
       // capture values
-      var captures = function == null
-          ? List.<String>of()
-          : captureNames(def, context.scopeOf(def).analysis());
+      var captures = captureNames(def, context.resolveScope(def).analysis());
       for (var capture : captures) {
         loadCapture(capture);
       }

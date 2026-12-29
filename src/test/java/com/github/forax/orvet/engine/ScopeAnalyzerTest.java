@@ -1,6 +1,7 @@
 package com.github.forax.orvet.engine;
 
 import com.github.forax.orvet.ast.ASTBuilder;
+import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Stmt;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -2114,7 +2115,7 @@ public final class ScopeAnalyzerTest {
     private ScopeAnalyzer.FunctionScope resolve(String source) {
       var script = ASTBuilder.createScript(source);
       var def = (Stmt.FunctionDef) script.body().stmts().getFirst();
-      return ScopeAnalyzer.resolveTopLevel(def);
+      return ScopeAnalyzer.resolveTopLevel(def, FunctionScopeContext.create());
     }
 
     @Test
@@ -2175,7 +2176,7 @@ public final class ScopeAnalyzerTest {
                   counter = 1
           """);
       var outer = (Stmt.FunctionDef) script.body().stmts().getFirst();
-      var outerScope = ScopeAnalyzer.resolveTopLevel(outer);
+      var outerScope = ScopeAnalyzer.resolveTopLevel(outer, FunctionScopeContext.create());
       assertFalse(outerScope.globals().contains("counter"));
       var innerScope = outerScope.children().getFirst();
       assertTrue(innerScope.globals().contains("counter"));
@@ -2361,7 +2362,7 @@ public final class ScopeAnalyzerTest {
           """);
       var def = (Stmt.FunctionDef) script.body().stmts().getFirst();
       assertFalse(def.hasGlobalDeclaration());
-      var scope = ScopeAnalyzer.resolveTopLevel(def);
+      var scope = ScopeAnalyzer.resolveTopLevel(def, FunctionScopeContext.create());
       assertTrue(scope.globals().isEmpty());
       assertTrue(scope.analysis().locals().contains("value"));
     }
@@ -2840,37 +2841,57 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void capturingAnIterationVariableIsRejected() {
-      assertRejected("""
+    public void capturingAnIterationVariableRegistersACellBackedCapture() {
+      // the binding of the iteration variable is captured through a PyCell, which is neither
+      // a local nor a cell owned by the enclosing function
+      var result = analyze("""
           def f(xs):
               return [lambda: x for x in xs]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      var lambdaAnalysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), lambdaAnalysis.freeVariables());
+      assertEquals(Set.of("x"), lambdaAnalysis.cellFrees());
+      assertFalse(byName(result, "f").locals().contains("x"));
+      assertFalse(byName(result, "f").cells().contains("x"));
     }
 
     @Test
-    public void capturingAnIterationVariableThroughANestedLambdaIsRejected() {
-      assertRejected("""
+    public void capturingAnIterationVariableThroughANestedLambdaForwardsTheCell() {
+      // the outer lambda forwards the raw cell of the comprehension target to the inner one
+      var result = analyze("""
           def f(xs):
               return [lambda: lambda: x for x in xs]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      var capturing = result.values().stream()
+          .filter(analysis -> analysis.freeVariables().contains("x"))
+          .toList();
+      assertEquals(2, capturing.size());
+      assertTrue(capturing.stream().allMatch(analysis -> analysis.cellFrees().contains("x")));
     }
 
     @Test
-    public void anIterationVariableInADefaultOfANestedLambdaIsRejected() {
+    public void anIterationVariableInADefaultOfANestedLambdaIsCapturedByTheOuterLambda() {
       // the default of the inner lambda is evaluated in the environment of the outer lambda,
-      // which would need to capture the iteration variable
-      assertRejected("""
+      // which captures the iteration variable; the inner lambda reads its own parameter
+      var result = analyze("""
           def f(xs):
               return [lambda: lambda x=x: x for x in xs]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      var outer = byParams(result);
+      var inner = byParams(result, "x");
+      assertEquals(Set.of("x"), outer.freeVariables());
+      assertEquals(Set.of("x"), outer.cellFrees());
+      assertTrue(inner.freeVariables().isEmpty());
     }
 
     @Test
-    public void capturingFromTheIterableOrTheFilterOfTheSameComprehensionIsRejected() {
-      assertRejected("""
+    public void aFilterCanCaptureTheIterationVariable() {
+      var result = analyze("""
           def f(xs):
               return [x for x in xs if (lambda: x)()]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
@@ -2930,13 +2951,33 @@ public final class ScopeAnalyzerTest {
 
     @Test
     public void theComprehensionBindingTakesPrecedenceOverALocalOfTheOwner() {
-      // the iteration variable shadows the local `x`, so the lambda can not capture the local either
-      assertRejected("""
+      // the iteration variable shadows the local `x`, so the lambda captures the iteration
+      // variable through a cell, not the local of the owner
+      var result = analyze("""
           def f(xs):
               x = 100
               x = 200
               return [lambda: x for x in xs]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      var lambdaAnalysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), lambdaAnalysis.freeVariables());
+      assertEquals(Set.of("x"), lambdaAnalysis.cellFrees());
+      assertTrue(byName(result, "f").locals().contains("x"));
+    }
+
+    @Test
+    public void capturingATargetDoesNotRequireASameNamedLocalOfTheOwnerToBeAssigned() {
+      // the lambda captures the iteration variable, not the local `x` assigned after the
+      // comprehension, so the capture-at-definition check does not see the local
+      var result = analyze("""
+          def f(xs):
+              fs = [lambda: x for x in xs]
+              x = 100
+              return fs
+          """);
+      var lambdaAnalysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), lambdaAnalysis.freeVariables());
+      assertTrue(byName(result, "f").locals().contains("x"));
     }
 
     @Test
@@ -2950,13 +2991,15 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void comprehensionInsideALambdaBodyCanNotReadTheOuterIterationVariables() {
-      // the iterable of the inner comprehension is evaluated when the lambda is called, it would
-      // need to capture the iteration variable `xs` of the comprehension creating the lambda
-      assertRejected("""
+    public void comprehensionInsideALambdaBodyReadsTheCapturedIterationVariable() {
+      // the iterable of the inner comprehension is evaluated when the lambda is called, it
+      // reads the cell of the iteration variable `xs` captured at the creation of the lambda
+      var result = analyze("""
           def f(xss):
               return [lambda: [y for y in xs] for xs in xss]
-          """, "cannot capture comprehension variable 'xs'");
+          """);
+      assertEquals(Set.of("xs"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("xs"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
@@ -2970,10 +3013,11 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aModuleLevelLambdaInsideAComprehensionCanNotCaptureTheIterationVariable() {
-      assertRejected("""
-          functions = [lambda: x for x in range(10)]
-          """, "cannot capture comprehension variable 'x'");
+    public void aModuleLevelLambdaInsideAComprehensionCapturesTheIterationVariable() {
+      var result = analyze("functions = [lambda: x for x in range(10)]\n");
+      var lambdaAnalysis = byName(result, "$lambda");
+      assertEquals(Set.of("x"), lambdaAnalysis.freeVariables());
+      assertEquals(Set.of("x"), lambdaAnalysis.cellFrees());
     }
 
     @Test
@@ -3016,13 +3060,15 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void nestedComprehensionsReusingTheSameTargetNameRejectTheCapture() {
-      // both comprehensions bind `x` in `f`, the inner one shadows the outer one, so the
-      // lambda created in the inner comprehension can not capture it
-      assertRejected("""
+    public void nestedComprehensionsReusingTheSameTargetNameCaptureTheInnerBinding() {
+      // both comprehensions bind `x`, the lambda created in the inner comprehension captures
+      // the binding of the inner one, the innermost visible target
+      var result = analyze("""
           def f():
               return [[lambda: x for x in [1]] for x in [0]]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
@@ -3039,25 +3085,33 @@ public final class ScopeAnalyzerTest {
     }
 
     @Test
-    public void aLambdaNestedInMultipleComprehensionsCanNotCaptureAnOuterTarget() {
+    public void aLambdaNestedInMultipleComprehensionsCapturesAnOuterTarget() {
       // `x` is the target of the outer comprehension: the read from the lambda walks outward
-      // through the two comprehension blocks, so it is rejected as a forbidden capture
-      assertRejected("""
+      // through the two comprehension blocks and captures the target of the outer one
+      var result = analyze("""
           def f(xss):
               return [[lambda: x for y in row] for x in xss]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
     }
 
     @Test
-    public void analyzeModuleRejectsAComprehensionCaptureAtModuleLevel() {
-      // `analyzeAll` rejects the capture, `analyzeModule`, the lazy entry point used by the
-      // engine, must reject it too
+    public void analyzeModuleRegistersTheComprehensionCaptureMetadata() {
+      // `analyzeAll` reports the capture through the free variables, `analyzeModule`, the lazy
+      // entry point used by the engine, also registers the identity-keyed metadata for the
+      // bytecode emitter
       var script = ASTBuilder.createScript("functions = [lambda: x for x in range(10)]\n");
       var context = FunctionScopeContext.create();
-      var ex = assertThrows(SemanticErrorException.class,
-          () -> ScopeAnalyzer.analyzeModule(script, context));
-      assertTrue(ex.getMessage().contains("cannot capture comprehension variable 'x'"),
-          () -> "expected a capture error but was: " + ex.getMessage());
+      ScopeAnalyzer.analyzeModule(script, context);
+      var comprehension = (Expr.Comprehension)
+          ((Stmt.Assign) script.body().stmts().getFirst()).value();
+      assertEquals(Set.of("x"), context.comprehensionCellNames(comprehension));
+
+      var other = ASTBuilder.createScript("functions = [lambda: x for x in range(10)]\n");
+      var otherComprehension = (Expr.Comprehension)
+          ((Stmt.Assign) other.body().stmts().getFirst()).value();
+      assertEquals(Set.of(), context.comprehensionCellNames(otherComprehension));
     }
   }
 

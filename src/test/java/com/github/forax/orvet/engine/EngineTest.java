@@ -205,22 +205,23 @@ public final class EngineTest {
   }
 
   @Test
-  public void capturingAComprehensionVariableAtModuleLevelIsRejected() {
-    assertThrows(SemanticErrorException.class,
-        () -> Engine.run(new ModuleContext(), """
-            functions = [lambda: x for x in [10, 20, 30]]
-            """));
+  public void capturingAComprehensionVariableAtModuleLevel() {
+    // every closure reads the same cell, which holds the last value of the target
+    Engine.run(new ModuleContext(), """
+        functions = [lambda: x for x in [10, 20, 30]]
+        assert [f() for f in functions] == [30, 30, 30]
+        """);
   }
 
   @Test
-  public void capturingAComprehensionVariableInsideAFunctionIsRejected() {
-    assertThrows(SemanticErrorException.class,
-        () -> Engine.run(new ModuleContext(), """
-            def make(xs):
-                return [lambda: x for x in xs]
+  public void capturingAComprehensionVariableInsideAFunction() {
+    Engine.run(new ModuleContext(), """
+        def make(xs):
+            return [lambda: x for x in xs]
 
-            functions = make([1, 2, 3])
-            """));
+        functions = make([1, 2, 3])
+        assert [f() for f in functions] == [3, 3, 3]
+        """);
   }
 
   @Test
@@ -255,14 +256,231 @@ public final class EngineTest {
   }
 
   @Test
-  public void compileTheWorldRejectsCapturingAComprehensionVariable() {
+  public void compileTheWorldCompilesACapturedComprehensionVariable() {
     var context = FunctionScopeContext.create();
     var script = ASTBuilder.createScript("""
         functions = [lambda: x for x in range(3)]
         """);
 
-    assertThrows(SemanticErrorException.class,
-        () -> Engine.compileTheWorld(context, script));
+    Engine.compileTheWorld(context, script);
+  }
+
+  // =====================================================================
+  // Captured comprehension targets
+  // =====================================================================
+
+  @Test
+  public void allClosuresOfAComprehensionShareTheFinalValueOfTheTarget() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: x for x in range(3)]
+        result = [f() for f in fs]
+        assert result == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aNestedLambdaForwardsTheCellOfTheTarget() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: (lambda: x) for x in range(3)]
+        result = [f()() for f in fs]
+        assert result == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aChainOfNestedLambdasForwardsTheSameCell() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: (lambda: (lambda: x)) for x in range(3)]
+        assert [f()()() for f in fs] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aLambdaDefaultReadsTheCellAtCreationOfTheInnerLambda() {
+    // the inner lambda is created when the outer one is called, after the comprehension, so
+    // the default expression reads the final value of the cell
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: (lambda x=x: x) for x in range(3)]
+        assert [f()() for f in fs] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aComprehensionInsideALambdaBodyForwardsTheCapturedCell() {
+    // the inner comprehension of the lambda body reads the cell captured by the lambda
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: [lambda: x for _ in range(1)] for x in range(3)]
+        assert [f()[0]() for f in fs] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aLambdaNestedInMultipleComprehensionsCapturesTheOuterTarget() {
+    // the lambda is created inside two comprehension blocks, but only the outer one binds `x`,
+    // so it captures the target of the outer comprehension through its cell
+    Engine.run(new ModuleContext(), """
+        def make(xs):
+            return [[lambda: x for _ in range(1)] for x in xs]
+
+        rows = make([1, 2])
+        assert [[g() for g in row] for row in rows] == [[2], [2]]
+        """);
+  }
+
+  @Test
+  public void anInnerCapturedTargetDoesNotShadowTheOuterBindingAfterTheComprehension() {
+    // the lambda of the inner comprehension captures the binding of the inner comprehension;
+    // the outer target is read again once the inner comprehension is left
+    Engine.run(new ModuleContext(), """
+        rows = [[lambda: x for _ in range(2)] for x in range(3)]
+        assert [[g() for g in row] for row in rows] == [[2, 2], [2, 2], [2, 2]]
+        """);
+  }
+
+  @Test
+  public void aLambdaCanBothReadAndForwardTheCapturedTarget() {
+    // the outer lambda reads the cell and forwards the identical cell to the nested one
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: (x, lambda: x) for x in range(3)]
+        assert [f()[0] for f in fs] == [2, 2, 2]
+        assert [f()[1]() for f in fs] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void capturedTargetsOfSeveralClausesShareOneCellEach() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: x for x in range(3) for y in range(2)]
+        assert [f() for f in fs] == [2, 2, 2, 2, 2, 2]
+
+        gs = [lambda: y for x in range(3) for y in range(2)]
+        assert [g() for g in gs] == [1, 1, 1, 1, 1, 1]
+        """);
+  }
+
+  @Test
+  public void aTargetRepeatedBySeveralClausesUsesOneBinding() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: x for x in range(3) for x in range(2)]
+        assert [f() for f in fs] == [1, 1, 1, 1, 1, 1]
+
+        gs = [lambda: x for x in range(2) for x in range(3)]
+        assert [g() for g in gs] == [2, 2, 2, 2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void theFirstIterableResolvesTheEnclosingBindingNotTheTarget() {
+    // the lambda is created while the first iterable is evaluated, the target of the
+    // comprehension is not visible yet, so it captures the enclosing local
+    Engine.run(new ModuleContext(), """
+        def test():
+            x = 100
+            return [g() for g in [lambda: x]]
+
+        assert test() == [100]
+        """);
+  }
+
+  @Test
+  public void aLaterIterableReadsTheTargetsOfTheEarlierClauses() {
+    Engine.run(new ModuleContext(), """
+        result = [x for x in range(3) for _ in range(x)]
+        assert result == [1, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aFilterSeesTheCurrentTarget() {
+    Engine.run(new ModuleContext(), """
+        fs = [lambda: x for x in range(10) if x % 3 == 0]
+        assert len(fs) == 4
+        assert [f() for f in fs] == [9, 9, 9, 9]
+        """);
+  }
+
+  @Test
+  public void aFilterCanReadTheTargetThroughALambda() {
+    Engine.run(new ModuleContext(), """
+        result = [x for x in range(5) if (lambda: x)()]
+        assert result == [1, 2, 3, 4]
+        """);
+  }
+
+  @Test
+  public void aNestedComprehensionUsesItsOwnCellAndRestoresTheOuterBinding() {
+    // the iterable `x` of the inner comprehension reads the outer binding before the inner
+    // target shadows it; the lambda of the inner comprehension captures the cell of its own
+    // evaluation; the lambda created after the inner comprehension captures the outer cell
+    Engine.run(new ModuleContext(), """
+        pairs = [
+            (inner[0], outer)
+            for x in range(3)
+            for inner in [[lambda: x for x in [x]]]
+            for outer in [lambda: x]
+        ]
+
+        assert [p[0]() for p in pairs] == [0, 1, 2]
+        assert [p[1]() for p in pairs] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void capturesWorkInsideAFunctionWithSeveralClauses() {
+    Engine.run(new ModuleContext(), """
+        def make():
+            return [lambda: y for x in range(2) for y in range(2)]
+
+        functions = make()
+        assert [f() for f in functions] == [1, 1, 1, 1]
+        """);
+  }
+
+  @Test
+  public void capturesWorkInSetAndDictComprehensions() {
+    Engine.run(new ModuleContext(), """
+        fs = {lambda: x for x in range(3)}
+        assert len(fs) == 3
+        assert {f() for f in fs} == {2}
+
+        table = {k: (lambda: k) for k in range(3)}
+        assert [table[0](), table[1](), table[2]()] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aCapturedTargetCanBeADictKey() {
+    Engine.run(new ModuleContext(), """
+        table = {(lambda: x): x for x in range(3)}
+        assert len(table) == 3
+        assert [f() for f in table] == [2, 2, 2]
+        """);
+  }
+
+  @Test
+  public void aTargetCaptureDoesNotRequireTheEnclosingLocalToBeAssigned() {
+    Engine.run(new ModuleContext(), """
+        def test(xs):
+            fs = [lambda: x for x in xs]
+            x = 100
+            return fs, x
+
+        fs, x = test([1, 2])
+        assert [f() for f in fs] == [2, 2]
+        assert x == 100
+        """);
+  }
+
+  @Test
+  public void comprehensionTargetsDoNotLeak() {
+    Engine.run(new ModuleContext(), """
+        result = [x for x in range(3)]
+        try:
+            x
+            assert False, "the comprehension target leaked"
+        except NameError:
+            pass
+        """);
   }
 
   @Test
