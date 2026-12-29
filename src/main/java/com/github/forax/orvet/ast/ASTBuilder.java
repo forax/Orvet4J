@@ -180,9 +180,7 @@ public final class ASTBuilder {
   private boolean globalDeclarationSeen;
   private boolean lambdaSeen;
   private boolean comprehensionSeen;  // ouside any function body
-  private boolean lambdaInComprehensionSeen;
   private boolean genexpSeen;
-  private boolean genexpInComprehensionSeen;
   private boolean yieldSeen;
   private int firstYieldLine = -1;  // never reset, the position of the first yield parsed
   private int firstYieldColumn = -1;
@@ -234,8 +232,7 @@ public final class ASTBuilder {
     // the value saved before a function body was parsed; the position of the first yield,
     // written once and never reset, tracks a yield seen anywhere in the script
     return new Script(body, builder.namedAssignmentSeen, builder.lambdaSeen,
-        builder.comprehensionSeen, builder.lambdaInComprehensionSeen, builder.genexpSeen,
-        builder.genexpInComprehensionSeen,
+        builder.comprehensionSeen, builder.genexpSeen,
         builder.firstYieldLine != -1, builder.firstYieldLine, builder.firstYieldColumn);
   }
 
@@ -846,9 +843,6 @@ public final class ASTBuilder {
       comprehensionFrames.pop();
     }
     genexpSeen = true;
-    if (!comprehensionFrames.isEmpty()) {
-      genexpInComprehensionSeen = true;
-    }
     // the lowered body contains an implicit yield
     if (firstYieldLine == -1) {
       firstYieldLine = line(ctx);
@@ -950,9 +944,6 @@ public final class ASTBuilder {
       comprehensionFrames.pop();
     }
     lambdaSeen = true;
-    if (!comprehensionFrames.isEmpty()) {
-      lambdaInComprehensionSeen = true;
-    }
     var functionDef = new Stmt.FunctionDef("$lambda", parameterList.parameters, parameterList.positionalOnlyCount,
         parameterList.keywordOnlyCount,
         Optional.ofNullable(parameterList.rest), Optional.ofNullable(parameterList.keywordRest),
@@ -1058,18 +1049,14 @@ public final class ASTBuilder {
     var savedNamedAssignment = namedAssignmentSeen;
     var savedGlobalDeclaration = globalDeclarationSeen;
     var savedLambdaSeen = lambdaSeen;
-    var savedLambdaInComprehension = lambdaInComprehensionSeen;
     var savedGenexpSeen = genexpSeen;
-    var savedGenexpInComprehension = genexpInComprehensionSeen;
     var savedYieldSeen = yieldSeen;
     inFunction = true;
     loopDepth = 0;  // a function body resets the loop context
     namedAssignmentSeen = false;  // and the walrus seen
     globalDeclarationSeen = false;  // and the global declaration seen
     lambdaSeen = false;  // and the lambda seen
-    lambdaInComprehensionSeen = false;  // and the comprehension lambda seen
     genexpSeen = false;  // and the generator expression seen
-    genexpInComprehensionSeen = false;  // and the comprehension generator expression seen
     yieldSeen = false;  // and the yield seen
     var block = body.get();
     var functionBody = new FunctionBody(block, namedAssignmentSeen, lambdaSeen, genexpSeen,
@@ -1079,9 +1066,7 @@ public final class ASTBuilder {
     namedAssignmentSeen = savedNamedAssignment;
     globalDeclarationSeen = savedGlobalDeclaration;
     lambdaSeen = savedLambdaSeen;
-    lambdaInComprehensionSeen = savedLambdaInComprehension;
     genexpSeen = savedGenexpSeen;
-    genexpInComprehensionSeen = savedGenexpInComprehension;
     yieldSeen = savedYieldSeen;
     return functionBody;
   }

@@ -924,7 +924,7 @@ public final class ASTBuilderTest {
     }
 
     private static Script script(Stmt... stmts) {
-      return new Script(block(1, 1, stmts), false, false, false, false, false, false, false, -1, -1);
+      return new Script(block(1, 1, stmts), false, false, false, false, false, -1, -1);
     }
 
     private static Expr.Name name(String id) {
@@ -1100,7 +1100,7 @@ public final class ASTBuilderTest {
               block(4, 5, new Stmt.ExprStmt(name("error"), 4, 5)), 3, 1)),
           Optional.empty(),
           Optional.of(block(6, 5, new Stmt.ExprStmt(call("cleanup"), 6, 5))),
-          1, 1)), 1, 1), false, false, false, false, false, false, false, -1, -1);
+          1, 1)), 1, 1), false, false, false, false, false, -1, -1);
       assertEquals("""
         (block@1:1 (try@1:1 (block@2:5 (expr@2:5 (call@1:1 operation@1:1))) \
         (except@3:1 [ValueError] as error (block@4:5 (expr@4:5 error@1:1))) \
@@ -1948,14 +1948,14 @@ public final class ASTBuilderTest {
     public void lambdaInsideAComprehensionFlagsTheScript() {
       var script = ASTBuilder.createScript("functions = [lambda: 1 for x in xs]\n");
       assertTrue(script.hasLambda());
-      assertTrue(script.hasLambdaInComprehension());
+      assertTrue(script.hasComprehension());
     }
 
     @Test
     public void aModuleLevelLambdaOutsideAComprehensionDoesNotFlagTheScript() {
       var script = ASTBuilder.createScript("f = lambda: 1\n");
       assertTrue(script.hasLambda());
-      assertFalse(script.hasLambdaInComprehension());
+      assertFalse(script.hasComprehension());
     }
 
     @Test
@@ -1966,7 +1966,7 @@ public final class ASTBuilderTest {
               return [lambda: 1 for x in xs]
           """);
       assertFalse(script.hasLambda());
-      assertFalse(script.hasLambdaInComprehension());
+      assertFalse(script.hasComprehension());
     }
 
     @Test
@@ -1974,20 +1974,20 @@ public final class ASTBuilderTest {
       // the comprehension lambda is resolved with the scope tree of the enclosing lambda
       var script = ASTBuilder.createScript("f = lambda: [lambda: 1 for x in xs]\n");
       assertTrue(script.hasLambda());
-      assertFalse(script.hasLambdaInComprehension());
+      assertFalse(script.hasComprehension());
     }
 
     @Test
     public void aComprehensionLambdaInADefaultExpressionOfATopLevelFunctionFlagsTheScript() {
       // the default expression is evaluated by the top-level statement itself
       var script = ASTBuilder.createScript("def f(callbacks=[lambda: 1 for x in xs]): return callbacks\n");
-      assertTrue(script.hasLambdaInComprehension());
+      assertTrue(script.hasComprehension());
     }
 
     @Test
     public void aLambdaInsideAComprehensionIterableFlagsTheScript() {
       var script = ASTBuilder.createScript("v = [x for x in (lambda: xs)()]\n");
-      assertTrue(script.hasLambdaInComprehension());
+      assertTrue(script.hasComprehension());
     }
   }
 
@@ -2398,14 +2398,14 @@ public final class ASTBuilderTest {
               return (x for x in xs)
           """);
       assertFalse(script.hasGeneratorExpr());
-      assertFalse(script.hasGeneratorExprInComprehension());
+      assertFalse(script.hasComprehension());
     }
 
     @Test
     public void aModuleLevelGenexpFlagsTheScript() {
       var script = ASTBuilder.createScript("gen = (x for x in xs)\n");
       assertTrue(script.hasGeneratorExpr());
-      assertFalse(script.hasGeneratorExprInComprehension());
+      assertFalse(script.hasComprehension());
       assertTrue(script.hasYield());
       assertEquals(1, script.firstYieldLine());
       assertEquals(6, script.firstYieldColumn());
@@ -2415,7 +2415,7 @@ public final class ASTBuilderTest {
     public void aGenexpCreatedByATopLevelComprehensionFlagsTheScript() {
       var script = ASTBuilder.createScript("gens = [(x for x in xs) for _ in range(3)]\n");
       assertTrue(script.hasGeneratorExpr());
-      assertTrue(script.hasGeneratorExprInComprehension());
+      assertTrue(script.hasComprehension());
       assertTrue(script.hasYield());
     }
 
