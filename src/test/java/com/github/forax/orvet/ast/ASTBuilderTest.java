@@ -514,7 +514,55 @@ public final class ASTBuilderTest {
         "(block (def f [a (default b 2.0)] rest=- kwrest=- (block)))");
   }
 
-  // ---------------------------------------------------------------------------- unsupported syntax
+  // -- variable annotations
+
+  @Test
+  public void annotatedNamesWithoutValueAreIgnored() {
+    assertAst("x: int\n", "(block)");
+    assertAst("x: list[int]\n", "(block)");
+    assertAst("x: UnknownType\n", "(block)");
+    assertAst("x: int\nx: list[int]\nx: UnknownType\n", "(block)");
+    assertAst("x: int; y = 1\n", "(block (assign [y] 1))");
+  }
+
+  @Test
+  public void annotatedAssignmentsBehaveLikeOrdinaryAssignments() {
+    assertAst("x: int = 42\n", "(block (assign [x] 42))");
+    assertAst("x: list[int] = []\n", "(block (assign [x] (list)))");
+    assertAst("(x): int = 42\n", "(block (assign [x] 42))");
+    assertAst("a[0]: int = 42\n", "(block (assign [(subscript a 0)] 42))");
+    assertAst("x: int\nx: int = 42\n", "(block (assign [x] 42))");
+  }
+
+  @Test
+  public void annotationExpressionIsNotRetainedNorEvaluated() {
+    // the annotation is not retained in the AST
+    assertAst("x: UnknownType = 42\n", "(block (assign [x] 42))");
+  }
+
+  @Test
+  public void parameterAndReturnAnnotationsKeepTheirBehavior() {
+    var def = functionDef("def f(x: int, y: float):\n    pass\n");
+    assertSame(SpeculativeType.INT, def.parameters().get(0).speculativeType());
+    assertSame(SpeculativeType.FLOAT, def.parameters().get(1).speculativeType());
+
+    var unknownDef = functionDef("def f(x: UnknownType):\n    pass\n");
+    assertSame(SpeculativeType.OTHER_OR_NONE, unknownDef.parameters().getFirst().speculativeType());
+
+    assertAst("def f() -> UnknownType:\n    pass\n",
+        "(block (def f [] rest=- kwrest=- (block)))");
+  }
+
+  @Test
+  public void annotatedAssignmentsKeepTargetRestrictions() {
+    assertUnsupported("obj.field: int = 42\n", "attribute store", 1, 3);
+    assertUnsupported("(obj.field): int = 42\n", "attribute store", 1, 4);
+    // no right-hand side: the whole statement is discarded, no target is built
+    assertAst("obj.field: int\n", "(block)");
+  }
+
+
+  // -- unsupported syntax
 
   @Test
   public void unsupportedExpressions() {
@@ -556,7 +604,6 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedTargets() {
     assertUnsupported("x @= 1\n", "matrix multiplication", 1, 2);
-    assertUnsupported("x: int = 1\n", "annotation", 1, 1);
     assertUnsupported("del x\n", "del of a name", 1, 4);
     assertUnsupported("del (a, b)\n", "del of a name", 1, 5);
   }

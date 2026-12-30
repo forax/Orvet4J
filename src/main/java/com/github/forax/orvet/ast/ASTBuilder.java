@@ -363,7 +363,12 @@ public final class ASTBuilder {
 
   private void simpleStmt(Simple_stmtContext ctx, List<Stmt> out) {
     switch (ctx.getChild(0)) {
-      case AssignmentContext c -> out.add(assignment(c));
+      case AssignmentContext c -> {
+        var stmt = assignment(c);
+        if (stmt.isPresent()) {
+          out.add(stmt.get());
+        }
+      }
       case Type_aliasContext c -> throw unsupported("type alias", c);
       case Star_expressionsContext c -> out.add(new Stmt.ExprStmt(starExpressions(c), line(c), column(c)));
       case Return_stmtContext c -> out.add(returnStmt(c));
@@ -493,16 +498,24 @@ public final class ASTBuilder {
     return List.of(subscriptTarget(ctx, "attribute deletion"));
   }
 
-  private Stmt assignment(AssignmentContext ctx) {
+  /// An annotation without a value (`x: int`) is Optional.empty()
+  private Optional<Stmt> assignment(AssignmentContext ctx) {
     var augassign = one(ctx, AugassignContext.class);
     if (augassign != null) {
       var target = singleTarget(one(ctx, Single_targetContext.class));
       var op = augmentedOperator(augassign);
       var value = annotatedRhs(one(ctx, Annotated_rhsContext.class));
-      return new Stmt.AugAssign(target, op, value, line(ctx), column(ctx));
+      return Optional.of(new Stmt.AugAssign(target, op, value, line(ctx), column(ctx)));
     }
     if (has(ctx, ":")) {
-      throw unsupported("annotation", terminal(ctx, ":"));
+      // only the optional assignment survives
+      var rhs = one(ctx, Annotated_rhsContext.class);
+      if (rhs == null) {
+        return Optional.empty();
+      }
+      var target = annotatedTarget(ctx);
+      var value = annotatedRhs(rhs);
+      return Optional.of(new Stmt.Assign(List.of(target), value, line(ctx), column(ctx)));
     }
     var targetContexts = all(ctx, Star_targetsContext.class);
     var targets = new ArrayList<Target>(targetContexts.size());
@@ -510,7 +523,24 @@ public final class ASTBuilder {
       targets.add(starTargets(targetContext));
     }
     var value = annotatedRhs(one(ctx, Annotated_rhsContext.class));
-    return new Stmt.Assign(targets, value, line(ctx), column(ctx));
+    return Optional.of(new Stmt.Assign(targets, value, line(ctx), column(ctx)));
+  }
+
+  /// The target of an annotated assignment.
+  private Target annotatedTarget(AssignmentContext ctx) {
+    var name = one(ctx, NameContext.class);
+    if (name != null) {
+      return new Target.NameTarget(identifier(name), line(name), column(name));
+    }
+    var single = one(ctx, Single_targetContext.class);
+    if (single != null) {
+      return singleTarget(single);  // '(' single_target ')'
+    }
+    var subscriptAttribute = one(ctx, Single_subscript_attribute_targetContext.class);
+    if (subscriptAttribute != null) {
+      return subscriptTarget(subscriptAttribute, "attribute store");
+    }
+    throw new AssertionError(ctx.getText());
   }
 
   private static Expr.BinaryOperator augmentedOperator(AugassignContext ctx) {
