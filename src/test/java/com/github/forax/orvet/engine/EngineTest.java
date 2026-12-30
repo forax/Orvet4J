@@ -798,43 +798,56 @@ public final class EngineTest {
   }
 
   @Test
-  public void capturingAComprehensionVariableInTheGeneratorExprBodyIsRejected() {
-    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+  public void aGeneratorExprCanCaptureTheComprehensionVariableInItsBody() {
+    // every generator shares the cell of the comprehension target, so when the generators are
+    // consumed after the comprehension has completed, they observe its final value
+    Engine.run(new ModuleContext(), """
         gens = [
             (x for _ in range(1))
             for x in range(3)
         ]
-        """));
+        assert [list(g) for g in gens] == [[2], [2], [2]]
+        """);
   }
 
   @Test
-  public void capturingAComprehensionVariableInALaterIterableIsRejected() {
-    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+  public void aGeneratorExprCanCaptureTheComprehensionVariableInALaterIterable() {
+    Engine.run(new ModuleContext(), """
         gens = [
             (y for _ in range(1) for y in range(x))
             for x in range(3)
         ]
-        """));
+        assert [list(g) for g in gens] == [[0, 1], [0, 1], [0, 1]]
+        """);
   }
 
   @Test
-  public void capturingAComprehensionVariableInAFilterIsRejected() {
-    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+  public void aGeneratorExprCanCaptureTheComprehensionVariableInAFilter() {
+    Engine.run(new ModuleContext(), """
         gens = [
-            (y for y in range(10) if y < x)
+            (y for y in range(3) if y < x)
             for x in range(3)
         ]
-        """));
+        assert [list(g) for g in gens] == [[0, 1], [0, 1], [0, 1]]
+        """);
   }
 
   @Test
-  public void capturingAComprehensionVariableInsideAFunctionByAGeneratorExprIsRejected() {
-    assertThrows(SemanticErrorException.class, () -> Engine.run(new ModuleContext(), """
+  public void aGeneratorExprInsideAFunctionCanCaptureAComprehensionVariable() {
+    Engine.run(new ModuleContext(), """
         def make():
             return [(x for _ in range(1)) for x in range(3)]
 
-        make()
-        """));
+        assert [list(g) for g in make()] == [[2], [2], [2]]
+        """);
+  }
+
+  @Test
+  public void aCaptureIsForwardedToAGeneratorExprThroughAnIntermediateLambda() {
+    Engine.run(new ModuleContext(), """
+        factories = [lambda: (x for _ in range(1)) for x in range(3)]
+        assert [list(factory()) for factory in factories] == [[2], [2], [2]]
+        """);
   }
 
   @Test
@@ -850,13 +863,14 @@ public final class EngineTest {
   }
 
   @Test
-  public void compileTheWorldRejectsCapturingAComprehensionVariableByAGeneratorExpr() {
+  public void compileTheWorldCompilesAGeneratorExprCapturingAComprehensionVariable() {
     var context = FunctionScopeContext.create();
     var script = ASTBuilder.createScript("""
         gens = [(x for _ in range(1)) for x in range(3)]
+        factories = [lambda: (y + x for y in range(2)) for x in range(3)]
         """);
 
-    assertThrows(SemanticErrorException.class, () -> Engine.compileTheWorld(context, script));
+    Engine.compileTheWorld(context, script);
   }
 
   @Test

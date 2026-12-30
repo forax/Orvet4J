@@ -243,7 +243,7 @@ public final class ScopeAnalyzer {
     Objects.requireNonNull(context);
     var scope = collectFunction(function, /*parent=*/null);  // pass 1
     resolveStatements(function.body().stmts(),               // pass 2
-        new FunctionFrame(scope, null, false));
+        new FunctionFrame(scope, null));
     computeCells(scope);                                     // pass 3
     registerComprehensionScopes(scope, context);
     return scope;
@@ -266,7 +266,7 @@ public final class ScopeAnalyzer {
         script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());  // never escapes
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
-    resolveStatements(stmts, new FunctionFrame(module, null, false));
+    resolveStatements(stmts, new FunctionFrame(module, null));
     computeCells(module);
     checkDefiniteAssignment(stmts, module);
 
@@ -297,7 +297,7 @@ public final class ScopeAnalyzer {
         script.hasNamedAssignment(), script.hasLambda(), script.hasGeneratorExpr());
     discoverGlobals(stmts, module);
     collectStatements(stmts, module, /*inLoop=*/false, /*finallyDepth=*/0);
-    resolveStatements(stmts, new FunctionFrame(module, null, false));
+    resolveStatements(stmts, new FunctionFrame(module, null));
     computeCells(module);
     registerComprehensionScopes(module, context);
     module.childByDef().forEach(context::registerScope);
@@ -733,9 +733,8 @@ public final class ScopeAnalyzer {
 
   /// The frame of a function, `lexicalParent` is the frame in
   /// which the function was created, so a function created inside a comprehension is chained to
-  /// the [BlockFrame] of that comprehension. {@code generator} is `true` for the synthetic
-  /// function of a generator expression, whose capture of a comprehension target is not supported.
-  private record FunctionFrame(FunctionScope function, Frame lexicalParent, boolean generator) implements Frame { }
+  /// the [BlockFrame] of that comprehension.
+  private record FunctionFrame(FunctionScope function, Frame lexicalParent) implements Frame { }
 
   /// The frame of one comprehension appearing in the enclosing function; `visibleNames` grows
   /// clause by clause during the resolution, so a clause only sees the targets of
@@ -817,7 +816,7 @@ public final class ScopeAnalyzer {
             resolveExpr(defaultExpr.get(), frame);  // enclosing scope
           }
         }
-        resolveNested(def, frame, false);
+        resolveNested(def, frame);
       }
       case Stmt.Assert(var test, var message, _, _) -> {
         resolveExpr(test, frame);
@@ -948,16 +947,16 @@ public final class ScopeAnalyzer {
         // the body is evaluated later: it inherits the lexical frame, so a read of a target of
         // an enclosing comprehension is a capture backed by a cell, but resolves its names in
         // the scope of the lambda itself
-        resolveNested(function, frame, false);
+        resolveNested(function, frame);
       }
       case Expr.GeneratorExpr(var function, var iterable, _, _) -> {
         // the outermost iterable is evaluated when the generator is created, in the enclosing
         // scope, so it may use the iteration variables of an enclosing comprehension
         resolveExpr(iterable, frame);
-        // the body is evaluated lazily: it inherits the lexical frame to detect a forbidden
-        // capture of a comprehension target, but resolves its names in the scope of the
-        // synthetic function
-        resolveNested(function, frame, true);
+        // the body is evaluated lazily: it inherits the lexical frame, so a read of a target of
+        // an enclosing comprehension is a capture backed by a cell, but resolves its names in
+        // the scope of the synthetic function
+        resolveNested(function, frame);
       }
       case Expr.Compare(var first, _, var rest, _, _) -> {
         resolveExpr(first, frame);
@@ -1037,10 +1036,10 @@ public final class ScopeAnalyzer {
   /// generator expression) created in `frame`: when `frame` is a [BlockFrame], the function is
   /// created inside a comprehension and its [FunctionFrame] is chained to the block, so a read
   /// of one of the targets of the comprehension from the body of the function is registered as
-  /// a cell-backed capture, or rejected for a generator expression.
-  private static void resolveNested(Stmt.FunctionDef def, Frame frame, boolean generator) {
+  /// a cell-backed capture.
+  private static void resolveNested(Stmt.FunctionDef def, Frame frame) {
     var child = enclosingFunction(frame).inner(def);
-    resolveStatements(def.body().stmts(), new FunctionFrame(child, frame, generator));
+    resolveStatements(def.body().stmts(), new FunctionFrame(child, frame));
   }
 
   /// Resolves one read of `id` from `frame`: the lexical chain is walked outward, so the
@@ -1049,14 +1048,13 @@ public final class ScopeAnalyzer {
   ///
   /// A target read by the function that runs the comprehension resolves to the comprehension
   /// slot itself; a target read by a nested function is a capture backed by a cell allocated
-  /// by the comprehension, unless a local of an intervening function shadows it first or the
-  /// reading function is a generator expression.
+  /// by the comprehension, unless a local of an intervening function shadows it first.
   private static void resolveReference(String id, int line, int column, Frame frame) {
     var crossesFunction = false;
     for (var current = frame; current != null; current = lexicalParent(current)) {
       if (current instanceof BlockFrame block && block.visibleNames().contains(id)) {
         if (crossesFunction) {
-          registerComprehensionCapture(id, line, column, frame, block);
+          registerComprehensionCapture(id, frame, block);
         }
         return;  // read by the function that runs the comprehension, it is not a capture
       }
@@ -1076,17 +1074,10 @@ public final class ScopeAnalyzer {
   /// through the enclosing functions to the reading one, so each of them receives it as a
   /// capture and forwards it unchanged. The capture is also recorded on the comprehension,
   /// keyed on the identity of its node, to build the cell names of its [ComprehensionScope].
-  ///
-  /// The synthetic function of a generator expression is compiled without this mechanism, so
-  /// a capture that reaches a generator expression is still rejected.
-  private static void registerComprehensionCapture(
-      String id, int line, int column, Frame frame, BlockFrame block) {
+  private static void registerComprehensionCapture(String id, Frame frame, BlockFrame block) {
     var chain = new ArrayList<FunctionFrame>();
     for (var current = frame; current != block; current = lexicalParent(current)) {
       if (current instanceof FunctionFrame functionFrame) {
-        if (functionFrame.generator()) {
-          throw new SemanticErrorException("cannot capture comprehension variable '" + id + "'", line, column);
-        }
         chain.add(functionFrame);
       }
     }
@@ -1097,7 +1088,7 @@ public final class ScopeAnalyzer {
       scope.comprehensionCaptures.add(id);
     }
     var runner = enclosingFunction(block);
-    runner.comprehensionCellNames.computeIfAbsent(block.comprehension(), c -> new LinkedHashSet<>()).add(id);
+    runner.comprehensionCellNames.computeIfAbsent(block.comprehension(), _ -> new LinkedHashSet<>()).add(id);
   }
 
   private static void resolveName(String name, int line, int column, FunctionScope scope) {

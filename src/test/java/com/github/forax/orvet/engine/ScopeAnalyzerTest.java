@@ -3250,34 +3250,64 @@ public final class ScopeAnalyzerTest {
 
     @Test
     public void theOutermostIterableIsResolvedInTheEnclosingScope() {
-      // `range(x)` is evaluated when the generator is created, in the enclosing scope
-      assertAccepts("gens = [(y for y in range(x)) for x in range(3)]\n");
+      // `range(x)` is evaluated when the generator is created, in the enclosing scope, so the
+      // read of `x` belongs to the comprehension itself and is not a capture of the generator
+      var result = analyze("gens = [(y for y in range(x)) for x in range(3)]\n");
+      assertEquals(Set.of(), byName(result, "$genexpr").freeVariables());
     }
 
     @Test
-    public void capturingAComprehensionVariableInTheBodyIsRejected() {
-      assertRejected("gens = [(x for _ in range(1)) for x in range(3)]\n",
-          "cannot capture comprehension variable 'x'");
+    public void capturingAComprehensionVariableInTheBodyIsACellBackedCapture() {
+      var result = analyze("gens = [(x for _ in range(1)) for x in range(3)]\n");
+      assertEquals(Set.of("x"), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
     }
 
     @Test
-    public void capturingAComprehensionVariableInALaterIterableIsRejected() {
-      assertRejected("gens = [(y for _ in range(1) for y in range(x)) for x in range(3)]\n",
-          "cannot capture comprehension variable 'x'");
+    public void capturingAComprehensionVariableInALaterIterableIsACellBackedCapture() {
+      var result = analyze("gens = [(y for _ in range(1) for y in range(x)) for x in range(3)]\n");
+      assertEquals(Set.of("x"), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
     }
 
     @Test
-    public void capturingAComprehensionVariableInAFilterIsRejected() {
-      assertRejected("gens = [(y for y in range(10) if y < x) for x in range(3)]\n",
-          "cannot capture comprehension variable 'x'");
+    public void capturingAComprehensionVariableInAFilterIsACellBackedCapture() {
+      var result = analyze("gens = [(y for y in range(10) if y < x) for x in range(3)]\n");
+      assertEquals(Set.of("x"), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
     }
 
     @Test
-    public void capturingAComprehensionVariableInsideAFunctionIsRejected() {
-      assertRejected("""
+    public void capturingAComprehensionVariableInsideAFunctionIsACellBackedCapture() {
+      var result = analyze("""
           def make():
               return [(x for _ in range(1)) for x in range(3)]
-          """, "cannot capture comprehension variable 'x'");
+          """);
+      assertEquals(Set.of("x"), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
+      // the target is a slot of the comprehension run by `make`, not a captured binding of it
+      assertEquals(Set.of(), byName(result, "make").freeVariables());
+    }
+
+    @Test
+    public void aCaptureIsForwardedThroughAnIntermediateLambda() {
+      // the raw cell flows from the comprehension through the lambda to the synthetic
+      // generator function, so both receive it as a capture and forward it unchanged
+      var result = analyze("factories = [lambda: (x for _ in range(1)) for x in range(3)]\n");
+      assertEquals(Set.of("x"), byName(result, "$lambda").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of("x"), byName(result, "$genexpr").cellFrees());
+    }
+
+    @Test
+    public void aGeneratorExprOwnTargetShadowsAnEnclosingComprehensionTarget() {
+      // the iteration target of the generator expression is a local of the synthetic function,
+      // so a same-named target of the enclosing comprehension is not a capture
+      var result = analyze("gens = [(x * 2 for x in range(1)) for x in range(3)]\n");
+      assertEquals(Set.of(".0", "x"), byName(result, "$genexpr").locals());
+      assertEquals(Set.of(), byName(result, "$genexpr").freeVariables());
+      assertEquals(Set.of(), byName(result, "$genexpr").cellFrees());
     }
 
     @Test
@@ -3323,6 +3353,28 @@ public final class ScopeAnalyzerTest {
           """);
       assertEquals(Set.of("x"), byName(result, "$genexpr").cells());
       assertEquals(Set.of("x"), byName(result, "$lambda").cellFrees());
+    }
+
+    @Test
+    public void aCapturedTargetIsRegisteredAsAComprehensionCellName() {
+      // the comprehension allocates a PyCell for every captured target, so the emitter reads
+      // the capture back from the ComprehensionScope registered into the context
+      var script = ASTBuilder.createScript("gens = [(x for _ in range(1)) for x in range(3)]\n");
+      var value = ((Stmt.Assign) script.body().stmts().getFirst()).value();
+      var comprehension = (Expr.Comprehension) value;
+      var context = FunctionScopeContext.create();
+      ScopeAnalyzer.analyzeModule(script, context);
+      assertEquals(Set.of("x"), context.comprehensionScope(comprehension).cellNames());
+    }
+
+    @Test
+    public void anUncapturedTargetIsNotRegisteredAsAComprehensionCellName() {
+      var script = ASTBuilder.createScript("gens = [(x * 2 for x in range(1)) for x in range(3)]\n");
+      var value = ((Stmt.Assign) script.body().stmts().getFirst()).value();
+      var comprehension = (Expr.Comprehension) value;
+      var context = FunctionScopeContext.create();
+      ScopeAnalyzer.analyzeModule(script, context);
+      assertEquals(Set.of(), context.comprehensionScope(comprehension).cellNames());
     }
   }
 }
