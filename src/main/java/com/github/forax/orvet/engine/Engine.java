@@ -190,7 +190,7 @@ public final class Engine {
           finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
         }
         case Stmt.Break _, Stmt.Continue _, Stmt.Global _, Stmt.Import _,
-             Stmt.Return _ -> {}
+             Stmt.ImportFrom _, Stmt.Return _ -> {}
         case Stmt.Yield _ -> { }  // unreachable: a yield is rejected outside a function
       }
     }

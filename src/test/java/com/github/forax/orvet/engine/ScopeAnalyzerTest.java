@@ -2438,6 +2438,72 @@ public final class ScopeAnalyzerTest {
 
 
   @Nested
+  public final class FromImports {
+
+    @Test
+    public void fromImportBoundNamesAreLocals() {
+      var result = analyze("""
+          def f():
+              from math import sin, cos as cosine
+          """);
+      // the alias is bound, not the imported name
+      assertEquals(Set.of("sin", "cosine"), byName(result, "f").locals());
+    }
+
+    @Test
+    public void fromImportNameIsAssignedAfterTheStatement() {
+      assertAccepts("""
+          def f():
+              from math import sin
+              return sin
+          """);
+    }
+
+    @Test
+    public void fromImportNameUsedBeforeTheStatementIsRejected() {
+      assertRejected("""
+          def f():
+              return sin
+              from math import sin
+          """, "may be used before assignment");
+    }
+
+    @Test
+    public void fromImportNameDeclaredGlobalAfterTheStatementIsRejected() {
+      assertRejected("""
+          def f():
+              from math import sin
+              global sin
+          """, "name 'sin' is assigned to before global declaration");
+    }
+
+    @Test
+    public void fromImportNameDeclaredGlobalBindsTheModuleGlobal() {
+      var result = analyze("""
+          def f():
+              global sine
+              from math import sin as sine
+          """);
+      // a declared global name is not a local of the function
+      assertFalse(byName(result, "f").locals().contains("sine"));
+    }
+
+    @Test
+    public void fromImportInsideANestedFunctionCapturesWhenReassigned() {
+      var result = analyze("""
+          def f():
+              from math import sin
+              sin = 2
+              def g():
+                  return sin
+              return g
+          """);
+      assertEquals(Set.of("sin"), byName(result, "f").cells());
+    }
+  }
+
+
+  @Nested
   public final class Comprehensions {
 
     @Test

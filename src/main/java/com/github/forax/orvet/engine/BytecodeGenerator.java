@@ -774,6 +774,10 @@ public final class BytecodeGenerator {
           line(s.line());
           importStmt(s);
         }
+        case Stmt.ImportFrom s -> {
+          line(s.line());
+          importFromStmt(s);
+        }
         case Stmt.Global s -> { }
         case Stmt.Assert s -> {
           line(s.line());
@@ -827,6 +831,16 @@ public final class BytecodeGenerator {
           mv.visitLdcInsn(alias);
         }
         mv.visitMethodInsn(INVOKESTATIC, RT, "importModule", "(Ljava/lang/String;Ljava/lang/String;)" + O, false);
+        storeName(item.boundName());
+      }
+    }
+
+    /// `from module import name`: each item imports a member through RT.importFrom.
+    private void importFromStmt(Stmt.ImportFrom s) {
+      for (var item : s.items()) {
+        mv.visitLdcInsn(s.moduleName());
+        mv.visitLdcInsn(item.name());
+        mv.visitMethodInsn(INVOKESTATIC, RT, "importFrom", "(Ljava/lang/String;Ljava/lang/String;)" + O, false);
         storeName(item.boundName());
       }
     }

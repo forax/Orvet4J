@@ -70,6 +70,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 | Generators | Generator functions, `yield value`, bare `yield`, yield expressions, `for` lazy iteration |
 | Sequence unpacking | Tuple-style and list-style targets, nested targets and starred targets |
 | Exceptions | `raise expr`, `assert`, `try`/`except`, `except ... as name` aliases, `else` and `finally` |
+| Imports | `import module`, `import module as alias` and comma-separated lists;<br/>`from module import name`, `from module import name as alias` |
 
 Some implementation details are worth noting:
 
@@ -99,7 +100,7 @@ The following Python features are currently outside the supported subset:
 - `yield from`.
 - `nonlocal` declarations: a closure can read a captured binding but can not assign to the
   enclosing function's variable.
-- `from ... import ...`, relative imports and import alias stores.
+- Wildcard imports (`from module import *`), relative imports (`from .module import name`) and import alias stores.
 - Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
   classes and `with`.
 - Bytes literals and t-strings.

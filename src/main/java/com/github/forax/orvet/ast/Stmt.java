@@ -219,6 +219,28 @@ public sealed interface Stmt {
     }
   }
 
+  record ImportFromItem(String name, String alias, int line, int column) {
+    public ImportFromItem {
+      requireNonNull(name);
+    }
+
+    public String boundName() {
+      return alias == null ? name : alias;
+    }
+  }
+
+  /// `from module import name`, `from module import name as alias`.
+  record ImportFrom(String moduleName, List<ImportFromItem> items, int line, int column)
+      implements Stmt {
+    public ImportFrom {
+      requireNonNull(moduleName);
+      items = List.copyOf(items);
+      if (items.isEmpty()) {
+        throw new IllegalArgumentException("no import item");
+      }
+    }
+  }
+
 
 
   /// Adds one element to the accumulator held by the local `accumulator`.

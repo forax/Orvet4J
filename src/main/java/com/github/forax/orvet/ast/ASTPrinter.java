@@ -98,6 +98,17 @@ final class ASTPrinter {
                       : item.moduleName(),
                   item.line(), item.column()))
           .toList());
+      case Stmt.ImportFrom s -> {
+        var parts = new ArrayList<String>(s.items().size() + 1);
+        parts.add(leaf(s.moduleName(), s.line(), s.column()));
+        for (var item : s.items()) {
+          parts.add(leaf(item.alias() != null
+                  ? item.name() + " as " + item.alias()
+                  : item.name(),
+              item.line(), item.column()));
+        }
+        yield node("from", s.line(), s.column(), parts);
+      }
       case Stmt.Global s -> node("global", s.line(), s.column(), s.names());
       case Stmt.Collect s -> s.key().isPresent()
           ? node("collect", s.line(), s.column(), s.kind().name(), leaf(s.accumulator(), s.line(), s.column()),

@@ -156,6 +156,7 @@ final class ForeignPythonRuntime {
   /// runtime so no callable of one sub-interpreter is ever reused by another.
   enum CallableKind {
     IMPORT("__import__"),
+    IMPORT_FROM("_orvet_import_module_from"),
     LIST("list"),
     DICT("dict"),
     TUPLE("tuple"),
@@ -293,6 +294,9 @@ final class ForeignPythonRuntime {
 
       def _orvet_next(iterator):
           return next(iterator, _ORVET_STOP)
+
+      def _orvet_import_module_from(module_name, name):
+          return __import__(module_name, fromlist=(name,))
 
       class _OrvetEnvelope:
           __slots__ = ('value',)
@@ -645,6 +649,34 @@ final class ForeignPythonRuntime {
       sysModule = foreign;
     }
     return foreign;
+  }
+
+  /// Imports the module of a `from moduleName import importedName` statement through CPython's
+  /// import machinery and wraps it in a [PyForeignObject]; the caller retrieves the imported
+  /// member with [getAttribute].
+  ///
+  /// The module is imported with a one-element from-list containing `importedName`, so CPython
+  /// itself imports `moduleName.importedName` as a submodule when the member is not already an
+  /// attribute of the package: `from package import submodule` loads the submodule exactly like
+  /// CPython does.
+  public PyForeignObject importFrom(String moduleName, String importedName) {
+    checkOwnerThread();
+    drainReferences();
+    Objects.requireNonNull(moduleName);
+    Objects.requireNonNull(importedName);
+
+    // math and sys are overridden with native wrappers
+    if (moduleName.equals("math") || moduleName.equals("sys")) {
+      return importModule(moduleName);
+    }
+
+    PyObject module;
+    try {
+      module = callable(CallableKind.IMPORT_FROM).callAs(PyObject.class, moduleName, importedName);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+    return wrap(module);
   }
 
   // ---------------------------------------------------------------------------------------------

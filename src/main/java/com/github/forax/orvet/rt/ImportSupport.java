@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyImportError;
 
 final class ImportSupport {
@@ -26,6 +27,22 @@ final class ImportSupport {
       leaf = requireModule(attribute, moduleName);
     }
     return leaf;
+  }
+
+  /// Implements `from moduleName import importedName`: imports the module through CPython's
+  /// from-list machinery (see [ForeignPythonRuntime#importFrom]), which already imports
+  /// `moduleName.importedName` as a submodule when the member is not an attribute of the
+  /// package, then retrieves the requested member through the foreign attribute access.
+  ///
+  /// A member that no import has made available raises an import error, like the
+  /// `ImportError` of CPython; nothing is bound when the import fails.
+  static Object importFrom(ForeignPythonRuntime runtime, String moduleName, String importedName) {
+    var module = runtime.importFrom(moduleName, importedName);
+    try {
+      return runtime.getAttribute(module, importedName);
+    } catch (PyAttributeError error) {
+      throw new PyImportError("cannot import name '" + importedName + "' from '" + moduleName + "'", error);
+    }
   }
 
   /// The attribute chain of a dotted import must go through modules.

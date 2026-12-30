@@ -6,6 +6,7 @@ import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyImportError;
+import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
@@ -33,6 +34,7 @@ import static com.github.forax.orvet.rt.ForeignPythonRuntime.OpKind;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -725,6 +727,153 @@ public final class ForeignPythonRuntimeTest {
     assertEquals(Boolean.FALSE, context.getGlobal("first"), "the first call has nothing to compare with");
     assertEquals(Boolean.FALSE, context.getGlobal("second"),
         "each invocation converts its arguments again: the memo is local to one invocation");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // from ... import ...
+
+  @Test
+  public void fromImportBindsTheImportedMember() {
+    var context = run("""
+        from mymodule import add
+        result = add(10, 20)
+        """);
+    assertEquals(30L, context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportWithAliasBindsTheAlias() {
+    var context = run("""
+        from mymodule import add as plus
+        result = plus(10, 20)
+        """);
+    assertEquals(30L, context.getGlobal("result"));
+    // the imported name is not bound
+    assertThrows(PyNameError.class, () -> context.getGlobal("add"));
+  }
+
+  @Test
+  public void fromImportWithSeveralNamesBindsEachMember() {
+    var context = run("""
+        from mymodule import add, ANSWER, hello as greet
+        a = add(ANSWER, 1)
+        b = greet("Bob")
+        """);
+    assertEquals(43L, context.getGlobal("a"));
+    assertEquals("Hello Bob", context.getGlobal("b"));
+  }
+
+  @Test
+  public void fromImportWithParenthesizedListAndTrailingComma() {
+    var context = run("""
+        from mymodule import (
+            add,
+            ANSWER,
+        )
+        result = add(ANSWER, 0)
+        """);
+    assertEquals(42L, context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportOfASubmoduleImportsTheSubmodule() {
+    var context = run("""
+        from pkg import sub
+        result = sub.sub_function()
+        """);
+    // the package `pkg` does not import `sub` itself: the member is only available because
+    // the from-list machinery of CPython imported `pkg.sub` when the attribute was missing
+    assertEquals("sub_function called", context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportOfAPackageMemberReadsThePackageAttribute() {
+    var context = run("""
+        from pkg import PKG_VALUE
+        result = PKG_VALUE
+        """);
+    assertEquals("package", context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportOfAMissingModuleRaisesAnImportError() {
+    var error = assertThrows(PyBaseException.class, () ->
+        run("from no_such_module_anywhere import member\n"));
+    assertInstanceOf(PyImportError.class, error);
+  }
+
+  @Test
+  public void fromImportOfAMissingMemberRaisesAnImportError() {
+    var error = assertThrows(PyBaseException.class, () ->
+        run("from mymodule import does_not_exist\n"));
+    assertInstanceOf(PyImportError.class, error);
+    assertTrue(error.getMessage().contains("cannot import name 'does_not_exist' from 'mymodule'"),
+        () -> "unexpected message: " + error.getMessage());
+    // nothing is bound when the import fails
+    var context = new ModuleContext();
+    assertThrows(PyBaseException.class, () ->
+        Engine.run(context, new Engine.Config(pythonLib, false), "from mymodule import does_not_exist\n"));
+    assertThrows(PyNameError.class, () -> context.getGlobal("does_not_exist"));
+  }
+
+  @Test
+  public void fromImportInsideAFunctionBindsALocal() {
+    var context = run("""
+        def f():
+            from mymodule import add
+            return add(3, 4)
+
+        result = f()
+        """);
+    assertEquals(7L, context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportBoundNameDeclaredGlobalBindsTheModuleGlobal() {
+    var context = run("""
+        def f():
+            global answer
+            from mymodule import ANSWER as answer
+
+        f()
+        result = answer
+        """);
+    assertEquals(42L, context.getGlobal("result"));
+  }
+
+  @Test
+  public void fromImportKeepsTheMathOverride() {
+    var context = run("""
+        from math import sin, pi
+        result = sin(0)
+        """);
+    assertEquals(0.0, ((Number) context.getGlobal("result")).doubleValue(),
+        "sin comes from the native math wrapper, like with `import math`");
+    assertEquals(StrictMath.PI, (double) context.getGlobal("pi"), 1e-12,
+        "pi is the native constant, like with `import math`");
+  }
+
+  @Test
+  public void fromImportKeepsTheSysOverride() {
+    var context = run("from sys import exit\n");
+    assertInstanceOf(PyFunction.class, context.getGlobal("exit"),
+        "sys.exit is the native shim raising PySystemExit, like with `import sys`");
+  }
+
+  @Test
+  public void twoExecutionsGetIndependentForeignObjects() {
+    var first = run("""
+        from mymodule import add
+        result = add(1, 2)
+        """);
+    var second = run("""
+        from mymodule import add
+        result = add(3, 4)
+        """);
+    assertEquals(3L, first.getGlobal("result"));
+    assertEquals(7L, second.getGlobal("result"));
+    assertNotSame(first.getGlobal("add"), second.getGlobal("add"),
+        "the foreign objects of one execution do not leak into the other");
   }
 
 

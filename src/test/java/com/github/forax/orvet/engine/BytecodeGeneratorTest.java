@@ -5114,6 +5114,71 @@ public final class BytecodeGeneratorTest {
   }
 
   @Nested
+  public final class FromImports {
+
+    @Test
+    public void fromImportBindsTheImportedMember() {
+      var source = """
+          from math import sin
+          result = sin(0)
+          """;
+      assertEquals(0.0, ((Number) eval(source, "result")).doubleValue());
+      assertNotNull(eval(source, "sin"));
+    }
+
+    @Test
+    public void fromImportWithAliasBindsTheAlias() {
+      var source = """
+          from math import sin as sine
+          result = sine(1)
+          """;
+      assertEquals(StrictMath.sin(1), ((Number) eval(source, "result")).doubleValue(), 1e-12);
+      // the imported name and the module are not bound
+      assertThrows(PyNameError.class, () -> eval(source, "sin"));
+      assertThrows(PyNameError.class, () -> eval(source, "math"));
+    }
+
+    @Test
+    public void fromImportWithSeveralNamesBindsEachMemberLeftToRight() {
+      var source = """
+          from math import pi, sin as sine
+          result = sine(pi)
+          """;
+      assertEquals(StrictMath.sin(StrictMath.PI), ((Number) eval(source, "result")).doubleValue(), 1e-12);
+      assertEquals(StrictMath.PI, (double) eval(source, "pi"));
+      assertNotNull(eval(source, "sine"));
+    }
+
+    @Test
+    public void fromImportBoundNameDeclaredGlobalBindsTheModuleGlobal() {
+      var source = """
+          def f():
+              global sine
+              from math import sin as sine
+              return sine(2)
+
+          r = f()
+          """;
+      assertEquals(StrictMath.sin(2), ((Number) eval(source, "r")).doubleValue(), 1e-12);
+      assertNotNull(eval(source, "sine"));
+    }
+
+    @Test
+    public void fromImportInsideAFunctionBindsALocal() {
+      var source = """
+          def f():
+              from math import pi
+              return pi * 2
+
+          r = f()
+          """;
+      assertEquals(StrictMath.PI * 2, ((Number) eval(source, "r")).doubleValue(), 1e-12);
+      // pi is a local of f, it is not bound at module scope
+      assertThrows(PyNameError.class, () -> eval(source, "pi"));
+    }
+  }
+
+  @Nested
   public final class Comprehensions {
 
     // ------------------------------------------------------------------ the three kinds

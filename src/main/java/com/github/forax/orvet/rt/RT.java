@@ -78,9 +78,7 @@ public final class RT {
     return list.backingArray();
   }
 
-  /// Imports a Python module through the runtime of the running execution: the module is
-  /// imported in the sub-interpreter created for the current execution, so the same module
-  /// name can resolve to different module objects in two different executions.
+  /// Imports a Python module using the CPython foreign runtime.
   ///
   /// @throws IllegalStateException if no execution scope is active, which happens when a
   ///         script compiled with `Engine.compile()` is invoked outside `Engine.run()` or
@@ -89,6 +87,13 @@ public final class RT {
   public static Object importModule(String moduleName, String alias) {
     var runtime = ForeignPythonRuntimeContext.getRuntime();
     return ImportSupport.importModule(runtime, moduleName, alias == null || alias.isEmpty() ? null : alias);
+  }
+
+  /// Imports one member of a Python module using the CPython foreign runtime.
+  @SuppressWarnings("unused")
+  public static Object importFrom(String moduleName, String importedName) {
+    var runtime = ForeignPythonRuntimeContext.getRuntime();
+    return ImportSupport.importFrom(runtime, moduleName, importedName);
   }
 
   /// Called by a `raise` statement to convert to a Throwable to propagate.

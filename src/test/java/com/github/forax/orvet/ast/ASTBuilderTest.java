@@ -706,7 +706,6 @@ public final class ASTBuilderTest {
   public void unsupportedStatements() {
     assertUnsupported("class A:\n    pass\n", "class", 1, 0);
     assertUnsupported("with a:\n    pass\n", "with", 1, 0);
-    assertUnsupported("from a import b\n", "from import", 1, 0);
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);
     assertUnsupported("match x:\n    case 1:\n        pass\n", "match", 1, 0);
     assertUnsupported("type X = int\n", "type alias", 1, 0);
@@ -772,6 +771,28 @@ public final class ASTBuilderTest {
     assertAst("import a, b as c\nx = a\nx = c\n",
         "(block (import a b as c) (assign [x] a) (assign [x] c))");
     assertAstAt("import a.b as c\n", "(block@1:0 (import@1:0 a.b as c@1:7))");
+  }
+
+  @Test
+  public void fromImportStatements() {
+    assertAst("from a import b\n", "(block (from a b))");
+    assertAst("from a import b as c\n", "(block (from a b as c))");
+    assertAst("from a.b.c import d\n", "(block (from a.b.c d))");
+    assertAst("from a import b, c as d, e\n", "(block (from a b c as d e))");
+    assertAst("from a import (b, c as d)\n", "(block (from a b c as d))");
+    assertAst("from a import (\n    b,\n    c as d,\n)\n", "(block (from a b c as d))");
+    assertAstAt("from math import sin as s\n", "(block@1:0 (from@1:0 math@1:0 sin as s@1:17))");
+  }
+
+  @Test
+  public void unsupportedFromImports() {
+    // relative imports
+    assertUnsupported("from . import b\n", "relative import", 1, 5);
+    assertUnsupported("from .a import b\n", "relative import", 1, 5);
+    assertUnsupported("from .. import b\n", "relative import", 1, 5);
+    assertUnsupported("from ... import b\n", "relative import", 1, 5);
+    // wildcard import
+    assertUnsupported("from a import *\n", "wildcard import", 1, 14);
   }
 
   // ---------------------------------------------------------------------------- syntax errors

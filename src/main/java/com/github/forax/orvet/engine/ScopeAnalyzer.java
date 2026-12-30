@@ -385,7 +385,7 @@ public final class ScopeAnalyzer {
         }
         case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Collect _,
              Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.FunctionDef _, Stmt.Import _,
-             Stmt.Raise _, Stmt.Return _, Stmt.Yield _ -> { }
+             Stmt.ImportFrom _, Stmt.Raise _, Stmt.Return _, Stmt.Yield _ -> { }
       }
     }
   }
@@ -499,6 +499,17 @@ public final class ScopeAnalyzer {
         collectFunction(def, scope);
       }
       case Stmt.Import(var items, _, _) -> {
+        for (var item : items) {
+          var name = item.boundName();
+          if (scope.globals.contains(name)) {
+            checkGlobalBindingOrder(name, item.line(), item.column(), scope);
+          } else {
+            scope.locals.add(name);
+            scope.recordAssignment(name, inLoop);
+          }
+        }
+      }
+      case Stmt.ImportFrom(_, var items, _, _) -> {
         for (var item : items) {
           var name = item.boundName();
           if (scope.globals.contains(name)) {
@@ -824,7 +835,8 @@ public final class ScopeAnalyzer {
           resolveExpr(message.get(), frame);
         }
       }
-      case Stmt.Import _ -> { }  // an import binds a name, it evaluates no expression
+      case Stmt.Import _,
+           Stmt.ImportFrom _ -> { }  // an import binds names, it evaluates no expression
       case Stmt.Global _ -> { }  // a compile-time declaration, it reads no name
       case Stmt.Raise(var exception, _, _) -> resolveExpr(exception, frame);
       case Stmt.Try(var body, var handlers, var orElse, var finallyBody, _, _) -> {
@@ -1295,6 +1307,13 @@ public final class ScopeAnalyzer {
         return Optional.of(out);
       }
       case Stmt.Import(var items, _, _) -> {
+        var out = new LinkedHashSet<>(assigned);
+        for (var item : items) {
+          out.add(item.boundName());
+        }
+        return Optional.of(out);
+      }
+      case Stmt.ImportFrom(_, var items, _, _) -> {
         var out = new LinkedHashSet<>(assigned);
         for (var item : items) {
           out.add(item.boundName());

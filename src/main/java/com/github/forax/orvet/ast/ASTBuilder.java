@@ -68,6 +68,9 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.If_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Import_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Import_nameContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Import_fromContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Import_from_as_nameContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Import_from_as_namesContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.Import_from_targetsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.In_bitwise_orContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.InversionContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Is_bitwise_orContext;
@@ -437,7 +440,7 @@ public final class ASTBuilder {
   private Stmt importStmt(Import_stmtContext ctx) {
     var importName = one(ctx, Import_nameContext.class);
     if (importName == null) {
-      throw unsupported("from import", one(ctx, Import_fromContext.class));
+      return importFromStmt(one(ctx, Import_fromContext.class));
     }
     var items = new ArrayList<Stmt.ImportItem>();
     for (var dottedAsName : all(one(importName, Dotted_as_namesContext.class), Dotted_as_nameContext.class)) {
@@ -448,6 +451,27 @@ public final class ASTBuilder {
       items.add(new Stmt.ImportItem(dottedName(dottedName), alias, line(dottedAsName), column(dottedAsName)));
     }
     return new Stmt.Import(items, line(ctx), column(ctx));
+  }
+
+  private Stmt importFromStmt(Import_fromContext ctx) {
+    for (var child : ctx.children) {
+      if (child instanceof TerminalNode terminal && terminal.getText().startsWith(".")) {
+        throw unsupported("relative import", terminal);
+      }
+    }
+    var targets = one(ctx, Import_from_targetsContext.class);
+    var asNames = one(targets, Import_from_as_namesContext.class);
+    if (asNames == null) {  // the '*' alternative
+      throw unsupported("wildcard import", targets);
+    }
+    var items = new ArrayList<Stmt.ImportFromItem>();
+    for (var asName : all(asNames, Import_from_as_nameContext.class)) {
+      var names = all(asName, NameContext.class);
+      var name = identifier(names.get(0));
+      var alias = names.size() == 2 ? identifier(names.get(1)) : null;
+      items.add(new Stmt.ImportFromItem(name, alias, line(asName), column(asName)));
+    }
+    return new Stmt.ImportFrom(dottedName(one(ctx, Dotted_nameContext.class)), items, line(ctx), column(ctx));
   }
 
   /// The dotted name of a module, `a.b.c`.
