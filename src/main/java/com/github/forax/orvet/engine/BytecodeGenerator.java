@@ -8,7 +8,7 @@ import com.github.forax.orvet.ast.Target;
 import com.github.forax.orvet.ast.UnsupportedSyntaxException;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionAnalysis;
 import com.github.forax.orvet.engine.ScopeAnalyzer.FunctionScope;
-import com.github.forax.orvet.rt.Dictionary;
+import com.github.forax.orvet.rt.RT.Dictionary;
 import com.github.forax.orvet.rt.PyDict;
 import com.github.forax.orvet.rt.PyFunction;
 import com.github.forax.orvet.rt.PyTuple;

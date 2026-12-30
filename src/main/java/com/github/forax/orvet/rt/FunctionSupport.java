@@ -3,6 +3,7 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.engine.BytecodeGenerator;
 import com.github.forax.orvet.engine.ScopeAnalyzer;
+import com.github.forax.orvet.rt.RT.Dictionary;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.intrinsic.IntrinsicSupport;
 import com.github.forax.orvet.rt.intrinsic.TupleIntrinsics;
@@ -20,7 +21,6 @@ import java.util.List;
 
 import static java.lang.invoke.MethodHandles.arrayElementGetter;
 import static java.lang.invoke.MethodHandles.collectArguments;
-import static java.lang.invoke.MethodHandles.constant;
 import static java.lang.invoke.MethodHandles.dropArguments;
 import static java.lang.invoke.MethodHandles.exactInvoker;
 import static java.lang.invoke.MethodHandles.filterArguments;

@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyTypeError;
 
@@ -8,10 +9,34 @@ import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 
 /// Contains all bootstrap methods entry points
 public final class RT {
+  public static final class Dictionary {
+    private final ArrayList<Stmt.FunctionDef> functions;
+
+    public Dictionary() {
+      this.functions = new ArrayList<>();
+      super();
+    }
+
+    public int register(Stmt.FunctionDef function) {
+      var index = functions.size();
+      functions.add(function);
+      return index;
+    }
+
+    public Stmt.FunctionDef lookup(int index) {
+      var function =  functions.get(index);
+      if (function == null) {
+        throw new AssertionError("function not found: " + index);
+      }
+      return function;
+    }
+  }
+
   private static final class FunctionClassLoader extends ClassLoader {
     private final ModuleContext context;
     private final Dictionary dictionary;

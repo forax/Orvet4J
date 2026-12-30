@@ -5,7 +5,7 @@ import com.github.forax.orvet.ast.Expr;
 import com.github.forax.orvet.ast.Script;
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.ast.Target;
-import com.github.forax.orvet.rt.Dictionary;
+import com.github.forax.orvet.rt.RT.Dictionary;
 import com.github.forax.orvet.rt.ForeignPythonRuntimeContext;
 import com.github.forax.orvet.rt.ModuleContext;
 import com.github.forax.orvet.rt.PyGenerator;
