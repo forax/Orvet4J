@@ -908,7 +908,11 @@ public final class ScopeAnalyzer {
   private static void collectComprehensionTargetNames(Target target, Set<String> names) {
     switch (target) {
       case Target.NameTarget t -> names.add(t.id());
-      case Target.SequenceTarget t -> t.elements().forEach(element -> collectComprehensionTargetNames(element, names));
+      case Target.SequenceTarget t -> {
+        for (var element : t.elements()) {
+          collectComprehensionTargetNames(element, names);
+        }
+      }
       case Target.StarTarget t -> collectComprehensionTargetNames(t.target(), names);
       case Target.SubscriptTarget _ -> { }
     }
