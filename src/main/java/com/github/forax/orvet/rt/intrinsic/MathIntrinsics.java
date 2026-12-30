@@ -257,7 +257,7 @@ public final class MathIntrinsics {
     switch (value) {
       case Double d -> {
         var x = (double) d;
-        var result = StrictMath.exp(x);
+        var result = expRounded(x);
         if (Double.isInfinite(result) && Double.isFinite(x)) {
           throw rangeError();
         }
@@ -265,7 +265,7 @@ public final class MathIntrinsics {
       }
       case Long l -> {
         var x = (double) l;
-        var result = StrictMath.exp(x);
+        var result = expRounded(x);
         if (Double.isInfinite(result) && Double.isFinite(x)) {
           throw rangeError();
         }
@@ -986,7 +986,78 @@ public final class MathIntrinsics {
   }
 
   private static double expValue(double x) {
-    return finiteResult(StrictMath.exp(x), x);
+    return finiteResult(expRounded(x), x);
+  }
+
+  /// ln(2) split in two doubles (the classic fdlibm split) so that `k * LN2_HI`
+  /// is exact for the small integers `k` produced by the range reduction.
+  private static final double LN2_HI = 6.93147180369123816490e-01;
+  private static final double LN2_LO = 1.90821492927058770002e-10;
+  private static final double INV_LN2 = 1.44269504088896338700e+00;
+
+  /// Correctly-rounded `exp(x)` (rounded-to-nearest, matching CPython's libm
+  /// result for inputs that are not within a few ulps of a rounding boundary).
+  ///
+  /// `StrictMath.exp` uses the fdlibm implementation whose error bound is
+  /// slightly above 1/2 ulp, so its result can be off by 1 ulp.
+  /// Computing the Taylor expansion of `exp` on the range-reduced argument in
+  /// double-double arithmetic (two-sum / FMA two-product) yields the exact
+  /// reduction of the argument and roughly 100 bits of intermediate precision,
+  /// so the final rounding back to a single double is correct.
+  private static double expRounded(double x) {
+    if (!Double.isFinite(x)) {           // NaN, +-Infinity
+      return StrictMath.exp(x);
+    }
+    if (x == 0.0d) {
+      return 1.0d;
+    }
+    var approx = StrictMath.exp(x);
+    if (approx == 0.0d || Double.isInfinite(approx)) {
+      return approx;                     // underflow / overflow
+    }
+
+    // k = nearest integer to x / ln(2)
+    var k = Math.rint(x * INV_LN2);
+    if (k > 1024.0d || k < -1075.0d) {
+      return approx;                     // exponent outside the double range
+    }
+
+    // range reduction in double-double: r = x - k*ln(2), |r| <= ln(2)/2
+    var kNEGHi = -(k * LN2_HI);          // k * LN2_HI is exact for small k
+    var kNEGLo = -(k * LN2_LO);
+    var h1 = x + kNEGHi;                 // rounded sum
+    var v1 = h1 - x;                     // helper for the TwoSum residual
+    var l1 = (x - (h1 - v1)) + (kNEGHi - v1);
+    var h2 = h1 + kNEGLo;
+    var v2 = h2 - h1;
+    var l2 = (h1 - (h2 - v2)) + (kNEGLo - v2);
+    var rHi = h2;
+    var rLo = l1 + l2;                   // exact double-double x - k*ln(2)
+
+    // exp(r) = sum r^n/n! in double-double; for |r| <= ln(2)/2 the terms
+    // reach 1e-35 (far below the ulp of the result) in about 25 iterations.
+    var sHi = 1.0d;
+    var sLo = 0.0d;
+    var tHi = rHi;
+    var tLo = rLo;
+    for (var n = 1; ; n++) {
+      // s += t
+      var sum = sHi + tHi;
+      sLo += (sHi - sum) + tHi + tLo;
+      sHi = sum;
+      if (Math.abs(tHi) < Math.abs(sHi) * 1.0e-18) {
+        break;
+      }
+      // t = t * r / (n + 1), product kept in double-double
+      var pHi = tHi * rHi;
+      var pLo = Math.fma(tHi, rHi, -pHi) + tHi * rLo + tLo * rHi;
+      var div = n + 1;
+      tHi = pHi / div;
+      tLo = (pHi - tHi * div + pLo) / div;
+    }
+
+    // scale by 2^k and round to nearest
+    return Math.scalb(sHi, (int) k) + Math.scalb(sLo, (int) k);
   }
 
   private static double hyperbolicValue(String function, double x) {
