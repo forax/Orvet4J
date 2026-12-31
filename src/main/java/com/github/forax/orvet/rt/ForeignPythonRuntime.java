@@ -177,7 +177,7 @@ final class ForeignPythonRuntime {
     NEXT("_orvet_next"),
     OPEN("open"),
     LOOKUP_SPECIAL("_orvet_lookup_special"),
-    EXCEPTION_TRIPLE("_orvet_exception_triple");
+    EXIT_WITH_EXCEPTION("_orvet_exit_with_exception");
 
     private final String name;
 
@@ -394,9 +394,7 @@ final class ForeignPythonRuntime {
 
       def _orvet_lookup_special(obj, name):
           # the type-level special-method lookup of the context-manager protocol, the Python
-          # equivalent of CPython's _PyObject_LookupSpecial: the attribute is searched on the
-          # type (never on the instance, so an instance attribute can not shadow a special
-          # method) and bound through its descriptor protocol when it defines one.
+          # equivalent of CPython's _PyObject_LookupSpecial.
           value = getattr(type(obj), name, None)
           if value is None:
               return None
@@ -405,14 +403,15 @@ final class ForeignPythonRuntime {
               return getter(obj, type(obj))
           return value
 
-      def _orvet_exception_triple(type_name, detail):
-          # the (type, value, traceback) triple passed to __exit__ when the body of a `with`
-          # fails; the traceback is always None because the Java side does not carry one.
+      def _orvet_exit_with_exception(exit, type_name, detail):
+          # the exceptional exit of a `with` statement: rebuilds the exception
+          # from the information the Java side preserves (the exception class name and the
+          # message).
           import builtins as _orvet_builtins
           cls = getattr(_orvet_builtins, type_name, None)
           if not isinstance(cls, type) or not issubclass(cls, BaseException):
               cls = RuntimeError
-          return (cls, cls(detail), None)
+          return bool(exit(cls, cls(detail), None))
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
@@ -958,8 +957,8 @@ final class ForeignPythonRuntime {
     return invoke(callable(CallableKind.GETATTR), receiver, name);
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // context-manager protocol
+
+  // -- context-manager protocol
 
   /// Resolves the special methods `__enter__` and `__exit__` on the type of a foreign manager
   public ResolvedContextManager resolveContextManager(PyForeignObject manager) {
@@ -984,23 +983,15 @@ final class ForeignPythonRuntime {
     }
   }
 
-  /// The Python exception triple `(type, value, traceback)` describing `throwable` for the
-  /// exceptional `__exit__` call of a foreign context manager, built inside CPython by the
-  /// prelude helper `_orvet_exception_triple`.
-  ///
-  /// The original Python exception object of a translated JEP exception is not available on
-  /// the Java side (JEP exceptions only preserve the type name, the message and the Python
-  /// frames as a stack trace), so the triple is reconstructed from the information that
-  /// [ForeignSupport#translate] preserves: the Python exception class is looked up by name
-  /// among the CPython builtins, the exception value is an instance of it carrying the
-  /// message, and the traceback is explicitly `None` rather than an invented one.
-  Object exceptionTriple(Throwable throwable) {
+  /// The exceptional exit of the foreign context manager.
+  boolean exitWithException(PyCallable exit, Throwable throwable) {
     checkOwnerThread();
+    drainReferences();
     var typeName = pythonExceptionTypeName(throwable);
     var detail = String.valueOf(throwable.getMessage());
     try {
-      var triple = callable(CallableKind.EXCEPTION_TRIPLE).callAs(PyObject.class, typeName, detail);
-      return wrap(triple);
+      return callable(CallableKind.EXIT_WITH_EXCEPTION)
+          .callAs(Boolean.class, exit, typeName, detail);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }

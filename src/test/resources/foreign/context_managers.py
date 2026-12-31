@@ -78,6 +78,54 @@ class FalsyExit:
         return []
 
 
+class BoolResult:
+    """A truthy/falsy object decided by a custom `__bool__`."""
+
+    def __init__(self, truthy):
+        self.truthy = truthy
+
+    def __bool__(self):
+        return self.truthy
+
+
+class BoolExit:
+    """A context manager whose `__exit__` returns a `BoolResult`, so the suppression
+    decision goes through the `__bool__` protocol."""
+
+    def __init__(self, truthy):
+        self.truthy = truthy
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        return BoolResult(self.truthy)
+
+
+class LenResult:
+    """A truthy/falsy object decided by a custom `__len__`, with no `__bool__`."""
+
+    def __init__(self, length):
+        self.length = length
+
+    def __len__(self):
+        return self.length
+
+
+class LenExit:
+    """A context manager whose `__exit__` returns a `LenResult`, so the suppression
+    decision goes through the `__len__` protocol."""
+
+    def __init__(self, length):
+        self.length = length
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        return LenResult(self.length)
+
+
 class FailingEnter:
     """`__enter__` raises; `__exit__` must never run."""
 

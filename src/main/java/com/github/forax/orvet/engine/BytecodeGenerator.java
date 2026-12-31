@@ -1007,27 +1007,18 @@ public final class BytecodeGenerator {
       finalizers.removeLast();
       openRegions.removeLast();
 
-      // normal completion: __exit__(None, None, None), its result is ignored
+      // normal completion: __exit__(None, None, None), result is ignored
       emitWithExitNormal(resolved);
       mv.visitJumpInsn(GOTO, withEnd);
 
-      // exceptional completion: __exit__(type, value, traceback) receives the exception of the
-      // protected range; a truthy result suppresses it, otherwise it is rethrown unchanged
+      // exceptional completion: __exit__(cls, details, None)
       mv.visitLabel(handler);
       var throwable = allocate();
       mv.visitVarInsn(ASTORE, throwable);
       mv.visitVarInsn(ALOAD, resolved);
       mv.visitVarInsn(ALOAD, throwable);
-      intrinsic(CONTEXT_MANAGER, "$exceptionTriple$", BINARY);
-      var triple = allocate();
-      mv.visitVarInsn(ASTORE, triple);
-      mv.visitVarInsn(ALOAD, resolved);
-      loadTripleElement(triple, 0);
-      loadTripleElement(triple, 1);
-      loadTripleElement(triple, 2);
-      intrinsic(CONTEXT_MANAGER, "$exit$", QUATERNARY);
-      truthy();
-      mv.visitJumpInsn(IFNE, withEnd);  // truthy __exit__: the exception is suppressed
+      intrinsic(CONTEXT_MANAGER, "$exitWithException$", BINARY_BOOL);
+      mv.visitJumpInsn(IFNE, withEnd);
       mv.visitVarInsn(ALOAD, throwable);
       mv.visitInsn(ATHROW);
 
@@ -1046,15 +1037,6 @@ public final class BytecodeGenerator {
       pushNone(mv);
       intrinsic(CONTEXT_MANAGER, "$exit$", QUATERNARY);
       mv.visitInsn(POP);
-    }
-
-    /// Loads the element {@code index} of the Python exception triple held in local
-    /// {@code triple}: a foreign tuple unpacked with the item intrinsic, which dispatches to
-    /// `operator.getitem` for a foreign container.
-    private void loadTripleElement(int triple, int index) {
-      mv.visitVarInsn(ALOAD, triple);
-      condy("Ljava/lang/Long;", BSM_CONST, (long) index);
-      intrinsic(ITEM, "$getItem$", BINARY);
     }
 
     /// The copies of every exit action from {@code depth} (inclusive) to the innermost one, in

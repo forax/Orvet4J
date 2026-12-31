@@ -1617,6 +1617,52 @@ public final class ForeignPythonRuntimeTest {
     }
 
     @Test
+    public void customBoolExitResultDecidesSuppression() throws IOException {
+      // a result whose __bool__ returns true suppresses the body exception
+      assertEquals("suppressed\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.BoolExit(True):
+              raise ValueError('x')
+          print('suppressed')
+          """));
+      // a result whose __bool__ returns false does not
+      assertRaises(PyValueError.class, """
+          import context_managers
+          with context_managers.BoolExit(False):
+              raise ValueError('x')
+          """);
+    }
+
+    @Test
+    public void customLenExitResultDecidesSuppression() throws IOException {
+      // a result without __bool__ is decided by __len__
+      assertEquals("suppressed\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.LenExit(3):
+              raise ValueError('x')
+          print('suppressed')
+          """));
+      assertRaises(PyValueError.class, """
+          import context_managers
+          with context_managers.LenExit(0):
+              raise ValueError('x')
+          """);
+    }
+
+    @Test
+    public void javaSideErrorReachesExitAsRuntimeError() throws IOException {
+      // `(-2.0) ** 0.5` raises a plain Java error, not a translated Python exception: the
+      // fallback of the exceptional exit reports it to __exit__ as a RuntimeError
+      assertEquals("('enter', 'exit RuntimeError')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Suppressing(log):
+              (-2.0) ** 0.5
+          print(log.entries())
+          """));
+    }
+
+    @Test
     public void failingEnterDoesNotCallExit() throws IOException {
       assertEquals("caught enter failed\n('enter',)\n", runCaptureOutput("""
           import context_managers
