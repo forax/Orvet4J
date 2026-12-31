@@ -1701,6 +1701,76 @@ public final class ForeignPythonRuntimeTest {
     }
 
     @Test
+    public void pythonSideErrorReachesExitAsTheOriginalException() throws IOException {
+      assertEquals("caught context_managers.CustomError: boom\n"
+          + "('enter', 'exit CustomError str=boom tb=True identical=True code=42')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              try:
+                  with context_managers.Recording(log):
+                      context_managers.raise_custom_error()
+              except Exception as e:
+                  print('caught', e)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void nestedManagersReceiveTheSameExceptionInstance() throws IOException {
+      assertEquals("caught boom\n"
+          + "('enter', 'enter',"
+          + " 'exit ValueError str=boom tb=True identical=True code=-',"
+          + " 'exit ValueError str=boom tb=True identical=True code=-')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              try:
+                  with context_managers.Recording(log):
+                      with context_managers.Recording(log):
+                          context_managers.raise_value_error()
+              except ValueError as e:
+                  print('caught', e)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void builtinPythonErrorReachesExitAsTheOriginalException() throws IOException {
+      assertEquals("caught boom\n"
+          + "('enter', 'exit ValueError str=boom tb=True identical=True code=-')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              try:
+                  with context_managers.Recording(log):
+                      context_managers.raise_value_error()
+              except ValueError as e:
+                  print('caught', e)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void javaSideErrorFollowsTheReconstructionFallback() throws IOException {
+      // a Java-side exception has no original CPython exception,
+      // it fallbacks to reconstruction
+      var out = runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.Recording(log, True):
+                  (-2.0) ** 0.5
+          except NotImplementedError:
+              print('caught unsupported')
+          print(log.entries())
+          """);
+      assertTrue(out.contains("caught unsupported"), out);
+      assertTrue(out.contains("'exit RuntimeError"), out);
+      assertTrue(out.contains("tb=False identical=False code=-"), out);
+    }
+
+    @Test
     public void truthyNormalExitResultIsIgnored() throws IOException {
       assertEquals("after\n", runCaptureOutput("""
           import context_managers

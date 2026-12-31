@@ -31,6 +31,7 @@ import jep.JepConfig;
 import jep.JepException;
 import jep.MainInterpreter;
 import jep.PyConfig;
+import jep.PythonException;
 import jep.SharedInterpreter;
 import jep.python.PyObject;
 import jep.python.PyCallable;
@@ -403,10 +404,12 @@ final class ForeignPythonRuntime {
               return getter(obj, type(obj))
           return value
 
-      def _orvet_exit_with_exception(exit, type_name, detail):
-          # the exceptional exit of a `with` statement: rebuilds the exception
-          # from the information the Java side preserves (the exception class name and the
-          # message).
+      def _orvet_exit_with_exception(original, exit, type_name, detail):
+          if original is not None:
+              return bool(exit(type(original), original, original.__traceback__))
+
+          # rebuilt from the information the Java side preserves
+          # (the exception class name and the message)
           import builtins as _orvet_builtins
           cls = getattr(_orvet_builtins, type_name, None)
           if not isinstance(cls, type) or not issubclass(cls, BaseException):
@@ -987,14 +990,32 @@ final class ForeignPythonRuntime {
   boolean exitWithException(PyCallable exit, Throwable throwable) {
     checkOwnerThread();
     drainReferences();
-    var typeName = pythonExceptionTypeName(throwable);
-    var detail = String.valueOf(throwable.getMessage());
+    var original = originalPythonException(throwable);
+    String typeName;
+    String detail;
+    if (original == null) {
+      typeName = pythonExceptionTypeName(throwable);
+      detail = throwable.getMessage();
+    } else {
+      typeName = null;
+      detail = null;
+    }
     try {
       return callable(CallableKind.EXIT_WITH_EXCEPTION)
-          .callAs(Boolean.class, exit, typeName, detail);
+          .callAs(Boolean.class, original, exit, typeName, detail);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
+  }
+
+  /// Find the original CPython exception if it exists.
+  private static PyObject originalPythonException(Throwable throwable) {
+    for (var cause = throwable; cause != null; cause = cause.getCause()) {
+      if (cause instanceof PythonException pythonException) {
+        return pythonException.getPythonException();
+      }
+    }
+    return null;
   }
 
   /// The Python name of the exception type of `throwable`: the runtime exception classes are

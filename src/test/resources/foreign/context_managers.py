@@ -204,3 +204,59 @@ shadowing_instance.__exit__ = lambda exc_type, exc, tb: False
 
 # an instance whose type defines no special method at all, only its attributes do
 only_instance_methods = OnlyInstanceMethods()
+
+
+class CustomError(Exception):
+    """A custom exception with an extra attribute, raised (and retained) by
+    `raise_custom_error`; it has no Orvet equivalent, so it crosses the Java
+    boundary as a generic exception."""
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.code = 42
+
+
+# the exception instances raised by `raise_custom_error` and `raise_value_error`,
+# retained so the tests can verify which exception object `__exit__` receives
+raised_errors = []
+
+
+def raise_custom_error():
+    """Retains the raised instance in `raised_errors` and raises it."""
+    error = CustomError('boom')
+    error.code = 42
+    raised_errors.append(error)
+    raise error
+
+
+def raise_value_error():
+    """Retains a built-in `ValueError` in `raised_errors` and raises it."""
+    error = ValueError('boom')
+    raised_errors.append(error)
+    raise error
+
+
+class Recording:
+    """A context manager recording everything the exceptional exit receives into the
+    foreign `log`: the exception type name, the message of the exception, whether a
+    traceback is present, whether the exception is one of the instances retained in
+    `raised_errors` and the value of the custom attribute `code`; `suppress=True`
+    requests an exception suppression (reported as a NotImplementedError by Orvet4J)."""
+
+    def __init__(self, log, suppress=False):
+        self.log = log
+        self.suppress = suppress
+
+    def __enter__(self):
+        self.log.record('enter')
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.log.record('exit -')
+            return False
+        identical = any(error is exc for error in raised_errors)
+        self.log.record('exit %s str=%s tb=%s identical=%s code=%s'
+                        % (exc_type.__name__, exc, tb is not None, identical,
+                           getattr(exc, 'code', '-')))
+        return self.suppress
