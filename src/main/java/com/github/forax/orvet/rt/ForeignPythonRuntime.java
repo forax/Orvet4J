@@ -426,7 +426,8 @@ final class ForeignPythonRuntime {
           try:
               raise exc
           except BaseException:
-              # `exc` is now the active exception; drop the frame added by `raise`
+              # `exc` is the active exception (sys.exception())
+              # and copy back the traceback so the current fonction frame is not visible
               exc.__traceback__ = tb
               try:
                   return bool(exit(type(exc), exc, tb))
