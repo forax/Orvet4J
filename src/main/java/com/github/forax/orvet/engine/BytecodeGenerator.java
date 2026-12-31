@@ -1011,14 +1011,13 @@ public final class BytecodeGenerator {
       emitWithExitNormal(resolved);
       mv.visitJumpInsn(GOTO, withEnd);
 
-      // exceptional completion: __exit__(cls, details, None)
       mv.visitLabel(handler);
       var throwable = allocate();
       mv.visitVarInsn(ASTORE, throwable);
       mv.visitVarInsn(ALOAD, resolved);
       mv.visitVarInsn(ALOAD, throwable);
-      intrinsic(CONTEXT_MANAGER, "$exitWithException$", BINARY_BOOL);
-      mv.visitJumpInsn(IFNE, withEnd);
+      intrinsic(CONTEXT_MANAGER, "$exitWithException$", BINARY);
+      mv.visitInsn(POP);
       mv.visitVarInsn(ALOAD, throwable);
       mv.visitInsn(ATHROW);
 

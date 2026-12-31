@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import jep.python.PyCallable;
 
 public final class ResolvedContextManager {
@@ -26,7 +27,10 @@ public final class ResolvedContextManager {
   }
 
   /// Invokes the resolved `__exit__` extracting the information from the `throwable`.
-  public boolean exit(Throwable throwable) {
-    return manager.runtime().exitWithException(exit, throwable);
+  public Object exit(Throwable throwable) {
+    if (manager.runtime().exitWithException(exit, throwable)) {
+      throw new PyNotImplementedError("context manager exception suppression is not implemented");
+    }
+    return false;
   }
 }

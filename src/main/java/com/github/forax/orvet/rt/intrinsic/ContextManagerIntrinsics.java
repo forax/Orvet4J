@@ -46,7 +46,7 @@ public final class ContextManagerIntrinsics {
   /// Invokes the `__exit__` resolved by [$resolve$] with (exceptionType, exception, None),
   /// the exceptionType and the exception are computed from the `throwable`.
   @Intrinsic
-  public static boolean $exitWithException$(Object context, Object throwable) {
+  public static Object $exitWithException$(Object context, Object throwable) {
     if (!(throwable instanceof Throwable failure)) {
       throw new AssertionError("not a throwable: " + throwable);
     }

@@ -34,7 +34,9 @@ class Manager:
 
 
 class Suppressing:
-    """A context manager whose `__exit__` suppresses any exception of the suite."""
+    """A context manager whose `__exit__` returns true on an exceptional exit, requesting
+    an exception suppression; Orvet4J does not support suppression and reports it with a
+    NotImplementedError instead of resuming after the with."""
 
     def __init__(self, log):
         self.log = log
@@ -49,7 +51,9 @@ class Suppressing:
 
 
 class ValueErrorSuppressor:
-    """A context manager suppressing only the `ValueError` exceptions of the suite."""
+    """A context manager whose `__exit__` returns true only for the `ValueError` exceptions
+    of the suite, requesting a suppression; Orvet4J does not support suppression and reports
+    it with a NotImplementedError instead of resuming after the with."""
 
     def __enter__(self):
         return 'value'
@@ -89,8 +93,8 @@ class BoolResult:
 
 
 class BoolExit:
-    """A context manager whose `__exit__` returns a `BoolResult`, so the suppression
-    decision goes through the `__bool__` protocol."""
+    """A context manager whose `__exit__` returns a `BoolResult`, so the truthiness of the
+    exceptional-exit result goes through the `__bool__` protocol."""
 
     def __init__(self, truthy):
         self.truthy = truthy
@@ -113,8 +117,8 @@ class LenResult:
 
 
 class LenExit:
-    """A context manager whose `__exit__` returns a `LenResult`, so the suppression
-    decision goes through the `__len__` protocol."""
+    """A context manager whose `__exit__` returns a `LenResult`, so the truthiness of the
+    exceptional-exit result goes through the `__len__` protocol."""
 
     def __init__(self, length):
         self.length = length

@@ -8,10 +8,12 @@ import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyImportError;
 import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
+import com.github.forax.orvet.rt.error.PyNotImplementedError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
+import com.github.forax.orvet.rt.error.UnimplementedFeatureError;
 import jep.python.PyObject;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -1572,28 +1574,51 @@ public final class ForeignPythonRuntimeTest {
     }
 
     @Test
-    public void truthyExitSuppressesTheException() throws IOException {
-      assertEquals("('enter', 'exit ValueError')\nafter\n", runCaptureOutput("""
+    public void assignmentInWithBodyIsVisibleAfterwards() throws IOException {
+      assertEquals("1\n('enter a', 'exit a -')\n", runCaptureOutput("""
           import context_managers
           log = context_managers.Log()
-          with context_managers.Suppressing(log):
-              raise ValueError('suppressed')
+          def f():
+              with context_managers.Manager('a', log) as n:
+                  v = 1
+              return v
+          print(f())
           print(log.entries())
-          print('after')
           """));
     }
 
     @Test
+    public void truthyExitRequestsUnsupportedSuppression() throws IOException {
+      assertEquals("caught unsupported\n('enter', 'exit ValueError')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.Suppressing(log):
+                  raise ValueError('suppressed')
+          except NotImplementedError as e:
+              print('caught unsupported')
+          print(log.entries())
+          """));
+
+      assertRaises(PyNotImplementedError.class, """
+          import context_managers
+          with context_managers.Suppressing(context_managers.Log()):
+              raise ValueError('suppressed')
+          print('unreachable')
+          """);
+    }
+
+    @Test
     public void selectiveSuppressionByExceptionClass() throws IOException {
-      assertEquals("suppressed\n", runCaptureOutput("""
+      assertEquals("caught unsupported\n", runCaptureOutput("""
           import context_managers
           try:
               with context_managers.ValueErrorSuppressor():
                   raise ValueError('gone')
-          except ValueError:
-              print('propagated')
-          print('suppressed')
+          except NotImplementedError:
+              print('caught unsupported')
           """));
+
       assertRaises(PyTypeError.class, """
           import context_managers
           with context_managers.ValueErrorSuppressor():
@@ -1603,12 +1628,13 @@ public final class ForeignPythonRuntimeTest {
 
     @Test
     public void nonBooleanExitResultsAreDecidedByTruthiness() throws IOException {
-      assertEquals("suppressed\n", runCaptureOutput("""
+      assertRaises(PyNotImplementedError.class, """
           import context_managers
           with context_managers.TruthyExit():
               raise ValueError('x')
-          print('suppressed')
-          """));
+          print('unreachable')
+          """);
+
       assertRaises(PyValueError.class, """
           import context_managers
           with context_managers.FalsyExit():
@@ -1618,14 +1644,15 @@ public final class ForeignPythonRuntimeTest {
 
     @Test
     public void customBoolExitResultDecidesSuppression() throws IOException {
-      // a result whose __bool__ returns true suppresses the body exception
-      assertEquals("suppressed\n", runCaptureOutput("""
+      assertEquals("caught unsupported\n", runCaptureOutput("""
           import context_managers
-          with context_managers.BoolExit(True):
-              raise ValueError('x')
-          print('suppressed')
+          try:
+              with context_managers.BoolExit(True):
+                  raise ValueError('x')
+          except NotImplementedError:
+              print('caught unsupported')
           """));
-      // a result whose __bool__ returns false does not
+
       assertRaises(PyValueError.class, """
           import context_managers
           with context_managers.BoolExit(False):
@@ -1635,13 +1662,15 @@ public final class ForeignPythonRuntimeTest {
 
     @Test
     public void customLenExitResultDecidesSuppression() throws IOException {
-      // a result without __bool__ is decided by __len__
-      assertEquals("suppressed\n", runCaptureOutput("""
+      assertEquals("caught unsupported\n", runCaptureOutput("""
           import context_managers
-          with context_managers.LenExit(3):
-              raise ValueError('x')
-          print('suppressed')
+          try:
+              with context_managers.LenExit(3):
+                  raise ValueError('x')
+          except NotImplementedError:
+              print('caught unsupported')
           """));
+
       assertRaises(PyValueError.class, """
           import context_managers
           with context_managers.LenExit(0):
@@ -1652,13 +1681,32 @@ public final class ForeignPythonRuntimeTest {
     @Test
     public void javaSideErrorReachesExitAsRuntimeError() throws IOException {
       // `(-2.0) ** 0.5` raises a plain Java error, not a translated Python exception: the
-      // fallback of the exceptional exit reports it to __exit__ as a RuntimeError
-      assertEquals("('enter', 'exit RuntimeError')\n", runCaptureOutput("""
+      // fallback of the exceptional exit reports it to __exit__ as a RuntimeError.
+      assertEquals("caught unsupported\n('enter', 'exit RuntimeError')\n", runCaptureOutput("""
           import context_managers
           log = context_managers.Log()
-          with context_managers.Suppressing(log):
-              (-2.0) ** 0.5
+          try:
+              with context_managers.Suppressing(log):
+                  (-2.0) ** 0.5
+          except NotImplementedError:
+              print('caught unsupported')
           print(log.entries())
+          """));
+
+      assertRaises(UnimplementedFeatureError.class, """
+          import context_managers
+          with context_managers.Manager('a', context_managers.Log()):
+              (-2.0) ** 0.5
+          """);
+    }
+
+    @Test
+    public void truthyNormalExitResultIsIgnored() throws IOException {
+      assertEquals("after\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.TruthyExit():
+              pass
+          print('after')
           """));
     }
 
