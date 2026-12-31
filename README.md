@@ -53,6 +53,7 @@ Orvet targets the semantics of CPython 3.14 for its supported subset. It is not 
 |---|---|
 | Basic statements | Assignments, chained assignments, expression statements, `pass`, `return`, `global` |
 | Control flow | `if` / `elif` / `else`, `while`, `for`, `break`, `continue`, loop `else` |
+| `with` statement | `with` on foreign objects, multiple items, optional `as` targets, exception suppression and non-local exits |
 | Functions | Function definitions, nested functions, recursion, closures, lambdas |
 | Function arguments | Positional arguments, positional-only parameters, one `*args` parameter, keyword arguments,<br/> keyword-only parameters, default values and `**kwargs` for user-defined functions |
 | Numeric types | Integers, arbitrary-precision integer arithmetic, floating-point values and mixed integer/float arithmetic |
@@ -101,8 +102,8 @@ The following Python features are currently outside the supported subset:
 - `nonlocal` declarations: a closure can read a captured binding but can not assign to the
   enclosing function's variable.
 - Wildcard imports (`from module import *`), relative imports (`from .module import name`) and import alias stores.
-- Bare `raise`, `raise ... from ...`, `except*` and exception groups, custom exception
-  classes and `with`.
+- Bare `raise`, `raise ... from ...`, `except*` and exception groups and custom exception
+  classes.
 - Bytes literals and t-strings.
 - `*` / `**` argument unpacking at call sites and starred tuple/list display expressions.
 
@@ -113,7 +114,7 @@ Imports of Python modules are supported through the CPython foreign object integ
 The current implementation includes the following builtins:
 
 `abs`, `all`, `any`, `ascii`, `bin`, `bool`, `callable`, `chr`, `dict`, `divmod`, `float`, `format`, `frozenset`, `hash`,
-`hex`, `id`, `int`, `iter`, `len`, `list`, `max`, `min`, `oct`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
+`hex`, `id`, `input`, `int`, `iter`, `len`, `list`, `max`, `min`, `oct`, `open`, `ord`, `pow`, `print`, `range`, `repr`, `round`,
 `set`, `slice`, `sorted`, `str`, `sum`, `tuple` and `type`.
 
 

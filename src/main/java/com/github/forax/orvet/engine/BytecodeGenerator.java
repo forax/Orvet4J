@@ -29,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static org.objectweb.asm.Opcodes.*;
 
@@ -71,11 +72,13 @@ public final class BytecodeGenerator {
   private static final String ITEM = INTRINSICS + "ItemIntrinsics";
   private static final String STRING = INTRINSICS + "StringIntrinsics";
   private static final String FORMATTING = INTRINSICS + "FormattingIntrinsics";
+  private static final String CONTEXT_MANAGER = INTRINSICS + "ContextManagerIntrinsics";
 
   private static final String O = "Ljava/lang/Object;";
   private static final String UNARY = "(" + O + ")" + O;
   private static final String BINARY = "(" + O + O + ")" + O;
   private static final String TRINARY = "(" + O + O + O + ")" + O;
+  private static final String QUATERNARY = "(" + O + O + O + O + ")" + O;
   private static final String UNARY_BOOL = "(" + O + ")Z";
   private static final String BINARY_BOOL = "(" + O + O + ")Z";
   private static final String UNARY_STRING = "(" + O + ")Ljava/lang/String;";
@@ -268,6 +271,7 @@ public final class BytecodeGenerator {
     scope.childByDef().forEach(context::registerScope);
 
     emitter.block(def.body());
+    pushNone(mv);
     mv.visitFieldInsn(GETSTATIC, PY_NONE, "INSTANCE", "L" + PY_NONE + ";");
     mv.visitInsn(ARETURN);
     mv.visitMaxs(0, 0);
@@ -292,6 +296,10 @@ public final class BytecodeGenerator {
         internalName, null, "java/lang/Object", null);
     cw.visitSource("script", null);
     return cw;
+  }
+
+  private static void pushNone(MethodVisitor mv) {
+    mv.visitFieldInsn(GETSTATIC, PY_NONE, "INSTANCE", "L" + PY_NONE + ";");
   }
 
   private static UnsupportedSyntaxException unsupported(String construct, int line, int column) {
@@ -374,12 +382,11 @@ public final class BytecodeGenerator {
     private int selfSlot = -1;
     private Label breakTarget;
     private Label continueTarget;
-    /// The finalizers of the try/finally statements enclosing the code being generated,
-    /// innermost last; a return/break/continue exiting them emits a copy of each one.
-    private final ArrayList<Block> finalizers;
-    /// In lockstep with {@link #finalizers}: the state of each open try/finally, used to
-    /// split its protected ranges around the copies of its own finalizer.
-    private final ArrayList<OpenFinally> openFinallyStmts;
+    /// The exit actions of the protected regions (`try/finally` or __exit__ of `with`).
+    private final ArrayList<Consumer<Emitter>> finalizers;
+    /// In lockstep with [#finalizers]: the protected range of each open region, used to
+    /// split its own ranges around the copies of its own exit action.
+    private final ArrayList<OpenRegion> openRegions;
     /// The size of {@link #finalizers} at the entry of the loop owning the current
     /// break/continue target; the finalizers pushed after that point are exited by the transfer.
     private int breakFinallyDepth;
@@ -397,7 +404,7 @@ public final class BytecodeGenerator {
       this.slots = new HashMap<>();
       this.comprehensionFrames = new ArrayDeque<>();
       this.finalizers = new ArrayList<>();
-      this.openFinallyStmts = new ArrayList<>();
+      this.openRegions = new ArrayList<>();
       super();
     }
 
@@ -416,12 +423,12 @@ public final class BytecodeGenerator {
 
     /// A try/finally being generated: its protected range, its catch-all handler and the
     /// intervals of the copies of its own finalizer, which must be excluded from its ranges.
-    private static final class OpenFinally {
+    private static final class OpenRegion {
       final Label start;        // start of the protected range
-      final Label end;          // end of the protected range (body + handler bodies + else)
+      final Label end;          // end of the protected range
       final ArrayList<Label[]> excluded = new ArrayList<>();  // [from, to] intervals, in order
 
-      OpenFinally(Label start, Label end) {
+      OpenRegion(Label start, Label end) {
         this.start = start;
         this.end = end;
       }
@@ -778,7 +785,7 @@ public final class BytecodeGenerator {
           line(s.line());
           importFromStmt(s);
         }
-        case Stmt.Global s -> { }
+        case Stmt.Global _ -> { }
         case Stmt.Assert s -> {
           line(s.line());
           assertStmt(s);
@@ -792,6 +799,10 @@ public final class BytecodeGenerator {
         case Stmt.Try s -> {
           line(s.line());
           tryStmt(s);
+        }
+        case Stmt.With s -> {
+          line(s.line());
+          withStmt(s);
         }
       }
     }
@@ -857,10 +868,10 @@ public final class BytecodeGenerator {
       var normalEnd = new Label(); // end of the range protected by the catch-all of the finally
 
       var finallyBody = s.finallyBody().orElse(null);
-      var openFinally = finallyBody == null ? null : new OpenFinally(tryStart, normalEnd);
+      var openFinally = finallyBody == null ? null : new OpenRegion(tryStart, normalEnd);
       if (finallyBody != null) {
-        finalizers.add(finallyBody);
-        openFinallyStmts.add(openFinally);
+        finalizers.add(emitter -> emitter.block(finallyBody));
+        openRegions.add(openFinally);
       }
 
       // protected body
@@ -920,7 +931,7 @@ public final class BytecodeGenerator {
       if (finallyBody != null) {
         // the finalizer of this try is no longer active inside its own copies
         finalizers.removeLast();
-        openFinallyStmts.removeLast();
+        openRegions.removeLast();
 
         var afterFinally = new Label();
         var exceptionHandler = new Label();
@@ -942,31 +953,135 @@ public final class BytecodeGenerator {
       }
     }
 
-    /// The copies of every finalizer from {@code depth} (inclusive) to the innermost one, in
+    // ------------------------------------------------------------------ with
+
+    /// A `with` statement: every item is lowered as a nested single-item `with`, so
+    /// `with A() as a, B() as b: body` evaluates and enters A before evaluating and entering
+    /// B, and exits B before A. If entering B fails, the exceptional exit of A receives that
+    /// failure, like the nested form.
+    private void withStmt(Stmt.With s) {
+      emitWithItems(s.items(), 0, () -> block(s.body()));
+    }
+
+    private void emitWithItems(List<Stmt.WithItem> items, int index, Runnable body) {
+      if (index == items.size()) {
+        body.run();
+        return;
+      }
+      emitWithItem(items.get(index), () -> emitWithItems(items, index + 1, body));
+    }
+
+    /// One context manager, lowered as an exception-table range and explicit normal/exceptional
+    /// exit paths.
+    private void emitWithItem(Stmt.WithItem item, Runnable body) {
+      var resolved = allocate();
+
+      line(item.line());
+      expr(item.contextExpr());
+      intrinsic(CONTEXT_MANAGER, "$resolve$", UNARY);
+      mv.visitVarInsn(ASTORE, resolved);
+
+      mv.visitVarInsn(ALOAD, resolved);
+      intrinsic(CONTEXT_MANAGER, "$enter$", UNARY);
+
+      var tryStart = new Label();
+      var tryEnd = new Label();
+      var handler = new Label();
+      var withEnd = new Label();
+      var openWith = new OpenRegion(tryStart, tryEnd);
+      finalizers.add(emitter -> emitter.emitWithExitNormal(resolved));
+      openRegions.add(openWith);
+
+      // protected range: the optional `as` target and the suite
+      mv.visitLabel(tryStart);
+      var target = item.target().orElse(null);
+      if (target == null) {
+        mv.visitInsn(POP);  // the value of __enter__ is discarded
+      } else {
+        storeTarget(target);
+      }
+      body.run();
+      mv.visitLabel(tryEnd);
+
+      // the exit action of this manager is no longer active after its own protected range
+      finalizers.removeLast();
+      openRegions.removeLast();
+
+      // normal completion: __exit__(None, None, None), its result is ignored
+      emitWithExitNormal(resolved);
+      mv.visitJumpInsn(GOTO, withEnd);
+
+      // exceptional completion: __exit__(type, value, traceback) receives the exception of the
+      // protected range; a truthy result suppresses it, otherwise it is rethrown unchanged
+      mv.visitLabel(handler);
+      var throwable = allocate();
+      mv.visitVarInsn(ASTORE, throwable);
+      mv.visitVarInsn(ALOAD, resolved);
+      mv.visitVarInsn(ALOAD, throwable);
+      intrinsic(CONTEXT_MANAGER, "$exceptionTriple$", BINARY);
+      var triple = allocate();
+      mv.visitVarInsn(ASTORE, triple);
+      mv.visitVarInsn(ALOAD, resolved);
+      loadTripleElement(triple, 0);
+      loadTripleElement(triple, 1);
+      loadTripleElement(triple, 2);
+      intrinsic(CONTEXT_MANAGER, "$exit$", QUATERNARY);
+      truthy();
+      mv.visitJumpInsn(IFNE, withEnd);  // truthy __exit__: the exception is suppressed
+      mv.visitVarInsn(ALOAD, throwable);
+      mv.visitInsn(ATHROW);
+
+      mv.visitLabel(withEnd);
+      registerRanges(tryStart, tryEnd, openWith, handler, null);
+    }
+
+    /// The bytecode of the normal exit of the manager prepared in the local {@code prepared}:
+    /// {@code __exit__(None, None, None)}, its result ignored. This is both the inline call of
+    /// the normal completion path and the copy the finalizers mechanism emits at a
+    /// return/break/continue.
+    private void emitWithExitNormal(int prepared) {
+      mv.visitVarInsn(ALOAD, prepared);
+      pushNone(mv);
+      pushNone(mv);
+      pushNone(mv);
+      intrinsic(CONTEXT_MANAGER, "$exit$", QUATERNARY);
+      mv.visitInsn(POP);
+    }
+
+    /// Loads the element {@code index} of the Python exception triple held in local
+    /// {@code triple}: a foreign tuple unpacked with the item intrinsic, which dispatches to
+    /// `operator.getitem` for a foreign container.
+    private void loadTripleElement(int triple, int index) {
+      mv.visitVarInsn(ALOAD, triple);
+      condy("Ljava/lang/Long;", BSM_CONST, (long) index);
+      intrinsic(ITEM, "$getItem$", BINARY);
+    }
+
+    /// The copies of every exit action from {@code depth} (inclusive) to the innermost one, in
     /// innermost-to-outermost order; each copy is delimited by two labels excluded from the
-    /// protected ranges of the try that owns the finalizer. A NOP before each copy keeps the
+    /// protected ranges of the region that owns the action. A NOP before each copy keeps the
     /// segments in front of the excluded intervals non-empty.
     private void emitFinalizers(int depth) {
       for (var i = finalizers.size() - 1; i >= depth; i--) {
         mv.visitInsn(NOP);
         var from = new Label();
         mv.visitLabel(from);
-        block(finalizers.get(i));
+        finalizers.get(i).accept(this);
         var to = new Label();
         mv.visitLabel(to);
-        openFinallyStmts.get(i).excluded.add(new Label[] { from, to });
+        openRegions.get(i).excluded.add(new Label[] { from, to });
       }
     }
 
     /// Registers one exception table entry per segment of `[start, end]` that is not
-    /// inside one of the excluded intervals of the try; a null {@code internalName} is a
+    /// inside one of the excluded intervals of the region; a null {@code internalName} is a
     /// catch-all entry. The excluded intervals are appended in emission order, so they are
     /// already sorted and disjoint.
-    private void registerRanges(Label start, Label end, OpenFinally openFinally,
+    private void registerRanges(Label start, Label end, OpenRegion openRegion,
                                 Label handler, String internalName) {
       var cursor = start;
-      if (openFinally != null) {
-        for (var interval : openFinally.excluded) {
+      if (openRegion != null) {
+        for (var interval : openRegion.excluded) {
           mv.visitTryCatchBlock(cursor, interval[0], handler, internalName);
           cursor = interval[1];
         }
@@ -1473,8 +1588,7 @@ public final class BytecodeGenerator {
       switch (e) {
         case Expr.Name n -> loadName(n.id());
         case Expr.Literal l -> literal(l.value());
-        case Expr.NoneLiteral _ ->
-            mv.visitFieldInsn(GETSTATIC, PY_NONE, "INSTANCE", "L" + PY_NONE + ";");
+        case Expr.NoneLiteral _ -> pushNone(mv);
         case Expr.EllipsisLiteral _ ->
             mv.visitFieldInsn(GETSTATIC, PY_ELLIPSIS, "INSTANCE", "L" + PY_ELLIPSIS + ";");
         case Expr.BinOp b -> {

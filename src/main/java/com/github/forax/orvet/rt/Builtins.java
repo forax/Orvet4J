@@ -40,6 +40,12 @@ import com.github.forax.orvet.rt.intrinsic.StringIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TruthinessIntrinsics;
 import com.github.forax.orvet.rt.intrinsic.TypeIntrinsics;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOError;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -53,6 +59,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 
+import static com.github.forax.orvet.rt.ForeignPythonRuntime.CallableKind;
 import static com.github.forax.orvet.rt.PyFunction.CLINIC_FIXED;
 
 final class Builtins {
@@ -207,8 +214,8 @@ final class Builtins {
           variadic("eval"),
           variadic("exec"),
           variadic("help"),
-          variadic("input"),
-          variadic("open"),
+          fixedWithDefaults("input", CLINIC_FIXED, 1, 1, new Object[] { "" }, "prompt"),
+          variadicAndKeywordRest("open"),
           variadic("__import__"),
           variadic("sentinel")  // 3.15
       };
@@ -423,7 +430,7 @@ final class Builtins {
     var sep = (Object) null;
     var end = (Object) null;
     var flush = (Object) null;
-    var hasFileObject = false;
+    var file = (Object) null;
     for (var i = 0; i < kwargs.entryCount(); i++) {
       if (!kwargs.isLive(i)) {
         continue;
@@ -437,16 +444,13 @@ final class Builtins {
         case "sep" -> sep = kwargs.valueAt(i);
         case "end" -> end = kwargs.valueAt(i);
         case "flush" -> flush = kwargs.valueAt(i);
-        case "file" -> hasFileObject = kwargs.valueAt(i) != PyNone.INSTANCE;
+        case "file" -> file = kwargs.valueAt(i);
         default -> throw new PyTypeError("'" + key + "' is an invalid keyword argument for print()");
       }
     }
     var flushRequested = flush != null && TruthinessIntrinsics.$truthy$(flush);
     var sepString = extractStringOption("sep", sep, " ");
     var endString = extractStringOption("end", end, "\n");
-    if (hasFileObject) {
-      throw new UnimplementedFeatureError("print(file=...)");
-    }
 
     var builder = new StringBuilder();
     var separator = "";
@@ -455,11 +459,110 @@ final class Builtins {
       separator = sepString;
     }
     builder.append(endString);
-    System.out.print(builder);
+    var text = builder.toString();
+
+    if (file == null || file == PyNone.INSTANCE) {
+      // the default output stream
+      System.out.print(text);
+      if (flushRequested) {
+        System.out.flush();
+      }
+      return PyNone.INSTANCE;
+    }
+
+    // a file object supplied with `file=`: the formatted output is written once through its
+    // `write` method, resolved with the ordinary foreign attribute/call dispatch
+    var write = writeMethod(file, "write");
+    write.call(text);
     if (flushRequested) {
-      System.out.flush();
+      writeMethod(file, "flush").call();
     }
     return PyNone.INSTANCE;
+  }
+
+  /// The `PyFunction` adapter of the method `name` of a `print(file=...)` target; a target
+  /// that is not a foreign object has no writable representation in the runtime yet.
+  private static PyFunction writeMethod(Object file, String name) {
+    if (!(file instanceof PyForeignObject foreign)) {
+      throw new PyTypeError("'" + typeName(file) + "' object has no attribute '" + name + "'");
+    }
+    return FunctionSupport.asFunction(foreign.getAttribute(name));
+  }
+
+  /// `input(prompt='')`: writes the prompt (without a newline), flushes the output,
+  /// then blocks until one line is read from the standard input, the line terminator excluded.
+  @SuppressWarnings("unused")
+  public static Object _input_(Object prompt) {
+    var text = StringIntrinsics.$str$(prompt);
+    String line;
+    var console = System.console();
+    if (console != null) {
+      console.printf("%s", text);   // prompt printed verbatim
+      try {
+        line = console.readLine();
+      } catch (IOError e) {
+        throw new PyRuntimeError("failed to read a line from the standard input", e.getCause());
+      }
+    } else {
+      var out = System.out;
+      out.print(text);
+      out.flush();
+      line = StandardInput.readLine();
+    }
+    if (line == null) {
+      throw new PyEOFError("EOF when reading a line");
+    }
+    return line;
+  }
+
+  /// Each line is read one byte at a time from `System.in`, no buffering.
+  private static final class StandardInput {
+    static String readLine() {
+      var bytes = new ByteArrayOutputStream();
+      try {
+        var in = System.in;
+        synchronized (in) {
+          while (true) {
+            int value = in.read();
+            if (value == -1) {
+              return bytes.size() == 0 ? null : decode(bytes);
+            }
+            bytes.write(value);
+            if (value == '\n') {
+              return decode(bytes);
+            }
+          }
+        }
+      } catch (IOException e) {
+        throw new PyRuntimeError("failed to read a line from the standard input", e);
+      }
+    }
+
+    /// The bytes of one line decoded with the console charset, line terminator excluded.
+    private static String decode(ByteArrayOutputStream bytes) {
+      var line = bytes.toByteArray();
+      var length = line.length;
+      if (length > 0 && line[length - 1] == '\n') {
+        length--;
+      }
+      if (length > 0 && line[length - 1] == '\r') {
+        length--;
+      }
+      return new String(line, 0, length, System.out.charset());
+    }
+  }
+
+  /// The builtin `open` delegates to the embedded CPython interpreter: the file handle, the
+  /// buffering, the encodings, the modes and the closing semantics are CPython's, so the
+  /// authoritative argument binding is also performed there (`mode`, `encoding`, `errors`,
+  /// `newline` and the other options are forwarded unchanged, keyword arguments included).
+  ///
+  /// The result is the CPython file object wrapped in a [PyForeignObject], never copied into
+  /// an Orvet-native file type.
+  @SuppressWarnings("unused")
+  public static Object _open_(Object[] args, PyDict<Object, Object> kwargs) {
+    var runtime = ForeignPythonRuntimeContext.getRuntime();
+    return runtime.call(runtime.callable(CallableKind.OPEN), args, kwargs);
   }
 
   private static String extractStringOption(String name, Object value, String defaultValue) {

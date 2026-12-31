@@ -705,7 +705,6 @@ public final class ASTBuilderTest {
   @Test
   public void unsupportedStatements() {
     assertUnsupported("class A:\n    pass\n", "class", 1, 0);
-    assertUnsupported("with a:\n    pass\n", "with", 1, 0);
     assertUnsupported("nonlocal x\n", "nonlocal", 1, 0);
     assertUnsupported("match x:\n    case 1:\n        pass\n", "match", 1, 0);
     assertUnsupported("type X = int\n", "type alias", 1, 0);
@@ -965,6 +964,87 @@ public final class ASTBuilderTest {
       // an oversized nested specification is rejected as its own concatenation
       var accepted = "x = f\"{1:" + "a".repeat(MAX_UTF8_CONSTANT - 1) + "{1}}\"\n";
       ASTBuilder.createScript(accepted);
+    }
+  }
+
+  @Nested
+  public final class WithStatements {
+    @Test
+    public void singleItemWithoutTarget() {
+      assertAst("with open('f'):\n    pass\n",
+          "(block (with (item (call open 'f')) (block)))");
+    }
+
+    @Test
+    public void singleItemWithTarget() {
+      assertAst("with open('f') as f:\n    pass\n",
+          "(block (with (item (call open 'f') as f) (block)))");
+    }
+
+    @Test
+    public void severalItemsInSourceOrder() {
+      assertAst("with a, b as x, c:\n    pass\n",
+          "(block (with (item a) (item b as x) (item c) (block)))");
+    }
+
+    @Test
+    public void parenthesizedItems() {
+      // the parenthesized form is a list of context managers, not one tuple expression
+      assertAst("with (a, b as x):\n    pass\n",
+          "(block (with (item a) (item b as x) (block)))");
+    }
+
+    @Test
+    public void parenthesizedSingleItem() {
+      assertAst("with (a):\n    pass\n", "(block (with (item a) (block)))");
+    }
+
+    @Test
+    public void targetIsAnyStarTarget() {
+      assertAst("with open('f') as (header, *rest):\n    pass\n",
+          "(block (with (item (call open 'f') as (tuple header (star rest))) (block)))");
+      assertAst("with m as a.b[c]:\n    pass\n",
+          "(block (with (item m as (subscript (attribute a b) c)) (block)))");
+    }
+
+    @Test
+    public void suiteBody() {
+      assertAst("""
+          with m as x:
+              a = x
+              print(x)
+          """, """
+          (block (with (item m as x) (block (assign [a] x) (expr (call print x)))))""");
+    }
+
+    @Test
+    public void nestedWith() {
+      assertAst("""
+          with a:
+              with b as x:
+                  pass
+          """, "(block (with (item a) (block (with (item b as x) (block)))))");
+    }
+
+    @Test
+    public void insideAFunction() {
+      assertAst("""
+          def f():
+              with open('f') as file:
+                  return file.read()
+          """, """
+          (block (def f [] rest=- kwrest=- (block (with (item (call open 'f') as file) (block (return (method file read)))))))""");
+    }
+
+    @Test
+    public void asyncWithIsRejected() {
+      assertUnsupported("async with m:\n    pass\n", "async with", 1, 0);
+    }
+
+    @Test
+    public void withPositions() {
+      assertAstAt("with open('f') as f:\n    pass\n",
+          "(block@1:0 (with@1:0 (item@1:5 (call@1:5 open@1:5 'f'@1:10) as f@1:18) (block@2:4)))");
     }
   }
 

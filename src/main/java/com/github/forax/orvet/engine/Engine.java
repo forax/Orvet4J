@@ -189,6 +189,13 @@ public final class Engine {
           orElse.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
           finallyBody.ifPresent(block -> compileModuleStatements(scopeContext, block.stmts()));
         }
+        case Stmt.With(var items, var body, _, _) -> {
+          for (var item : items) {
+            compileModuleExpressions(scopeContext, item.contextExpr());
+            item.target().ifPresent(target -> compileModuleTargetExprs(scopeContext, target));
+          }
+          compileModuleStatements(scopeContext, body.stmts());
+        }
         case Stmt.Break _, Stmt.Continue _, Stmt.Global _, Stmt.Import _,
              Stmt.ImportFrom _, Stmt.Return _ -> {}
         case Stmt.Yield _ -> { }  // unreachable: a yield is rejected outside a function

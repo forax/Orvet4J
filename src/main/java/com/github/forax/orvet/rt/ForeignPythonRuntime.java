@@ -1,5 +1,6 @@
 package com.github.forax.orvet.rt;
 
+import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
 import com.github.forax.orvet.rt.error.PyUnconvertibleError;
@@ -173,7 +174,10 @@ final class ForeignPythonRuntime {
     TYPE("type"),
     ITER("iter"),
     GETATTR("getattr"),
-    NEXT("_orvet_next");
+    NEXT("_orvet_next"),
+    OPEN("open"),
+    LOOKUP_SPECIAL("_orvet_lookup_special"),
+    EXCEPTION_TRIPLE("_orvet_exception_triple");
 
     private final String name;
 
@@ -387,6 +391,28 @@ final class ForeignPythonRuntime {
 
       def _orvet_invoke_bool2(callable, /, arg1, arg2):
           return bool(callable(arg1, arg2))
+
+      def _orvet_lookup_special(obj, name):
+          # the type-level special-method lookup of the context-manager protocol, the Python
+          # equivalent of CPython's _PyObject_LookupSpecial: the attribute is searched on the
+          # type (never on the instance, so an instance attribute can not shadow a special
+          # method) and bound through its descriptor protocol when it defines one.
+          value = getattr(type(obj), name, None)
+          if value is None:
+              return None
+          getter = getattr(value, '__get__', None)
+          if getter is not None:
+              return getter(obj, type(obj))
+          return value
+
+      def _orvet_exception_triple(type_name, detail):
+          # the (type, value, traceback) triple passed to __exit__ when the body of a `with`
+          # fails; the traceback is always None because the Java side does not carry one.
+          import builtins as _orvet_builtins
+          cls = getattr(_orvet_builtins, type_name, None)
+          if not isinstance(cls, type) or not issubclass(cls, BaseException):
+              cls = RuntimeError
+          return (cls, cls(detail), None)
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
@@ -930,6 +956,64 @@ final class ForeignPythonRuntime {
 
     drainReferences();
     return invoke(callable(CallableKind.GETATTR), receiver, name);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // context-manager protocol
+
+  /// Resolves the special methods `__enter__` and `__exit__` on the type of a foreign manager
+  public ResolvedContextManager resolveContextManager(PyForeignObject manager) {
+    checkOwnerThread();
+    drainReferences();
+    var enter = lookupSpecial(manager, "__enter__");
+    var exit = lookupSpecial(manager, "__exit__");
+    if (enter == null || exit == null) {
+      throw new PyTypeError("'" + typeName(manager) + "' object does not support the context manager protocol");
+    }
+    return new ResolvedContextManager(manager, enter, exit);
+  }
+
+  /// The type-level lookup of a special method on a foreign manager, performed by the prelude
+  /// helper `_orvet_lookup_special` (search on the type with descriptor binding); `null` when
+  /// the type defines no such special method.
+  private PyCallable lookupSpecial(PyForeignObject manager, String name) {
+    try {
+      return callable(CallableKind.LOOKUP_SPECIAL).callAs(PyCallable.class, manager.pyObject(), name);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// The Python exception triple `(type, value, traceback)` describing `throwable` for the
+  /// exceptional `__exit__` call of a foreign context manager, built inside CPython by the
+  /// prelude helper `_orvet_exception_triple`.
+  ///
+  /// The original Python exception object of a translated JEP exception is not available on
+  /// the Java side (JEP exceptions only preserve the type name, the message and the Python
+  /// frames as a stack trace), so the triple is reconstructed from the information that
+  /// [ForeignSupport#translate] preserves: the Python exception class is looked up by name
+  /// among the CPython builtins, the exception value is an instance of it carrying the
+  /// message, and the traceback is explicitly `None` rather than an invented one.
+  Object exceptionTriple(Throwable throwable) {
+    checkOwnerThread();
+    var typeName = pythonExceptionTypeName(throwable);
+    var detail = String.valueOf(throwable.getMessage());
+    try {
+      var triple = callable(CallableKind.EXCEPTION_TRIPLE).callAs(PyObject.class, typeName, detail);
+      return wrap(triple);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+  }
+
+  /// The Python name of the exception type of `throwable`: the runtime exception classes are
+  /// named `Py` + the Python name, so a `PyTypeError` is a Python `TypeError`; every other
+  /// Java exception is reported as a Python `RuntimeError`.
+  private static String pythonExceptionTypeName(Throwable throwable) {
+    return switch (throwable) {
+      case PyBaseException _ -> throwable.getClass().getSimpleName().substring(2);
+      default -> "RuntimeError";
+    };
   }
 
   /// Invokes a foreign callable with Orvet values and returns the exposed result.

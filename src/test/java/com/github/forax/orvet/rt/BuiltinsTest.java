@@ -1,6 +1,7 @@
 package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.engine.Engine;
+import com.github.forax.orvet.rt.error.PyEOFError;
 import com.github.forax.orvet.rt.error.PyOverflowError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyStopIteration;
@@ -13,9 +14,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,6 +110,85 @@ public final class BuiltinsTest {
             return fn(a, b)
         apply2(print, 2, 3)
         """));
+    }
+  }
+
+
+  @Nested
+  public final class Input {
+    /// Runs `source` with `System.in` reading `input` (UTF-8) and the output captured;
+    /// both process-global streams are restored in `finally` so a failure does not leak them.
+    private static String runWithInput(String input, String source) throws IOException {
+      var originalIn = System.in;
+      var originalOut = System.out;
+      try (var in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+           var out = new ByteArrayOutputStream()) {
+        System.setIn(in);
+        System.setOut(new PrintStream(out, false, StandardCharsets.UTF_8));
+        try {
+          run(source);
+        } finally {
+          System.setIn(originalIn);
+          System.setOut(originalOut);
+        }
+        return out.toString();
+      }
+    }
+
+    @Test
+    public void promptIsWrittenAndTheLineIsReturnedWithoutItsTerminator() throws IOException {
+      assertEquals("What is your name? Hello Bob!\n",
+          runWithInput("Bob\n", """
+              name = input("What is your name? ")
+              print("Hello", name + "!")
+              """));
+    }
+
+    @Test
+    public void promptIsOptional() throws IOException {
+      assertEquals("x\n", runWithInput("x\n", "print(input())"));
+    }
+
+    @Test
+    public void consecutiveCallsDoNotLoseBufferedInput() throws IOException {
+      assertEquals("a\nb\nc\n",
+          runWithInput("a\nb\nc\n", """
+              print(input())
+              print(input())
+              print(input())
+              """));
+    }
+
+    @Test
+    public void lastLineWithoutTrailingNewline() throws IOException {
+      assertEquals("a\nb\n",
+          runWithInput("a\nb", """
+              print(input())
+              print(input())
+              """));
+    }
+
+    @Test
+    public void endOfStreamRaisesEOFError() {
+      assertThrows(PyEOFError.class, () -> runWithInput("", "input()"));
+      assertThrows(PyEOFError.class, () -> runWithInput("", "input()\ninput()"));
+    }
+
+    @Test
+    public void nonAsciiInput() throws IOException {
+      assertEquals("héllo wörld\n",
+          runWithInput("héllo wörld\n", "print(input())"));
+    }
+
+    @Test
+    public void promptIsPositionalOnly() {
+      var exception = assertThrows(PyTypeError.class, () -> run("input(prompt='x')"));
+      assertEquals("input() takes no keyword arguments", exception.getMessage());
+    }
+
+    @Test
+    public void moreThanOneArgumentIsRejected() {
+      assertThrows(PyTypeError.class, () -> run("input('a', 'b')"));
     }
   }
 
@@ -982,7 +1064,7 @@ public final class BuiltinsTest {
     }
 
     @Test
-    public void floatFastPathFallsBackOnNonNumericItem() throws IOException {
+    public void floatFastPathFallsBackOnNonNumericItem() {
       assertRaises(PyTypeError.class, "sum([1.0, 'x'])");
     }
 
@@ -1279,6 +1361,17 @@ public final class BuiltinsTest {
               return fn("one", "two", sep=":", end="!")
           apply(print)
           """));
+    }
+
+    @Test
+    public void fileNoneIsTheDefaultOutputStream() throws IOException {
+      assertEquals("1 2\n", runCaptureOutput("print(1, 2, file=None)"));
+    }
+
+    @Test
+    public void unsuitableFileObjectIsRejected() {
+      assertThrows(PyTypeError.class, () -> run("print('x', file=42)"));
+      assertThrows(PyTypeError.class, () -> run("print('x', file=[1])"));
     }
   }
 

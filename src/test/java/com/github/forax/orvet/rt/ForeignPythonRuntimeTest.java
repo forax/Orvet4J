@@ -6,9 +6,11 @@ import com.github.forax.orvet.engine.Engine;
 import com.github.forax.orvet.rt.error.PyAttributeError;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import com.github.forax.orvet.rt.error.PyImportError;
+import com.github.forax.orvet.rt.error.PyKeyError;
 import com.github.forax.orvet.rt.error.PyNameError;
 import com.github.forax.orvet.rt.error.PyRuntimeError;
 import com.github.forax.orvet.rt.error.PyTypeError;
+import com.github.forax.orvet.rt.error.PyValueError;
 import com.github.forax.orvet.rt.error.PyZeroDivisionError;
 import jep.python.PyObject;
 import org.junit.jupiter.api.Assumptions;
@@ -17,9 +19,13 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.invoke.MethodHandle;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -90,6 +96,46 @@ public final class ForeignPythonRuntimeTest {
     } catch (Throwable e) {
       throw new AssertionError(e);
     }
+  }
+
+  /// Runs `source` and captures what it prints; the process-global output stream is restored
+  /// in `finally` so a failure does not leak it.
+  private static String runCaptureOutput(String source) throws IOException {
+    var originalOut = System.out;
+    try (var out = new ByteArrayOutputStream();
+         var printStream = new PrintStream(out, false, StandardCharsets.UTF_8)) {
+      System.setOut(printStream);
+      try {
+        run(source);
+      } finally {
+        System.setOut(originalOut);
+      }
+      return out.toString();
+    }
+  }
+
+  /// Runs `source` with `System.in` reading `input` (UTF-8) and the output captured; both
+  /// process-global streams are restored in `finally` so a failure does not leak them.
+  private static String runWithInput(String input, String source) throws IOException {
+    var originalIn = System.in;
+    var originalOut = System.out;
+    try (var in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+         var out = new ByteArrayOutputStream();
+         var printStream = new PrintStream(out, false, StandardCharsets.UTF_8)) {
+      System.setIn(in);
+      System.setOut(printStream);
+      try {
+        run(source);
+      } finally {
+        System.setIn(originalIn);
+        System.setOut(originalOut);
+      }
+      return out.toString();
+    }
+  }
+
+  private static void assertRaises(Class<? extends Throwable> expected, String source) {
+    assertThrows(expected, () -> run(source), source);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1360,6 +1406,475 @@ public final class ForeignPythonRuntimeTest {
       runtime.close();
       assertThrows(RuntimeException.class, () -> pyObject.getAttr("value", Long.class),
           "the Python reference is closed by the shutdown");
+    }
+  }
+
+
+  @Nested
+  public final class Open {
+
+    @Test
+    public void writeAndReadRoundTrip(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("data.txt");
+      assertEquals("hello\n", runCaptureOutput("""
+          with open('%s', 'w') as f:
+              f.write('hello')
+          with open('%s') as f:
+              print(f.read())
+          """.formatted(file, file)));
+    }
+
+    @Test
+    public void keywordOptionsAreForwardedToCPython(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("encoded.txt");
+      assertEquals("hé\n", runCaptureOutput("""
+          with open('%s', mode='w', encoding='utf-8') as f:
+              f.write('hé')
+          with open('%s', encoding='utf-8') as f:
+              print(f.read())
+          """.formatted(file, file)));
+    }
+
+    @Test
+    public void flushAndCloseAreCallable(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("flushed.txt");
+      assertEquals("x\n", runCaptureOutput("""
+          f = open('%s', 'w')
+          f.write('x')
+          f.flush()
+          f.close()
+          print(open('%s').read())
+          """.formatted(file, file)));
+    }
+
+    @Test
+    public void cpythonArgumentErrorsArePreserved(@TempDir Path tempDir) {
+      var file = tempDir.resolve("s.txt");
+      assertRaises(PyTypeError.class, "open()");
+      assertRaises(PyValueError.class, "open('%s', 'invalid mode')" .formatted(file));
+    }
+
+    @Test
+    public void resultRemainsAForeignObject(@TempDir Path tempDir) {
+      var file = tempDir.resolve("a.txt");
+      var context = new ModuleContext();
+      runInScope(context, """
+        f = open('%s', 'w')
+        """.formatted(file), () -> {
+        var f = context.getGlobal("f");
+        assertInstanceOf(PyForeignObject.class, f);
+      });
+    }
+
+    @Test
+    public void inputPrintOpenAndWithTogether(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("data.txt");
+      assertEquals("What is your name? Hello Bob!\nBob\n", runWithInput("Bob\n", """
+          name = input("What is your name? ")
+          print(f"Hello {name}!")
+
+          with open('%s', "w") as file:
+              file.write(name)
+
+          with open('%s') as file:
+              print(file.read())
+          """.formatted(file, file)));
+    }
+  }
+
+
+  @Nested
+  public final class PrintToFile {
+
+    @Test
+    public void printWritesTheFormattedTextThroughWrite(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("printed.txt");
+      assertEquals("a bc\nd\n\n", runCaptureOutput("""
+          with open('%s', 'w') as f:
+              print('a', 'b', file=f, end='')
+              print('c', file=f)
+              print('d', file=f, sep='-')
+          print(open('%s').read())
+          """.formatted(file, file)));
+    }
+
+    @Test
+    public void flushIsForwardedToTheFileObject(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("flushed.txt");
+      assertEquals("x\n\n", runCaptureOutput("""
+          with open('%s', 'w') as f:
+              print('x', file=f, flush=True)
+          print(open('%s').read())
+          """.formatted(file, file)));
+    }
+
+    @Test
+    public void writeAndReadThroughTheSameObject(@TempDir Path tempDir) throws IOException {
+      var file = tempDir.resolve("same.txt");
+      assertEquals("hello\n\n", runCaptureOutput("""
+          f = open('%s', 'w+')
+          print('hello', file=f)
+          f.flush()
+          f.seek(0)
+          print(f.read())
+          f.close()
+          """.formatted(file)));
+    }
+  }
+
+
+  @Nested
+  public final class With {
+    @Test
+    public void normalExitCallsExitWithNoneTriple() throws IOException {
+      assertEquals("body\n('enter a', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Manager('a', log):
+              print('body')
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void enterResultIsBoundToTheAsTarget() throws IOException {
+      assertEquals("a-value\n('enter a', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Manager('a', log) as value:
+              print(value)
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void exceptionalExitReceivesTheExceptionTriple() throws IOException {
+      assertEquals("caught boom\n('enter a', 'exit a TypeError')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.Manager('a', log):
+                  raise TypeError('boom')
+          except TypeError as e:
+              print('caught', e)
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void exceptionPropagatesWhenExitDoesNotSuppress() {
+      assertRaises(PyTypeError.class, """
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Manager('a', log):
+              raise TypeError('boom')
+          """);
+    }
+
+    @Test
+    public void truthyExitSuppressesTheException() throws IOException {
+      assertEquals("('enter', 'exit ValueError')\nafter\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Suppressing(log):
+              raise ValueError('suppressed')
+          print(log.entries())
+          print('after')
+          """));
+    }
+
+    @Test
+    public void selectiveSuppressionByExceptionClass() throws IOException {
+      assertEquals("suppressed\n", runCaptureOutput("""
+          import context_managers
+          try:
+              with context_managers.ValueErrorSuppressor():
+                  raise ValueError('gone')
+          except ValueError:
+              print('propagated')
+          print('suppressed')
+          """));
+      assertRaises(PyTypeError.class, """
+          import context_managers
+          with context_managers.ValueErrorSuppressor():
+              raise TypeError('kept')
+          """);
+    }
+
+    @Test
+    public void nonBooleanExitResultsAreDecidedByTruthiness() throws IOException {
+      assertEquals("suppressed\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.TruthyExit():
+              raise ValueError('x')
+          print('suppressed')
+          """));
+      assertRaises(PyValueError.class, """
+          import context_managers
+          with context_managers.FalsyExit():
+              raise ValueError('x')
+          """);
+    }
+
+    @Test
+    public void failingEnterDoesNotCallExit() throws IOException {
+      assertEquals("caught enter failed\n('enter',)\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.FailingEnter(log):
+                  print('unreachable')
+          except ValueError as e:
+              print('caught', e)
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void failingEnterOfALaterItemExitsTheEarlierManagers() throws IOException {
+      assertEquals("caught enter failed\n('enter a', 'enter', 'exit a ValueError')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              try:
+                  with context_managers.Manager('a', log), context_managers.FailingEnter(log):
+                      print('unreachable')
+              except ValueError as e:
+                  print('caught', e)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void failingExitReplacesTheInFlightException() {
+      // on the exceptional path
+      assertRaises(PyKeyError.class, """
+          import context_managers
+          with context_managers.FailingExit():
+              raise ValueError('x')
+          """);
+      // and on the normal path
+      assertRaises(PyKeyError.class, """
+          import context_managers
+          with context_managers.FailingExit():
+              pass
+          """);
+    }
+
+    @Test
+    public void failingInnerExitIsVisibleToTheOuterManager() throws IOException {
+      assertEquals("caught exit failed\n('enter outer', 'exit outer KeyError')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              try:
+                  with context_managers.Manager('outer', log):
+                      with context_managers.FailingExit():
+                          raise ValueError('inner')
+              except KeyError as e:
+                  print('caught', e)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void failingAsTargetAssignmentCallsExit() throws IOException {
+      var out = runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.Manager('a', log) as (one, two):
+                  print('unreachable')
+          except ValueError as e:
+              print('caught', e)
+          print(log.entries())
+          """);
+      assertTrue(out.contains("'enter a', 'exit a ValueError'"), out);
+      assertFalse(out.contains("unreachable"), out);
+    }
+
+    @Test
+    public void returnExitsTheManager() throws IOException {
+      assertEquals("returned\n('enter a', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          def f():
+              with context_managers.Manager('a', log):
+                  return 'returned'
+          print(f())
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void returnFromNestedManagersExitsInReverseOrder() throws IOException {
+      assertEquals("returned\n('enter a', 'enter b', 'exit b -', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          def f():
+              with context_managers.Manager('a', log):
+                  with context_managers.Manager('b', log):
+                      return 'returned'
+          print(f())
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void breakInsideWithExitsTheManagerAndLeavesTheLoop() throws IOException {
+      assertEquals("('enter a', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          while True:
+              with context_managers.Manager('a', log):
+                  break
+              log.record('unreachable')
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void breakInsideALoopInsideWithDoesNotExitTheManager() throws IOException {
+      assertEquals("('enter a', 'still-inside', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Manager('a', log):
+              for i in range(3):
+                  break
+              log.record('still-inside')
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void continueExitsTheInnerManagersOnly() throws IOException {
+      assertEquals("('enter a', 'enter b', 'exit b -', 'exit a -', 'enter a', 'exit a -')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              for i in range(3):
+                  with context_managers.Manager('a', log):
+                      if i == 1:
+                          break
+                      with context_managers.Manager('b', log):
+                          continue
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void multipleItemsExitInReverseEntryOrder() throws IOException {
+      assertEquals("a-value b-value\n('enter a', 'enter b', 'exit b -', 'exit a -')\n",
+          runCaptureOutput("""
+              import context_managers
+              log = context_managers.Log()
+              with context_managers.Manager('a', log) as a, context_managers.Manager('b', log) as b:
+                  print(a, b)
+              print(log.entries())
+              """));
+    }
+
+    @Test
+    public void parenthesizedItemsHaveTheNestedSemantics() throws IOException {
+      assertEquals("('enter a', 'enter b', 'exit b -', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with (context_managers.Manager('a', log), context_managers.Manager('b', log)):
+              pass
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void typeLevelLookupIgnoresInstanceShadowing() throws IOException {
+      assertEquals("from-type\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.shadowing_instance as value:
+              print(value)
+          """));
+    }
+
+    @Test
+    public void managerWithOnlyInstanceMethodsIsRejected() {
+      var exception = assertThrows(PyTypeError.class, () -> run("""
+          import context_managers
+          with context_managers.only_instance_methods as value:
+              pass
+          """));
+      assertTrue(exception.getMessage().contains("does not support the context manager protocol"),
+          exception.getMessage());
+    }
+
+    @Test
+    public void exitResolvedBeforeEnterIsInvokedAfterwards() throws IOException {
+      assertEquals("('enter', 'original-exit')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Mutating(log):
+              pass
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void nativeManagerIsRejected() {
+      var exception = assertThrows(PyTypeError.class, () -> run("""
+          with [1, 2]:
+              pass
+          """));
+      assertTrue(exception.getMessage().contains("does not support the context manager protocol"),
+          exception.getMessage());
+    }
+
+    @Test
+    public void finallyInsideWithRunsBeforeTheManagerExit() throws IOException {
+      assertEquals("('enter a', 'finally', 'exit a -')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          with context_managers.Manager('a', log):
+              try:
+                  pass
+              finally:
+                  log.record('finally')
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void returnFromWithInsideTryFinallyRunsTheExitThenTheFinalizer()
+        throws IOException {
+      assertEquals("returned\n('enter a', 'exit a -', 'finally')\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          def f():
+              try:
+                  with context_managers.Manager('a', log):
+                      return 'returned'
+              finally:
+                  log.record('finally')
+          print(f())
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void exceptionFromTheExitOfWithInsideTryFinallyRunsTheFinalizer()
+        throws IOException {
+      assertEquals("caught exit failed\n('finally',)\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          def f():
+              try:
+                  with context_managers.FailingExit():
+                      return 'value'
+              finally:
+                  log.record('finally')
+          try:
+              f()
+          except KeyError as e:
+              print('caught', e)
+          print(log.entries())
+          """));
     }
   }
 

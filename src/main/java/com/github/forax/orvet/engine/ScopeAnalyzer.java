@@ -383,6 +383,7 @@ public final class ScopeAnalyzer {
             discoverGlobals(finallyBody.get().stmts(), scope);
           }
         }
+        case Stmt.With(_, var body, _, _) -> discoverGlobals(body.stmts(), scope);
         case Stmt.Assign _, Stmt.AugAssign _, Stmt.Assert _, Stmt.Break _, Stmt.Collect _,
              Stmt.Continue _, Stmt.Del _, Stmt.ExprStmt _, Stmt.FunctionDef _, Stmt.Import _,
              Stmt.ImportFrom _, Stmt.Raise _, Stmt.Return _, Stmt.Yield _ -> { }
@@ -543,6 +544,15 @@ public final class ScopeAnalyzer {
         if (finallyBody.isPresent()) {
           collectStatements(finallyBody.get().stmts(), scope, inLoop, finallyDepth + 1);
         }
+      }
+      case Stmt.With(var items, var body, _, _) -> {
+        for (var item : items) {
+          collectExprBindings(item.contextExpr(), scope, inLoop);
+          if (item.target().isPresent()) {
+            collectTargetBindings(item.target().get(), scope, inLoop);
+          }
+        }
+        collectStatements(body.stmts(), scope, inLoop, finallyDepth);
       }
     }
   }
@@ -851,6 +861,12 @@ public final class ScopeAnalyzer {
         if (finallyBody.isPresent()) {
           resolveStatements(finallyBody.get().stmts(), frame);
         }
+      }
+      case Stmt.With(var items, var body, _, _) -> {
+        for (var item : items) {
+          resolveExpr(item.contextExpr(), frame);
+        }
+        resolveStatements(body.stmts(), frame);
       }
     }
   }
@@ -1382,6 +1398,16 @@ public final class ScopeAnalyzer {
           }
         }
         return merged == null ? Optional.empty() : Optional.of(merged);
+      }
+      case Stmt.With(var items, var body, _, _) -> {
+        var out = new LinkedHashSet<>(assigned);
+        for (var item : items) {
+          checkExpr(item.contextExpr(), scope, out, Set.of());
+          if (item.target().isPresent()) {
+            checkAndBindTarget(item.target().get(), scope, out, Set.of());
+          }
+        }
+        return checkStmts(body.stmts(), scope, out, loop);
       }
     }
   }

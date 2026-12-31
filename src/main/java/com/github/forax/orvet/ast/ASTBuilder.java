@@ -149,6 +149,7 @@ import com.github.forax.orvet.grammar.antlr.PythonParser.TupleContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Type_aliasContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Type_paramsContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.While_stmtContext;
+import com.github.forax.orvet.grammar.antlr.PythonParser.With_itemContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.With_stmtContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Yield_exprContext;
 import com.github.forax.orvet.grammar.antlr.PythonParser.Yield_stmtContext;
@@ -946,7 +947,7 @@ public final class ASTBuilder {
         var decorators = one(c, DecoratorsContext.class);
         throw unsupported(decorators != null ? "decorator" : "class", c);
       }
-      case With_stmtContext c -> throw unsupported("with", c);
+      case With_stmtContext c -> out.add(withStmt(c));
       case For_stmtContext c -> out.add(forStmt(c));
       case Try_stmtContext c -> out.add(tryStmt(c));
       case While_stmtContext c -> out.add(whileStmt(c));
@@ -1325,6 +1326,23 @@ public final class ASTBuilder {
         Optional.of(block(one(finallyBlock, BlockContext.class)));
 
     return new Stmt.Try(body, List.copyOf(handlers), orElse, finallyBody, line(ctx), column(ctx));
+  }
+
+  private Stmt withStmt(With_stmtContext ctx) {
+    if (has(ctx, "async")) {
+      throw unsupported("async with", ctx);
+    }
+    var items = new ArrayList<Stmt.WithItem>();
+    for (var itemCtx : all(ctx, With_itemContext.class)) {
+      var contextExpr = expression(one(itemCtx, ExpressionContext.class));
+      var targetCtx = one(itemCtx, Star_targetContext.class);
+      var target = targetCtx == null ?
+          Optional.<Target>empty() :
+          Optional.of(starTarget(targetCtx));
+      items.add(new Stmt.WithItem(contextExpr, target, line(itemCtx), column(itemCtx)));
+    }
+    var body = block(one(ctx, BlockContext.class));
+    return new Stmt.With(List.copyOf(items), body, line(ctx), column(ctx));
   }
 
   /// One {@code except} clause: either bare, or a builtin exception name, a tuple of builtin

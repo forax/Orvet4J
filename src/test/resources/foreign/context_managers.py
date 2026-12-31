@@ -1,0 +1,154 @@
+# Python fixture used by the context-manager (`with` statement) tests: managers recording
+# the protocol calls into a foreign `Log`, so the recorded events survive the
+# Orvet/CPython conversions (an Orvet list would be copied at every crossing).
+
+
+class Log:
+    """A foreign log of protocol events; the entries survive the conversions."""
+
+    def __init__(self):
+        self.events = []
+
+    def record(self, event):
+        self.events.append(event)
+
+    def entries(self):
+        return tuple(self.events)
+
+
+class Manager:
+    """A named context manager recording its enter and its exit in `log`;
+    `__exit__` never suppresses."""
+
+    def __init__(self, name, log):
+        self.name = name
+        self.log = log
+
+    def __enter__(self):
+        self.log.record('enter ' + self.name)
+        return self.name + '-value'
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record('exit ' + self.name + ' ' + ('-' if exc_type is None else exc_type.__name__))
+        return False
+
+
+class Suppressing:
+    """A context manager whose `__exit__` suppresses any exception of the suite."""
+
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        self.log.record('enter')
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record('exit ' + ('-' if exc_type is None else exc_type.__name__))
+        return exc_type is not None
+
+
+class ValueErrorSuppressor:
+    """A context manager suppressing only the `ValueError` exceptions of the suite."""
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        return exc_type is not None and issubclass(exc_type, ValueError)
+
+
+class TruthyExit:
+    """A context manager whose `__exit__` returns a truthy non-boolean value."""
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        return "suppressed"
+
+
+class FalsyExit:
+    """A context manager whose `__exit__` returns a falsy non-boolean value."""
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        return []
+
+
+class FailingEnter:
+    """`__enter__` raises; `__exit__` must never run."""
+
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        self.log.record('enter')
+        raise ValueError('enter failed')
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record('exit')
+        return False
+
+
+class FailingExit:
+    """`__exit__` raises, replacing whatever exception is in flight."""
+
+    def __enter__(self):
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        raise KeyError('exit failed')
+
+
+class Mutating:
+    """`__enter__` replaces the `__exit__` of the class; the operation resolved before
+    entering must be the one invoked."""
+
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        self.log.record('enter')
+
+        def replacement(manager_self, exc_type, exc, tb):
+            self.log.record('replacement-exit')
+            return False
+
+        type(self).__exit__ = replacement
+        return 'value'
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record('original-exit')
+        return False
+
+
+class Shadowable:
+    """The type defines the special methods; an instance attribute must not shadow them."""
+
+    def __enter__(self):
+        return 'from-type'
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class OnlyInstanceMethods:
+    """The special methods exist only as instance attributes; the type-level lookup must
+    reject the manager instead of honoring the shadowing."""
+
+    def __init__(self):
+        self.__enter__ = lambda: 'shadowed'
+        self.__exit__ = lambda exc_type, exc, tb: False
+
+
+# an instance whose attribute shadows the special methods defined by its type: the
+# protocol lookup must keep using the methods of the type
+shadowing_instance = Shadowable()
+shadowing_instance.__enter__ = lambda: 'shadowed'
+shadowing_instance.__exit__ = lambda exc_type, exc, tb: False
+
+# an instance whose type defines no special method at all, only its attributes do
+only_instance_methods = OnlyInstanceMethods()

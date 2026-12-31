@@ -85,6 +85,7 @@ final class ASTPrinter {
       case Stmt.For s ->
           node("for", s.line(), s.column(), target(s.target()), expr(s.iter()), block(s.body()), block(s.orElse()));
       case Stmt.Try s -> tryStmt(s);
+      case Stmt.With s -> withStmt(s);
       case Stmt.FunctionDef s -> node("def", s.line(), s.column(), list(
           s.name(),
           parameters(s),
@@ -134,6 +135,19 @@ final class ASTPrinter {
     s.finallyBody().ifPresent(finallyBody ->
         parts.add(node("finally", finallyBody.line(), finallyBody.column(), block(finallyBody))));
     return node("try", s.line(), s.column(), parts);
+  }
+
+  /// {@code (with (item <expr> [as <target>])* <body>)}.
+  private String withStmt(Stmt.With s) {
+    var parts = new ArrayList<String>();
+    for (var item : s.items()) {
+      var itemParts = new ArrayList<String>();
+      itemParts.add(expr(item.contextExpr()));
+      item.target().ifPresent(target -> itemParts.add("as " + target(target)));
+      parts.add(node("item", item.line(), item.column(), itemParts));
+    }
+    parts.add(block(s.body()));
+    return node("with", s.line(), s.column(), parts);
   }
 
   private String parameters(Stmt.FunctionDef s) {

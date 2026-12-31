@@ -74,6 +74,119 @@ public final class ScopeAnalyzerTest {
   // =====================================================================
 
   @Nested
+  public final class WithStatements {
+
+    @Test
+    public void asTargetIsALocalOfTheCurrentScope() {
+      var result = analyze("""
+          def f():
+              with open('x') as file:
+                  return file.read()
+          """);
+      assertTrue(byName(result, "f").locals().contains("file"));
+    }
+
+    @Test
+    public void targetIsVisibleInTheBodyAndAfterwards() {
+      assertAccepts("""
+          def f():
+              with m as x:
+                  print(x)
+              return x
+          """);
+    }
+
+    @Test
+    public void withDoesNotIntroduceAScope() {
+      // the target and the body bindings live in the same scope: a nested function can
+      // capture the target, and a later assignment is a binding of the same local
+      var result = analyze("""
+          def f():
+              with m as x:
+                  def g():
+                      return x
+                  x = 1
+                  return g
+          """);
+      var analysis = byName(result, "f");
+      assertTrue(analysis.locals().contains("x"));
+    }
+
+    @Test
+    public void targetOfALaterItemIsVisibleInItsContextExpression() {
+      assertAccepts("""
+          def f():
+              with m as a, n(a) as b:
+                  return b
+          """);
+    }
+
+    @Test
+    public void bodyAssignmentIsCollected() {
+      var result = analyze("""
+          def f():
+              with m:
+                  x = 1
+          """);
+      assertTrue(byName(result, "f").locals().contains("x"));
+    }
+
+    @Test
+    public void contextExpressionFreeVariableIsResolved() {
+      var result = analyze("""
+          def outer(m):
+              def inner():
+                  with m as x:
+                      return x
+              return inner
+          """);
+      assertEquals(Set.of("m"), byName(result, "inner").freeVariables());
+    }
+
+    @Test
+    public void targetDeclaredGlobal() {
+      assertAccepts("""
+          g = None
+          def f():
+              global g
+              with m as g:
+                  print(g)
+          """);
+    }
+
+    @Test
+    public void targetAssignedBeforeGlobalDeclarationIsRejected() {
+      assertRejected("""
+          def f():
+              with m as g:
+                  print(g)
+              global g
+          """, "assigned to before global declaration");
+    }
+
+    @Test
+    public void asTargetIsDefinitelyAssignedAtThePointOfDefinition() {
+      // the target binding happens inside the protected range, before the suite runs
+      assertAccepts("""
+          def f():
+              with m as x:
+                  return lambda: x
+          """);
+    }
+
+    @Test
+    public void bodyBindingIsAnalyzedLikeAnyOtherBlock() {
+      assertRejected("""
+          def f():
+              with m:
+                  if cond:
+                      x = 1
+                  print(x)
+          """, "may be used before assignment");
+    }
+  }
+
+  @Nested
   public final class BindingsAndScopeTree {
 
     @Test

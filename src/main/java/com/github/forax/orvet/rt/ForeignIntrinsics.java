@@ -404,6 +404,12 @@ public final class ForeignIntrinsics {
     return foreign.runtime().typeName(foreign);
   }
 
+  /// Resolves the special methods `__enter__` and `__exit__` on the type of a foreign manager
+  public static Object resolveContextManager(PyForeignObject foreign) {
+    var runtime = foreign.runtime();
+    return runtime.resolveContextManager(foreign);
+  }
+
   // ---------------------------------------------------------------------------------------------
   // result helpers
 

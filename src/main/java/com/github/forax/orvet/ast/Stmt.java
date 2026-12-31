@@ -124,6 +124,23 @@ public sealed interface Stmt {
     }
   }
 
+  record WithItem(Expr contextExpr, Optional<Target> target, int line, int column) {
+    public WithItem {
+      requireNonNull(contextExpr);
+      requireNonNull(target);
+    }
+  }
+
+  record With(List<WithItem> items, Block body, int line, int column) implements Stmt {
+    public With {
+      items = List.copyOf(items);
+      if (items.isEmpty()) {
+        throw new IllegalArgumentException("no with item");
+      }
+      requireNonNull(body);
+    }
+  }
+
   /// @param parameters contains every declared parameter in order, including the positional-only
   /// ones (a prefix of the list) and the keyword-only ones (a suffix of the list),
   /// so it matches the parameter slots of the compiled body.
