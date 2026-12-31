@@ -393,28 +393,48 @@ final class ForeignPythonRuntime {
       def _orvet_invoke_bool2(callable, /, arg1, arg2):
           return bool(callable(arg1, arg2))
 
+      def _orvet_find_in_mro(cls, name):
+          # read the type dictionaries directly: a metaclass must not take part
+          for klass in type.__dict__['__mro__'].__get__(cls):
+              namespace = type.__dict__['__dict__'].__get__(klass)
+              if name in namespace:
+                  return namespace[name]
+          return None
+
       def _orvet_lookup_special(obj, name):
-          # the type-level special-method lookup of the context-manager protocol, the Python
-          # equivalent of CPython's _PyObject_LookupSpecial.
-          value = getattr(type(obj), name, None)
+          # equivalent of CPython's _PyObject_LookupSpecial
+          value = _orvet_find_in_mro(type(obj), name)
           if value is None:
               return None
-          getter = getattr(value, '__get__', None)
-          if getter is not None:
-              return getter(obj, type(obj))
-          return value
+          getter = _orvet_find_in_mro(type(value), '__get__')
+          if getter is None:
+              return value
+          return getter(value, obj, type(obj))
 
       def _orvet_exit_with_exception(original, exit, type_name, detail):
           if original is not None:
-              return bool(exit(type(original), original, original.__traceback__))
+              exc = original
+          else:
+              # rebuilt from what the Java side preserves (class name and message)
+              import builtins as _orvet_builtins
+              cls = getattr(_orvet_builtins, type_name, None)
+              if not isinstance(cls, type) or not issubclass(cls, BaseException):
+                  cls = RuntimeError
+              exc = cls(detail)
 
-          # rebuilt from the information the Java side preserves
-          # (the exception class name and the message)
-          import builtins as _orvet_builtins
-          cls = getattr(_orvet_builtins, type_name, None)
-          if not isinstance(cls, type) or not issubclass(cls, BaseException):
-              cls = RuntimeError
-          return bool(exit(cls, cls(detail), None))
+          tb = exc.__traceback__
+          try:
+              raise exc
+          except BaseException:
+              # `exc` is now the active exception; drop the frame added by `raise`
+              exc.__traceback__ = tb
+              try:
+                  return bool(exit(type(exc), exc, tb))
+              except BaseException as escaped:
+                  if escaped is exc:
+                      # re-raised: let Java rethrow its own, unmodified throwable
+                      return False
+                  raise
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner

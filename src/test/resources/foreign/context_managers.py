@@ -3,6 +3,9 @@
 # Orvet/CPython conversions (an Orvet list would be copied at every crossing).
 
 
+import sys
+
+
 class Log:
     """A foreign log of protocol events; the entries survive the conversions."""
 
@@ -260,3 +263,64 @@ class Recording:
                         % (exc_type.__name__, exc, tb is not None, identical,
                            getattr(exc, 'code', '-')))
         return self.suppress
+
+
+class ActiveException:
+    """Records whether the exception passed to `__exit__` is the active one."""
+
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record('active ' + str(sys.exception() is exc))
+        return False
+
+
+class Reraising:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            raise
+
+
+class Replacing:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        raise KeyError('replaced')
+
+
+class ContextRecording:
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.log.record(exc_type.__name__ + ' from ' + type(exc.__context__).__name__)
+        return False
+
+
+class _ManagerMeta(type):
+    def __enter__(cls):
+        return cls
+
+    def __exit__(cls, *args):
+        return False
+
+
+class OnlyMetaclassMethods(metaclass=_ManagerMeta):
+    pass
+
+
+class InheritedStatic(type('Base', (), {
+        '__enter__': staticmethod(lambda: 'static-value'),
+        '__exit__': staticmethod(lambda *args: False)})):
+    pass

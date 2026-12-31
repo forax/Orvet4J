@@ -1528,6 +1528,66 @@ public final class ForeignPythonRuntimeTest {
   @Nested
   public final class With {
     @Test
+    public void exitSeesTheActiveException() throws IOException {
+      assertEquals("('active True',)\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.ActiveException(log):
+                  1 // 0
+          except ZeroDivisionError:
+              pass
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void bareRaiseInExitKeepsTheOriginalException() throws IOException {
+      assertEquals("caught 'k'\n", runCaptureOutput("""
+          import context_managers
+          d = {}
+          try:
+              with context_managers.Reraising():
+                  d['k']
+          except KeyError as e:
+              print('caught', e)
+          """));
+    }
+
+    @Test
+    public void exceptionRaisedByExitHasTheOriginalAsContext() throws IOException {
+      assertEquals("('KeyError from ZeroDivisionError',)\n", runCaptureOutput("""
+          import context_managers
+          log = context_managers.Log()
+          try:
+              with context_managers.ContextRecording(log):
+                  with context_managers.Replacing():
+                      1 // 0
+          except KeyError:
+              pass
+          print(log.entries())
+          """));
+    }
+
+    @Test
+    public void specialMethodsAreInheritedAndBound() throws IOException {
+      assertEquals("static-value\n", runCaptureOutput("""
+          import context_managers
+          with context_managers.InheritedStatic() as v:
+              print(v)
+          """));
+    }
+
+    @Test
+    public void metaclassMethodsDoNotMakeAContextManager() {
+      assertRaises(PyTypeError.class, """
+          import context_managers
+          with context_managers.OnlyMetaclassMethods():
+              pass
+          """);
+    }
+
+    @Test
     public void normalExitCallsExitWithNoneTriple() throws IOException {
       assertEquals("body\n('enter a', 'exit a -')\n", runCaptureOutput("""
           import context_managers
