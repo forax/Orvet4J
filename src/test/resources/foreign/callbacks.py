@@ -43,22 +43,31 @@ def pass_scalars(callback):
 
 def pass_containers(callback):
     # containers passed as positional arguments must reach the callback as the
-    # original Python objects, never copied into Orvet-native collections; the tuple
-    # is passed with a second argument, a call passing exactly one positional
-    # argument that is an exact tuple delivers its elements (see the note in
-    # PyFunction.__call__)
+    # original Python objects, never copied into Orvet-native collections
     values = [10, 20, 30]
     pair = (1, "two")
     mapping = {"k": 7}
     return (callback(values) is values
-            and callback(pair, None) is pair
+            and callback(pair) is pair
             and callback(mapping) is mapping)
 
 
-def spread_single_tuple(callback):
-    # a call passing exactly one positional argument that is an exact tuple delivers
-    # the elements of the tuple as separate positional arguments (JEP 4.4.0)
-    return callback((1, 2)) == ("unpacked", 1, 2)
+def positional_shape(callback):
+    # the positional arguments of a callback have an unambiguous shape: no argument,
+    # one tuple argument kept as one argument, several arguments in order, and an
+    # explicit unpacking delivered as several arguments
+    return (callback() == ()
+            and callback((1, "two")) == ((1, "two"),)
+            and callback(1, 2) == (1, 2)
+            and callback(*(3, 4)) == (3, 4))
+
+
+def single_tuple_argument(callback):
+    # a tuple passed as the only positional argument is one argument whose identity
+    # is preserved, it is not implicitly unpacked
+    pair = (1, "two")
+    result = callback(pair)
+    return result == (pair,) and result[0] is pair
 
 
 def check_returned_container(callback, kind, expected):

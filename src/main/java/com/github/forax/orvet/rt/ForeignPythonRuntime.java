@@ -180,6 +180,7 @@ final class ForeignPythonRuntime {
     LOOKUP_SPECIAL("_orvet_lookup_special"),
     EXIT_WITH_EXCEPTION("_orvet_exit_with_exception"),
     CALLBACK_ARGUMENTS("_orvet_callback_arguments"),
+    CALLBACK_WRAPPER("_OrvetCallback"),
     RAISE_EXCEPTION("_orvet_raise_exception");
 
     private final String name;
@@ -457,15 +458,17 @@ final class ForeignPythonRuntime {
               return ('...',)
           return _OrvetEnvelope(value)
 
+      class _OrvetCallback:
+          __slots__ = ('_function',)
+          # the callable CPython that wraps a PyFunction
+          def __init__(self, function):
+              self._function = function
+              
+          def __call__(self, *args, **kwargs):
+              return self._function.__call__(args, kwargs)
+
       def _orvet_callback_arguments(args, kwargs):
-          # the arguments of a callback, boxed and ready to be processed
-          if kwargs is None:
-              kwargs = {}
-          if type(args) is not tuple:
-              # JEP packs the positional arguments into a tuple for a call with two
-              # positional arguments or more, but passes the single positional argument
-              # of a call raw
-              args = (args,)
+          # the arguments of a callback, boxed and ready to be processed.
           args_boxed = []
           for value in args:
               args_boxed.append(_orvet_box(value))
@@ -1273,10 +1276,20 @@ final class ForeignPythonRuntime {
       case PyDict<?, ?> dict -> convertDict(runtime, dict, memo);
       case PyRange range -> convertRange(runtime, range, memo);
       case PySlice slice -> convertSlice(runtime, slice, memo);
-      case PyFunction function -> function;  // CPython calls it through its `__call__` method
+      case PyFunction function -> runtime.wrapCallback(function);
       default -> throw new PyUnconvertibleError("a value of type '" + IntrinsicSupport.typeName(value)
           + "' can not be passed to Python");
     };
+  }
+
+  /// The callable CPython that wrap a PyFunction
+  /// As a woraround the way Jep converts arguments
+  private PyObject wrapCallback(PyFunction function) {
+    try {
+      return callable(CallableKind.CALLBACK_WRAPPER).callAs(PyObject.class, function);
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
   }
 
   /// Converts one Orvet value into its Python representation for the JEP callback

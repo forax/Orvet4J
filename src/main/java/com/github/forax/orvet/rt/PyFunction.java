@@ -3,7 +3,6 @@ package com.github.forax.orvet.rt;
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.error.PyBaseException;
 import jep.JepException;
-import jep.PyMethod;
 import jep.python.PyCallable;
 import jep.python.PyObject;
 
@@ -229,8 +228,7 @@ public final class PyFunction {
     }
   }
 
-  /// The entry point through which CPython calls this function when used as a callback
-  @PyMethod(varargs = true, kwargs = true)
+  /// The entry point through which CPython calls this function when used as a callback.
   public Object __call__(PyObject args, PyObject kwargs) {
     var runtime = ForeignPythonRuntimeContext.getRuntime();
 

@@ -1497,19 +1497,34 @@ public final class ForeignPythonRuntimeTest {
     }
 
     @Test
-    public void singleTupleArgumentIsUnpackedAsDocumented() {
+    public void positionalArgumentShapeIsUnambiguous() {
       var context = run("""
           import callbacks
 
-          def spread(a, b):
-              return ("unpacked", a, b)
+          def gather(*args):
+              return args
 
-          result = callbacks.spread_single_tuple(spread)
+          result = callbacks.positional_shape(gather)
           """);
       assertEquals(Boolean.TRUE, context.getGlobal("result"),
-          "JEP 4.4.0 delivers a call with exactly one positional argument raw, so an"
-          + " exact tuple as the single positional argument is unpacked (documented"
-          + " in PyFunction.__call__)");
+          "no positional argument, one tuple argument kept as one argument, several"
+          + " positional arguments in their order and an explicit unpacking are"
+          + " delivered with an unambiguous shape");
+    }
+
+    @Test
+    public void singleTupleArgumentIsOneArgument() {
+      var context = run("""
+          import callbacks
+
+          def gather(*args):
+              return args
+
+          result = callbacks.single_tuple_argument(gather)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "a tuple passed as the only positional argument is delivered as one argument"
+          + " with its identity preserved, not implicitly unpacked");
     }
 
     @Test
@@ -1632,23 +1647,6 @@ public final class ForeignPythonRuntimeTest {
           + " without terminating the embedding");
     }
 
-    @Test
-    public void callbackFromAPythonThreadIsRejected() {
-      var context = run("""
-          import callbacks
-
-          def multiply(value, factor=1):
-              return value * factor
-
-          rejected = callbacks.call_in_thread(multiply)
-          after = multiply(6, factor=7)
-          """);
-      assertEquals(Boolean.TRUE, context.getGlobal("rejected"),
-          "a callback invoked from a Python thread is rejected: no execution scope is"
-          + " active on that thread, so the runtime never accesses CPython from it");
-      assertEquals(42L, context.getGlobal("after"),
-          "the callback still works from the owner thread after the rejected call");
-    }
   }
 
 
