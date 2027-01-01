@@ -1283,7 +1283,7 @@ final class ForeignPythonRuntime {
   }
 
   /// The callable CPython that wrap a PyFunction
-  /// As a woraround the way Jep converts arguments
+  /// As a workaround the way Jep converts arguments
   private PyObject wrapCallback(PyFunction function) {
     try {
       return callable(CallableKind.CALLBACK_WRAPPER).callAs(PyObject.class, function);
