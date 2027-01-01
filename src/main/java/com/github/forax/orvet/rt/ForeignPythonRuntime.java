@@ -178,7 +178,9 @@ final class ForeignPythonRuntime {
     NEXT("_orvet_next"),
     OPEN("open"),
     LOOKUP_SPECIAL("_orvet_lookup_special"),
-    EXIT_WITH_EXCEPTION("_orvet_exit_with_exception");
+    EXIT_WITH_EXCEPTION("_orvet_exit_with_exception"),
+    CALLBACK_ARGUMENTS("_orvet_callback_arguments"),
+    RAISE_EXCEPTION("_orvet_raise_exception");
 
     private final String name;
 
@@ -436,6 +438,51 @@ final class ForeignPythonRuntime {
                       # re-raised: let Java rethrow its own, unmodified throwable
                       return False
                   raise
+
+      def _orvet_box(value):
+          # boxes a value crossing the callback boundary, with the same classification
+          # as the _orvet_invoke dispatchers
+          t = type(value)
+          if t is bool:
+              return value
+          if t is int:
+              return value
+          if t is float:
+              return value
+          if isinstance(value, str):
+              return value
+          if value is None:
+              return None
+          if value is Ellipsis:
+              return ('...',)
+          return _OrvetEnvelope(value)
+
+      def _orvet_callback_arguments(args, kwargs):
+          # the arguments of a callback, boxed and ready to be processed
+          if kwargs is None:
+              kwargs = {}
+          if type(args) is not tuple:
+              # JEP packs the positional arguments into a tuple for a call with two
+              # positional arguments or more, but passes the single positional argument
+              # of a call raw
+              args = (args,)
+          args_boxed = []
+          for value in args:
+              args_boxed.append(_orvet_box(value))
+          kwargs_keys = []
+          kwargs_values = []
+          for name, value in kwargs.items():
+              kwargs_keys.append(name)
+              kwargs_values.append(_orvet_box(value))
+          return args_boxed, kwargs_keys, kwargs_values
+
+      def _orvet_raise_exception(type_name, detail):
+          # raises the built-in exception `type_name` with `detail`
+          import builtins as _orvet_builtins
+          cls = getattr(_orvet_builtins, type_name, None)
+          if not isinstance(cls, type) or not issubclass(cls, BaseException):
+              cls = RuntimeError
+          raise cls(detail)
       """;
 
   /// Creates a runtime with its own sub-interpreter; the creating thread becomes the owner
@@ -853,7 +900,7 @@ final class ForeignPythonRuntime {
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable) {
     try {
       var result = runtime.invoke0.callAs(Object.class, callable);
-      return fromDispatched(runtime, result);
+      return fromPythonValue(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -862,7 +909,7 @@ final class ForeignPythonRuntime {
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument) {
     try {
       var result = runtime.invoke1.callAs(Object.class, callable, pyArgument);
-      return fromDispatched(runtime, result);
+      return fromPythonValue(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -871,7 +918,7 @@ final class ForeignPythonRuntime {
   private static Object dispatch(ForeignPythonRuntime runtime, PyCallable callable, Object pyArgument1, Object pyArgument2) {
     try {
       var result = runtime.invoke2.callAs(Object.class, callable, pyArgument1, pyArgument2);
-      return fromDispatched(runtime, result);
+      return fromPythonValue(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -899,7 +946,7 @@ final class ForeignPythonRuntime {
       positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
       var result = runtime.invoke.callAs(Object.class, positional);
-      return fromDispatched(runtime, result);
+      return fromPythonValue(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -912,7 +959,7 @@ final class ForeignPythonRuntime {
       positional[0] = callable;
       System.arraycopy(pyArguments, 0, positional, 1, pyArguments.length);
       var result = runtime.invoke.callAs(Object.class, positional, pyKwargs);
-      return fromDispatched(runtime, result);
+      return fromPythonValue(runtime, result);
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
@@ -1104,11 +1151,27 @@ final class ForeignPythonRuntime {
     return dispatch(this, callable, pyArgs, keywordMap);
   }
 
+  /// Raises inside the interpreter the Python exception matching an Orvet exception.
+  PythonException raisePythonException(PyBaseException exception) {
+    checkOwnerThread();
+    drainReferences();
+    var typeName = pythonExceptionTypeName(exception);
+    var detail = String.valueOf(exception.getMessage());
+    try {
+      callable(CallableKind.RAISE_EXCEPTION).callAs(Object.class, typeName, detail);
+    } catch (PythonException e) {
+      return e;
+    } catch (JepException e) {
+      throw ForeignSupport.translate(e);
+    }
+    throw new AssertionError("the exception-raising helper must always raise");
+  }
+
   // ---------------------------------------------------------------------------------------------
   // conversion
 
   /// Wraps a raw Python object; the reference is tracked so it can be closed later on the owner thread.
-  private PyForeignObject wrap(PyObject object) {
+  PyForeignObject wrap(PyObject object) {
     var foreign = new PyForeignObject(this, object);
     synchronized (references) {
       references.add(new WrapperReference(foreign, referenceQueue, object));
@@ -1159,19 +1222,8 @@ final class ForeignPythonRuntime {
   // ---------------------------------------------------------------------------------------------
   // CPython -> Orvet
 
-  /// Converts the result of a `_orvet_invoke`-family dispatcher invocation
-  /// (the generic dispatcher or one of its fixed-arity specializations (see [PRELUDE])
-  /// into its Java representation.
-  ///
-  /// The dispatcher already classified the result of the Python operation, so this method
-  /// never invokes Python again: the exact-type primitives arrive raw, converted by JEP
-  /// per the requested Java type — an int arrives as a Long when it fits in a long and as
-  /// a BigInteger otherwise; the private stop sentinel of `_orvet_next` arrives as a
-  /// tagged tuple, materialized by JEP as an unmodifiable list, `Ellipsis` arrives the same
-  /// way with its own tag; an opaque result arrives
-  /// inside an `_OrvetEnvelope`, whose `value` attribute is read back as a [PyObject] and
-  /// wrapped, preserving the identity of the Python object.
-  private static Object fromDispatched(ForeignPythonRuntime runtime, Object result) {
+  /// Converts a value produced inside CPython into its Java/Orvet representation.
+  static Object fromPythonValue(ForeignPythonRuntime runtime, Object result) {
     try {
       return switch (result) {
         case null -> PyNone.INSTANCE;                // Python None
@@ -1180,13 +1232,14 @@ final class ForeignPythonRuntime {
         case BigInteger big -> big;                  // int result too large for a long
         case Double d -> d;                          // float result
         case String s -> s;                          // str result (subclasses included)
-        case List<?> tag ->                           // tagged tuple
+        case List<?> tag ->                          // tagged tuple
             tag.getFirst().equals("...") ? PyEllipsis.INSTANCE  // Python Ellipsis
                 : null;                              // _orvet_next sentinel
-        case PyObject envelope ->
-            // the envelope only holds opaque results: the original Python object is read
-            // back as a PyObject, never materialized as a Java collection
-            runtime.wrap(envelope.getAttr("value", PyObject.class));
+        case PyObject envelope -> {
+          var value = envelope.getAttr("value", PyObject.class);
+          envelope.close();
+          yield runtime.wrap(value);
+        }
         default -> throw new AssertionError("unexpected dispatcher result of type '" + result.getClass().getName() + "'");
       };
     } catch (JepException e) {
@@ -1198,12 +1251,6 @@ final class ForeignPythonRuntime {
   // Orvet -> CPython
 
   /// Converts an Orvet value into a value passable to CPython through JEP.
-  ///
-  /// Primitives map to their Python equivalents, [PyNone#INSTANCE] maps to Java `null`
-  /// (which JEP converts to Python `None`), containers, ranges and slices are converted
-  /// recursively and a [PyForeignObject] is passed back as the original Python object,
-  /// without copying.
-  /// A value with no Python representation raises a [PyUnconvertibleError].
   private static Object toPython(ForeignPythonRuntime runtime, Object value,
                                  IdentityHashMap<Object, Object> memo) {
     Objects.requireNonNull(value);
@@ -1226,9 +1273,18 @@ final class ForeignPythonRuntime {
       case PyDict<?, ?> dict -> convertDict(runtime, dict, memo);
       case PyRange range -> convertRange(runtime, range, memo);
       case PySlice slice -> convertSlice(runtime, slice, memo);
+      case PyFunction function -> function;  // CPython calls it through its `__call__` method
       default -> throw new PyUnconvertibleError("a value of type '" + IntrinsicSupport.typeName(value)
           + "' can not be passed to Python");
     };
+  }
+
+  /// Converts one Orvet value into its Python representation for the JEP callback
+  /// boundary (`PyFunction.__call__`).
+  Object callBackToPythonValue(Object value) {
+    // no owner check here, the caller should ensure that
+    // no drain references here, will be done later
+    return toPython(this, value, new IdentityHashMap<>());
   }
 
   /// Recursive list conversion; the memo preserves the object identity of containers that

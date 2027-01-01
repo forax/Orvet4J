@@ -1413,6 +1413,246 @@ public final class ForeignPythonRuntimeTest {
 
 
   @Nested
+  public final class Callbacks {
+
+    @Test
+    public void passedFunctionIsCallableFromCPython() {
+      var context = run("""
+          import callbacks
+
+          def multiply(value, factor=1):
+              return value * factor
+
+          def five():
+              return 5
+
+          a = callbacks.is_callable(multiply)
+          b = callbacks.apply(multiply)
+          c = callbacks.call_with_no_arguments(five)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("a"),
+          "a PyFunction passed to CPython is a callable");
+      assertEquals(42L, context.getGlobal("b"),
+          "CPython calls the callback with normal syntax, with positional and keyword arguments");
+      assertEquals(5L, context.getGlobal("c"),
+          "the callback works with zero positional arguments and no keyword arguments");
+    }
+
+    @Test
+    public void callbackArgumentsFollowOrvetBindingSemantics() {
+      var context = run("""
+          import callbacks
+
+          def bounded(a, b=10, /, c=20, *rest, d=30, **kwargs):
+              return (a, b, c, rest, d, kwargs)
+
+          result = callbacks.check_binding(bounded, (1, 2, 3, (4,), 40, {"e": 50}))
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "positional-only parameters, defaults, keyword-only parameters, *args and"
+          + " **kwargs bind exactly like an ordinary Orvet call");
+    }
+
+    @Test
+    public void keywordOrderIsPreservedThroughTheCallback() {
+      var context = run("""
+          import callbacks
+
+          def gather(**kwargs):
+              return kwargs
+
+          result = callbacks.check_keyword_order(gather)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "the keyword names and values preserve the insertion order of the Python dictionary");
+    }
+
+    @Test
+    public void scalarValuesRoundTripThroughTheCallback() {
+      var context = run("""
+          import callbacks
+
+          def echo(value):
+              return value
+
+          result = callbacks.pass_scalars(echo)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "None, booleans, floats, strings, integers larger than a long and Ellipsis"
+          + " round-trip correctly");
+    }
+
+    @Test
+    public void containersPassedToACallbackRemainForeignObjects() {
+      var context = run("""
+          import callbacks
+
+          def first(value, *rest):
+              return value
+
+          result = callbacks.pass_containers(first)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "a Python list, tuple or dictionary passed to a callback keeps its CPython identity");
+    }
+
+    @Test
+    public void singleTupleArgumentIsUnpackedAsDocumented() {
+      var context = run("""
+          import callbacks
+
+          def spread(a, b):
+              return ("unpacked", a, b)
+
+          result = callbacks.spread_single_tuple(spread)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "JEP 4.4.0 delivers a call with exactly one positional argument raw, so an"
+          + " exact tuple as the single positional argument is unpacked (documented"
+          + " in PyFunction.__call__)");
+    }
+
+    @Test
+    public void returnedContainersAreRealCPythonContainers() {
+      var context = run("""
+          import callbacks
+
+          def native_list():
+              return [1, 2, 3]
+
+          def native_dict():
+              return {"x": 1}
+
+          list_ok = callbacks.check_returned_container(native_list, "list", [1, 2, 3])
+          dict_ok = callbacks.check_returned_container(native_dict, "dict", {"x": 1})
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("list_ok"),
+          "an Orvet list returned by a callback is a real CPython list");
+      assertEquals(Boolean.TRUE, context.getGlobal("dict_ok"),
+          "an Orvet dictionary returned by a callback is a real CPython dictionary");
+    }
+
+    @Test
+    public void returnedForeignObjectIsTheOriginalCPythonObject() {
+      var context = run("""
+          import callbacks
+          import protocol
+
+          probe = protocol.Probe(21)
+
+          def echo(value):
+              return value
+
+          result = callbacks.check_returned_foreign(echo, probe)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "a PyForeignObject returned by a callback is the original CPython object");
+    }
+
+    @Test
+    public void callbackCanReturnAnotherFunction() {
+      var context = run("""
+          import callbacks
+
+          def make_multiplier():
+              def multiply(value, factor=1):
+                  return value * factor
+              return multiply
+
+          result = callbacks.call_returned_function(make_multiplier)
+          """);
+      assertEquals(18L, context.getGlobal("result"),
+          "the returned PyFunction is itself callable from CPython through its `__call__`");
+    }
+
+    @Test
+    public void storedCallbackIsCallableLaterInTheSameExecution() {
+      var context = run("""
+          import callbacks
+
+          def triple(value):
+              return value * 3
+
+          callbacks.remember(triple)
+          result = callbacks.call_stored(5)
+          """);
+      assertEquals(15L, context.getGlobal("result"),
+          "a callback stored by CPython stays callable during the whole execution");
+    }
+
+    @Test
+    public void bindingErrorsSurfaceAsPythonTypeErrors() {
+      var context = run("""
+          import callbacks
+
+          def strict(a, b):
+              return a + b
+
+          def duplicating(a):
+              return a
+
+          missing = callbacks.call_without_required_arguments(strict)
+          duplicate = callbacks.call_with_duplicate(duplicating)
+          unknown = callbacks.call_with_unexpected_keyword(strict)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("missing"),
+          "missing required arguments are reported as a Python TypeError");
+      assertEquals(Boolean.TRUE, context.getGlobal("duplicate"),
+          "a duplicate argument assignment is reported as a Python TypeError");
+      assertEquals(Boolean.TRUE, context.getGlobal("unknown"),
+          "an unexpected keyword is reported as a Python TypeError");
+    }
+
+    @Test
+    public void callbackExceptionsPreserveTheirPythonType() {
+      var context = run("""
+          import callbacks
+
+          def raise_value_error():
+              raise ValueError("boom")
+
+          result = callbacks.catch_value_error(raise_value_error)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "a PyValueError raised by a callback emerges in CPython as a ValueError");
+    }
+
+    @Test
+    public void systemExitRaisedByACallbackIsACPythonSystemExit() {
+      var context = run("""
+          import callbacks
+
+          def raise_system_exit():
+              raise SystemExit(2)
+
+          result = callbacks.catch_system_exit(raise_system_exit)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("result"),
+          "a PySystemExit raised by a callback is caught by `except SystemExit` in CPython"
+          + " without terminating the embedding");
+    }
+
+    @Test
+    public void callbackFromAPythonThreadIsRejected() {
+      var context = run("""
+          import callbacks
+
+          def multiply(value, factor=1):
+              return value * factor
+
+          rejected = callbacks.call_in_thread(multiply)
+          after = multiply(6, factor=7)
+          """);
+      assertEquals(Boolean.TRUE, context.getGlobal("rejected"),
+          "a callback invoked from a Python thread is rejected: no execution scope is"
+          + " active on that thread, so the runtime never accesses CPython from it");
+      assertEquals(42L, context.getGlobal("after"),
+          "the callback still works from the owner thread after the rejected call");
+    }
+  }
+
+
+  @Nested
   public final class Open {
 
     @Test
