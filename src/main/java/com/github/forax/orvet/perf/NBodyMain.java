@@ -15,6 +15,14 @@ import java.io.IOException;
 //user    0m9.187s
 //sys     0m0.105s
 //
+//time $JAVA_HOME/bin/java -cp target/orvet4j-0.1.jar com.github.forax.orvet.perf.NBodyMain
+//-0.169075164
+//-0.169059907
+//
+//real    0m8.165s
+//user    0m9.070s
+//sys     0m0.122s
+//
 //time python3 src/main/resources/com/github/forax/orvet/perf/nbody.py 50000000
 //-0.169075164
 //-0.169059907

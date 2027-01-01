@@ -13,6 +13,12 @@ import java.io.IOException;
 //user    0m8.627s
 //sys     0m0.191s
 //
+//time $JAVA_HOME/bin/java -cp target/orvet4j-0.1.jar com.github.forax.orvet.perf.SpectralNormMain
+//
+//real    0m9.125s
+//user    0m9.629s
+//sys     0m0.234s
+//
 //time python3 src/main/resources/com/github/forax/orvet/perf/spectralnorm.py
 //
 //real    1m53.223s

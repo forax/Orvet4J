@@ -15,6 +15,14 @@ import java.io.IOException;
 //user    1m39.019s
 //sys     0m0.541s
 //
+//time $JAVA_HOME/bin/java -cp target/orvet4j-0.1.jar com.github.forax.orvet.perf.FannkuchReduxMain
+//3968050
+//Pfannkuchen(12) = 65
+//
+//real    1m57.566s
+//user    1m58.126s
+//sys     0m0.445s
+//
 //time python3 src/main/resources/com/github/forax/orvet/perf/fannkuch-redux.py
 //3968050
 //Pfannkuchen(12) = 65
