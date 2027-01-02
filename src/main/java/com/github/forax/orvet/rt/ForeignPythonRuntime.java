@@ -179,8 +179,7 @@ final class ForeignPythonRuntime {
     OPEN("open"),
     LOOKUP_SPECIAL("_orvet_lookup_special"),
     EXIT_WITH_EXCEPTION("_orvet_exit_with_exception"),
-    CALLBACK_ARGUMENTS("_orvet_callback_arguments"),
-    CALLBACK_WRAPPER("_OrvetCallback"),
+    CALLBACK_WRAPPER("_orvet_wrap_callback"),
     RAISE_EXCEPTION("_orvet_raise_exception");
 
     private final String name;
@@ -458,26 +457,21 @@ final class ForeignPythonRuntime {
               return ('...',)
           return _OrvetEnvelope(value)
 
-      class _OrvetCallback:
-          __slots__ = ('_function',)
-          # the callable CPython that wraps a PyFunction
-          def __init__(self, function):
-              self._function = function
-              
-          def __call__(self, *args, **kwargs):
-              return self._function.__call__(args, kwargs)
-
-      def _orvet_callback_arguments(args, kwargs):
-          # the arguments of a callback, boxed and ready to be processed.
-          args_boxed = []
-          for value in args:
-              args_boxed.append(_orvet_box(value))
-          kwargs_keys = []
-          kwargs_values = []
-          for name, value in kwargs.items():
-              kwargs_keys.append(name)
-              kwargs_values.append(_orvet_box(value))
-          return args_boxed, kwargs_keys, kwargs_values
+      def _orvet_wrap_callback(target, name):
+          # use a nested function, so it binds as a method like any Python function
+          def callback(*args, **kwargs):
+              args_boxed = []
+              for value in args:
+                  args_boxed.append(_orvet_box(value))
+              kwargs_keys = []
+              kwargs_values = []
+              for name, value in kwargs.items():
+                  kwargs_keys.append(name)
+                  kwargs_values.append(_orvet_box(value))
+              return target.invokeForeign(args_boxed, kwargs_keys, kwargs_values)
+          
+          callback.__name__ = callback.__qualname__ = name
+          return callback
 
       def _orvet_raise_exception(type_name, detail):
           # raises the built-in exception `type_name` with `detail`
@@ -1286,14 +1280,14 @@ final class ForeignPythonRuntime {
   /// As a workaround the way Jep converts arguments
   private PyObject wrapCallback(PyFunction function) {
     try {
-      return callable(CallableKind.CALLBACK_WRAPPER).callAs(PyObject.class, function);
+      return callable(CallableKind.CALLBACK_WRAPPER).callAs(PyObject.class, function, function.name());
     } catch (JepException e) {
       throw ForeignSupport.translate(e);
     }
   }
 
   /// Converts one Orvet value into its Python representation for the JEP callback
-  /// boundary (`PyFunction.__call__`).
+  /// boundary ([PyFunction#invokeForeign]).
   Object callBackToPythonValue(Object value) {
     // no owner check here, the caller should ensure that
     // no drain references here, will be done later

@@ -2,9 +2,7 @@ package com.github.forax.orvet.rt;
 
 import com.github.forax.orvet.ast.Stmt;
 import com.github.forax.orvet.rt.error.PyBaseException;
-import jep.JepException;
 import jep.python.PyCallable;
-import jep.python.PyObject;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -228,21 +226,10 @@ public final class PyFunction {
     }
   }
 
-  /// The entry point through which CPython calls this function when used as a callback.
-  public Object __call__(PyObject args, PyObject kwargs) {
+  /// The entry point through which CPython calls this function when used as a callback,
+  /// the arguments are already boxed by the Python wrapper.
+  public Object invokeForeign(List<?> boxedPositional, List<?> keywordNames, List<?> boxedKeywordValues) {
     var runtime = ForeignPythonRuntimeContext.getRuntime();
-
-    // 1. the arguments, extracted with a single upcall of the prelude helper:
-    List<?> boxedArguments;
-    try {
-      boxedArguments = runtime.callable(ForeignPythonRuntime.CallableKind.CALLBACK_ARGUMENTS)
-          .callAs(List.class, args, kwargs);
-    } catch (JepException e) {
-      throw ForeignSupport.translate(e);
-    }
-    var boxedPositional = (List<?>) boxedArguments.get(0);
-    var keywordNames = (List<?>) boxedArguments.get(1);
-    var boxedKeywordValues = (List<?>) boxedArguments.get(2);
 
     // 2. convert invocation arguments
     var positionalCount = boxedPositional.size();
